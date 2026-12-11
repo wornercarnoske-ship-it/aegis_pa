@@ -315,8 +315,11 @@ class ToolRegistry:
             taint_state.record_source(provenance, outcome.content[:2000])
             is_untrusted = provenance in TurnTaintState.UNTRUSTED_PROVENANCES
 
-            # Spill oversized payload before spotlighting
-            bounded, spill_path = self._projector.spill_if_large(spec.name, outcome.content)
+            # Spill oversized payload before spotlighting (uses stateless ArtifactStore when configured)
+            if getattr(self._projector, "artifact_store", None) is not None and hasattr(self._projector, "spill_async"):
+                bounded, spill_path = await self._projector.spill_async(spec.name, outcome.content)
+            else:
+                bounded, spill_path = self._projector.spill_if_large(spec.name, outcome.content)
             final_content = (
                 spotlight_untrusted(bounded, source=provenance, nonce=taint_state.nonce)[0]
                 if is_untrusted

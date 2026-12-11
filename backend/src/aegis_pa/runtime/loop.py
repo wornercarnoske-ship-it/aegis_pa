@@ -39,6 +39,7 @@ from aegis_pa.runtime.hooks import (
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import FinalizedToolResult, PreparedCall, ToolRegistry
 from aegis_pa.security.google_oauth import GoogleOAuthManager
+from aegis_pa.tenancy import get_tenant_context, scoped_key
 
 logger = logging.getLogger(__name__)
 
@@ -95,39 +96,76 @@ class AgentRuntime:
 
     async def inject_steering(self, session_id: str, content: str) -> bool:
         ctrl = self._active_runs.get(session_id)
-        if ctrl is None:
-            return False
-        await ctrl.steering_queue.put(content)
-        await self.redis_cp.publish_event(
-            session_id,
-            "steering_queued",
-            {"run_id": ctrl.run_id, "content": content},
-        )
-        return True
+        if ctrl is not None:
+            await ctrl.steering_queue.put(content)
+            await self.redis_cp.publish_event(
+                session_id,
+                "steering_queued",
+                {"run_id": ctrl.run_id, "content": content},
+            )
+            return True
+        remote = await self.redis_cp.get_active_run_meta(session_id)
+        if remote is not None:
+            await self.redis_cp.publish_control_signal(session_id, "steer", {"content": content})
+            await self.redis_cp.publish_event(
+                session_id,
+                "steering_queued",
+                {"run_id": remote.get("run_id"), "content": content, "remote_routed": True},
+            )
+            return True
+        return False
 
     async def enqueue_followup(self, session_id: str, content: str) -> bool:
         ctrl = self._active_runs.get(session_id)
-        if ctrl is None:
-            return False
-        await ctrl.followup_queue.put(content)
-        await self.redis_cp.publish_event(
-            session_id,
-            "followup_queued",
-            {"run_id": ctrl.run_id, "content": content},
-        )
-        return True
+        if ctrl is not None:
+            await ctrl.followup_queue.put(content)
+            await self.redis_cp.publish_event(
+                session_id,
+                "followup_queued",
+                {"run_id": ctrl.run_id, "content": content},
+            )
+            return True
+        remote = await self.redis_cp.get_active_run_meta(session_id)
+        if remote is not None:
+            await self.redis_cp.publish_control_signal(session_id, "followup", {"content": content})
+            await self.redis_cp.publish_event(
+                session_id,
+                "followup_queued",
+                {"run_id": remote.get("run_id"), "content": content, "remote_routed": True},
+            )
+            return True
+        return False
 
     async def cancel_run(self, session_id: str) -> bool:
         ctrl = self._active_runs.get(session_id)
-        if ctrl is None:
-            return False
-        ctrl.cancel_event.set()
-        await self.redis_cp.publish_event(
-            session_id,
-            "run_cancelling",
-            {"run_id": ctrl.run_id},
-        )
-        return True
+        if ctrl is not None:
+            ctrl.cancel_event.set()
+            await self.redis_cp.publish_event(
+                session_id,
+                "run_cancelling",
+                {"run_id": ctrl.run_id},
+            )
+            return True
+        remote = await self.redis_cp.get_active_run_meta(session_id)
+        if remote is not None:
+            await self.redis_cp.publish_control_signal(session_id, "cancel", {})
+            await self.redis_cp.publish_event(
+                session_id,
+                "run_cancelling",
+                {"run_id": remote.get("run_id"), "remote_routed": True},
+            )
+            return True
+        return False
+
+    async def is_session_running(self, session_id: str) -> tuple[bool, str | None]:
+        """Check both local in-process active runs and distributed Redis active run registry."""
+        local = self._active_runs.get(session_id)
+        if local is not None:
+            return True, local.run_id
+        remote = await self.redis_cp.get_active_run_meta(session_id)
+        if remote is not None:
+            return True, str(remote.get("run_id") or "")
+        return False, None
 
     async def run_turn(
         self,
@@ -279,13 +317,17 @@ class AgentRuntime:
         error_text: str = "",
         finished: bool = False,
     ) -> None:
+        ctx = get_tenant_context()
         try:
-            async with self.tree_store.db.session() as sess:
+            async with self.tree_store.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 rec = await sess.get(RunExecutionRecord, run_id)
                 now_utc = datetime.now(timezone.utc)
                 if rec is None:
                     rec = RunExecutionRecord(
                         run_id=run_id,
+                        tenant_id=ctx.tenant_id,
+                        user_id=ctx.user_id,
+                        device_id=ctx.device_id,
                         session_id=session_id,
                         status=status,
                         step=step,
@@ -371,13 +413,44 @@ class AgentRuntime:
             step=0,
             head_node_id=current_head,
         )
+        await self.redis_cp.register_active_run(session_id, run_id, self.instance_id, ttl_seconds=30)
 
-        # Renew run lease heartbeat every 2.0s so peer instances on a shared DB never interrupt live turns
+        # Apply any pre-queued remote control signals + subscribe live for cross-pod steer/followup/cancel
+        async def _apply_signal(sig_type: str, sig_payload: dict[str, Any]) -> None:
+            if sig_type == "cancel":
+                controller.cancel_event.set()
+            elif sig_type == "steer" and sig_payload.get("content"):
+                await controller.steering_queue.put(str(sig_payload["content"]))
+            elif sig_type == "followup" and sig_payload.get("content"):
+                await controller.followup_queue.put(str(sig_payload["content"]))
+
+        for sig_type, sig_payload in await self.redis_cp.drain_control_signals(session_id):
+            await _apply_signal(sig_type, sig_payload)
+
+        async def _control_listener() -> None:
+            try:
+                async with self.redis_cp.subscribe_control_signals(session_id) as cq:
+                    while True:
+                        sig_type, sig_payload = await cq.get()
+                        await _apply_signal(sig_type, sig_payload)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug("Control listener stopped: %s", exc)
+
+        ctrl_task = asyncio.create_task(_control_listener())
+
+        # Renew run lease heartbeat every 2.0s in DB + Redis so peer instances never interrupt live turns
+        ctx = get_tenant_context()
+
         async def _run_heartbeat() -> None:
             while True:
                 await asyncio.sleep(2.0)
                 try:
-                    async with self.tree_store.db.session() as hs:
+                    await self.redis_cp.refresh_active_run(
+                        session_id, run_id, self.instance_id, ttl_seconds=30
+                    )
+                    async with self.tree_store.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as hs:
                         await hs.execute(
                             update(RunExecutionRecord)
                             .where(
@@ -473,8 +546,10 @@ class AgentRuntime:
                         )
                         break
 
-                    # Project 5-segment context from current branch head
+                    # Project 5-segment context from current branch head (preload stateless profile if configured)
                     branch_path = await self.tree_store.get_branch_path(session_id, current_head)
+                    if getattr(self.projector, "artifact_store", None) is not None:
+                        await self.projector.preload_profile(session_id)
                     messages, proj_stats = self.projector.project(
                         session_id=session_id,
                         branch_nodes=branch_path,
@@ -1068,7 +1143,9 @@ class AgentRuntime:
             raise
         finally:
             hb_task.cancel()
-            await asyncio.gather(hb_task, return_exceptions=True)
+            ctrl_task.cancel()
+            await asyncio.gather(hb_task, ctrl_task, return_exceptions=True)
+            await self.redis_cp.clear_active_run(session_id, run_id)
 
     @staticmethod
     def _drain_steering(controller: ActiveRunController) -> list[str]:

@@ -21,7 +21,14 @@ from aegis_pa.harness.observability import (
     traced_span,
 )
 from aegis_pa.infra.redis_client import RedisControlPlane
+from aegis_pa.llm.gateway import (
+    EndpointPool,
+    TenantQuotaExceededError,
+    enforce_tenant_llm_quota,
+    stream_with_ttft_and_hedge,
+)
 from aegis_pa.llm.providers import ProviderRegistry
+from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -94,14 +101,17 @@ class LLMRouter:
         db: DatabaseManager,
         *,
         provider_registry: ProviderRegistry | None = None,
+        endpoint_pool: EndpointPool | None = None,
     ) -> None:
         self.settings = settings
         self.redis_cp = redis_cp
         self.db = db
         self.provider_registry = provider_registry or ProviderRegistry()
+        self.endpoint_pool = endpoint_pool or EndpointPool.from_settings(settings)
         self._main_sem = asyncio.Semaphore(max(1, settings.model_main_max_concurrency))
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(connect=10.0, read=settings.model_main_timeout_seconds, write=20.0, pool=10.0),
+            limits=httpx.Limits(max_connections=256, max_keepalive_connections=64),
             trust_env=False,  # Intranet model endpoints bypass external HTTP_PROXY
         )
 
@@ -179,64 +189,147 @@ class LLMRouter:
         on_token: Callable[[str], Awaitable[None]] | None = None,
         on_reasoning: Callable[[str], Awaitable[None]] | None = None,
         cancel_event: asyncio.Event | None = None,
+        enforce_quota: bool = True,
     ) -> LLMResponse:
-        """Stream a chat completion with automatic 429/503 wall-clock cooldown & fallback."""
-        candidates: list[tuple[str, str | None]] = [(tier, model_override)]
-        if tier == "main" and self.settings.model_fast_name and not model_override:
-            candidates.append(("fast", None))
+        """Stream a chat completion via enterprise EndpointPool (HRW sticky cache, tenant quotas, TTFT guard)."""
+        ctx = get_tenant_context()
+        if enforce_quota and self.settings.aegis_enterprise_mode:
+            est_tokens = max(1, sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) // 3)
+            await enforce_tenant_llm_quota(
+                redis_cp=self.redis_cp,
+                tenant_id=ctx.tenant_id,
+                estimated_prompt_tokens=est_tokens,
+                rpm_limit=self.settings.tenant_default_rpm,
+                tpm_limit=self.settings.tenant_default_tpm,
+            )
 
-        last_exc: Exception | None = None
-        for idx, (cand_tier, cand_override) in enumerate(candidates):
-            base_url, model_name, api_key = self._endpoint_for_tier(cand_tier, cand_override)
-            provider_key = f"{cand_tier}:{model_name}"
-            remaining = await self.redis_cp.cooldown_remaining(provider_key)
-            if remaining > 0 and idx + 1 < len(candidates):
-                logger.warning("Provider %s in cooldown (%.1fs left); trying fallback", provider_key, remaining)
-                continue
+        # Sticky key preserves KV prefix cache locality across consecutive turns of same prefix/session
+        sticky_key = prefix_hash or f"{ctx.tenant_id}:{session_id}"
+        cooldowns: dict[str, float] = {}
+        for ep in self.endpoint_pool.endpoints:
+            rem = await self.redis_cp.cooldown_remaining(ep.cooldown_key)
+            if rem > 0:
+                cooldowns[ep.cooldown_key] = rem
 
-            try:
-                async with self._main_sem:
-                    resp = await self._stream_once(
-                        base_url=base_url,
-                        model_name=model_name,
-                        api_key=api_key,
-                        tier=cand_tier,
-                        messages=messages,
-                        tools=tools,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        on_token=on_token,
-                        on_reasoning=on_reasoning,
-                        cancel_event=cancel_event,
-                    )
-                    resp.fallback_used = idx > 0
-                    await self._record_usage(
-                        session_id=session_id,
-                        run_id=run_id,
-                        tier=cand_tier,
-                        model=resp.model or model_name,
-                        usage=resp.usage,
-                        latency_ms=resp.latency_ms,
-                        prefix_hash=prefix_hash,
-                        status="ok",
-                    )
-                    return resp
-            except httpx.HTTPStatusError as exc:
-                last_exc = exc
-                status = exc.response.status_code
-                if status in (429, 502, 503, 504):
-                    retry_after = float(exc.response.headers.get("Retry-After", "8"))
-                    await self.redis_cp.set_cooldown(provider_key, min(60.0, max(2.0, retry_after)))
-                    logger.warning("LLM HTTP %s on %s; cooldown triggered", status, provider_key)
-                    continue
-                raise
-            except (httpx.TimeoutException, httpx.ConnectError) as exc:
-                last_exc = exc
-                await self.redis_cp.set_cooldown(provider_key, 10.0)
-                logger.warning("LLM transport error on %s: %s", provider_key, exc)
-                continue
+        candidates = self.endpoint_pool.rank_endpoints(
+            tier=tier,
+            sticky_key=sticky_key,
+            model_override=model_override,
+            cooldowns=cooldowns,
+        )
 
-        raise RuntimeError(f"All LLM candidates failed: {last_exc}")
+        # Support legacy single-endpoint settings overrides dynamically if tests mutated settings fields
+        if (
+            not self.settings.model_main_pool_json
+            and len(candidates) >= 1
+            and tier == "main"
+            and candidates[0].id == "main-primary"
+            and (
+                candidates[0].base_url != self.settings.model_main_base_url.rstrip("/")
+                or candidates[0].model != self.settings.model_main_name
+                or candidates[0].api_key != self.settings.model_main_api_key
+                or candidates[0].provider != (self.settings.model_main_provider or "openai").lower()
+            )
+        ):
+            self.endpoint_pool = EndpointPool.from_settings(self.settings)
+            candidates = self.endpoint_pool.rank_endpoints(
+                tier=tier, sticky_key=sticky_key, model_override=model_override, cooldowns=cooldowns
+            )
+
+        raw, chosen_ep, fallback_used = await stream_with_ttft_and_hedge(
+            candidates=candidates,
+            pool=self.endpoint_pool,
+            redis_cp=self.redis_cp,
+            client=self._client,
+            provider_getter=self.provider_registry.get,
+            messages=messages,
+            tools=tools,
+            tier=tier,
+            model_override=model_override,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            on_token=on_token,
+            on_reasoning=on_reasoning,
+            cancel_event=cancel_event,
+            ttft_timeout_seconds=self.settings.model_ttft_timeout_seconds,
+            hedge_delay_seconds=self.settings.model_hedge_delay_seconds,
+        )
+
+        resp = self._build_llm_response(
+            raw=raw,
+            fallback_model=model_override or chosen_ep.model,
+            tier=chosen_ep.tier,
+            messages=messages,
+        )
+        resp.fallback_used = fallback_used
+        await self._record_usage(
+            session_id=session_id,
+            run_id=run_id,
+            tier=chosen_ep.tier,
+            model=resp.model or chosen_ep.model,
+            usage=resp.usage,
+            latency_ms=resp.latency_ms,
+            prefix_hash=prefix_hash,
+            status="ok",
+        )
+        return resp
+
+    def _build_llm_response(
+        self,
+        *,
+        raw: dict[str, Any],
+        fallback_model: str,
+        tier: str,
+        messages: list[dict[str, Any]],
+    ) -> LLMResponse:
+        content = str(raw.get("content") or "")
+        reasoning = str(raw.get("reasoning_content") or "")
+        actual_model = str(raw.get("model") or fallback_model)
+        finish_reason = str(raw.get("finish_reason") or "stop")
+        latency_ms = float(raw.get("latency_ms") or 0.0)
+        raw_tcs = raw.get("tool_calls") or []
+
+        usage = LLMUsage(
+            prompt_tokens=int(raw.get("prompt_tokens") or 0),
+            completion_tokens=int(raw.get("completion_tokens") or 0),
+            cached_tokens=int(raw.get("cached_tokens") or 0),
+        )
+        if usage.prompt_tokens == 0:
+            approx_prompt = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) // 3
+            usage.prompt_tokens = max(1, approx_prompt)
+        if usage.completion_tokens == 0 and (content or raw_tcs):
+            usage.completion_tokens = max(1, (len(content) + len(reasoning)) // 3)
+
+        usage.cost_usd = estimate_cost_usd(
+            actual_model, usage.prompt_tokens, usage.completion_tokens, usage.cached_tokens
+        )
+
+        tool_calls = [
+            ToolCallItem(
+                id=str(item.get("id") or f"call_{uuid.uuid4().hex[:12]}"),
+                name=str(item.get("name") or ""),
+                arguments=str(item.get("arguments") or "{}"),
+            )
+            for item in raw_tcs
+            if item.get("name")
+        ]
+
+        METRIC_LLM_LATENCY.labels(tier=tier, model=actual_model).observe(latency_ms / 1000.0)
+        METRIC_TOKENS_TOTAL.labels(tier=tier, kind="prompt").inc(usage.prompt_tokens)
+        METRIC_TOKENS_TOTAL.labels(tier=tier, kind="completion").inc(usage.completion_tokens)
+        if usage.cached_tokens > 0:
+            METRIC_TOKENS_TOTAL.labels(tier=tier, kind="cached").inc(usage.cached_tokens)
+
+        return LLMResponse(
+            content=content,
+            reasoning_content=reasoning,
+            tool_calls=tool_calls,
+            finish_reason=finish_reason,
+            model=actual_model,
+            tier=tier,
+            usage=usage,
+            latency_ms=latency_ms,
+        )
 
     def _provider_name_for_tier(self, tier: str) -> str:
         if tier == "fast":
@@ -506,11 +599,14 @@ class LLMRouter:
         prefix_hash: str = "",
         status: str = "ok",
     ) -> None:
+        ctx = get_tenant_context()
         try:
-            async with self.db.session() as db_sess:
+            async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as db_sess:
                 db_sess.add(
                     UsageEntryRecord(
                         id=uuid.uuid4().hex,
+                        tenant_id=ctx.tenant_id,
+                        user_id=ctx.user_id,
                         session_id=session_id,
                         run_id=run_id,
                         trace_id=current_trace_id(),

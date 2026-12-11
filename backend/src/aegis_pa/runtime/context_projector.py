@@ -4,6 +4,7 @@ import hashlib
 import json
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from aegis_pa.harness.observability import METRIC_PREFIX_STABILITY
+from aegis_pa.tenancy import get_tenant_context
 
 STATIC_SYSTEM_PROMPT = """You are Aegis-PA, a reliable Personal Agent running inside a deterministic Harness.
 
@@ -75,6 +77,8 @@ class ContextProjector:
         keep_recent_turns: int = 4,
         spill_threshold_chars: int = 6_000,
         hot_cache_ttl_seconds: float = 300.0,
+        artifact_store: Any | None = None,
+        max_cached_sessions: int = 4096,
     ) -> None:
         self.workspace_dir = workspace_dir
         self.spill_dir = workspace_dir / "spill"
@@ -83,22 +87,46 @@ class ContextProjector:
         self.keep_recent_turns = keep_recent_turns
         self.spill_threshold_chars = spill_threshold_chars
         self.hot_cache_ttl_seconds = hot_cache_ttl_seconds
-        self._session_profile_cache: dict[str, str] = {}
-        self._last_prefix_hash: dict[str, str] = {}
-        self._last_activity_ts: dict[str, float] = {}
+        self.artifact_store = artifact_store
+        self.max_cached_sessions = max(1, max_cached_sessions)
+        self._session_profile_cache: OrderedDict[str, str] = OrderedDict()
+        self._last_prefix_hash: OrderedDict[str, str] = OrderedDict()
+        self._last_activity_ts: OrderedDict[str, float] = OrderedDict()
+
+    @staticmethod
+    def _cache_key(session_id: str) -> str:
+        ctx = get_tenant_context()
+        return f"{ctx.tenant_id}:{ctx.user_id}:{session_id}"
+
+    def _lru_set(self, cache: OrderedDict[str, Any], key: str, value: Any) -> None:
+        if key in cache:
+            cache.move_to_end(key)
+        cache[key] = value
+        while len(cache) > self.max_cached_sessions:
+            cache.popitem(last=False)
+
+    def _lru_get(self, cache: OrderedDict[str, Any], key: str) -> Any:
+        if key not in cache:
+            return None
+        cache.move_to_end(key)
+        return cache[key]
 
     def invalidate_profile_cache(self, session_id: str | None = None) -> None:
         if session_id is None:
             self._session_profile_cache.clear()
         else:
+            self._session_profile_cache.pop(self._cache_key(session_id), None)
             self._session_profile_cache.pop(session_id, None)
 
     def spill_if_large(self, tool_name: str, text: str) -> tuple[str, str | None]:
-        """Spill oversized tool outputs to disk and return (bounded_preview, spill_path)."""
+        """Spill oversized tool outputs to disk (or stateless reference) and return (bounded_preview, spill_path)."""
         if len(text) <= self.spill_threshold_chars:
             return text, None
         filename = f"{tool_name}_{uuid.uuid4().hex[:10]}.txt"
-        path = self.spill_dir / filename
+        ctx = get_tenant_context()
+        sub_dir = self.spill_dir if ctx.is_default else (self.spill_dir / ctx.tenant_id / ctx.user_id)
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        path = sub_dir / filename
         path.write_text(text, encoding="utf-8")
         head = text[:2800]
         tail = text[-1200:]
@@ -110,21 +138,74 @@ class ContextProjector:
         )
         return preview, str(path)
 
-    def _load_profile_snapshot(self, session_id: str) -> str:
-        """Pin AGENTS.md + MEMORY.md per session so Segment 2 stays byte-stable across turns."""
-        if session_id in self._session_profile_cache:
-            return self._session_profile_cache[session_id]
+    async def spill_async(self, tool_name: str, text: str) -> tuple[str, str | None]:
+        """Stateless multi-pod spill storing oversized tool results into ArtifactStore when configured."""
+        if len(text) <= self.spill_threshold_chars:
+            return text, None
+        if self.artifact_store is None:
+            return self.spill_if_large(tool_name, text)
+        doc_key = f"spill/{tool_name}_{uuid.uuid4().hex[:10]}.txt"
+        await self.artifact_store.put_text(doc_key, text, content_type="text/plain")
+        head = text[:2800]
+        tail = text[-1200:]
+        ref = f"artifact://{doc_key}"
+        preview = (
+            f"{head}\n\n"
+            f"... [Output spilled to {ref} ({len(text)} chars total). "
+            f"Showing head + tail preview] ...\n\n"
+            f"{tail}"
+        )
+        return preview, ref
+
+    async def preload_profile(self, session_id: str) -> str:
+        """Async load of tenant-scoped AGENTS.md + MEMORY.md from stateless ArtifactStore (cross-pod consistent)."""
+        ckey = self._cache_key(session_id)
+        cached = self._lru_get(self._session_profile_cache, ckey)
+        if cached is not None:
+            return str(cached)
 
         parts: list[str] = []
-        agents_md = self.workspace_dir / "AGENTS.md"
-        if agents_md.exists():
-            parts.append("[AGENTS.md]\n" + agents_md.read_text(encoding="utf-8").strip())
-        memory_md = self.workspace_dir / "MEMORY.md"
-        if memory_md.exists():
-            parts.append("[MEMORY.md]\n" + memory_md.read_text(encoding="utf-8").strip())
+        if self.artifact_store is not None:
+            agents_txt = await self.artifact_store.get_text("AGENTS.md")
+            memory_txt = await self.artifact_store.get_text("MEMORY.md")
+            if agents_txt and agents_txt.strip():
+                parts.append("[AGENTS.md]\n" + agents_txt.strip())
+            if memory_txt and memory_txt.strip():
+                parts.append("[MEMORY.md]\n" + memory_txt.strip())
+
+        if not parts:
+            return self._load_profile_snapshot(session_id)
 
         snapshot = "\n\n".join(parts)
-        self._session_profile_cache[session_id] = snapshot
+        self._lru_set(self._session_profile_cache, ckey, snapshot)
+        return snapshot
+
+    def _load_profile_snapshot(self, session_id: str) -> str:
+        """Pin AGENTS.md + MEMORY.md per tenant session so Segment 2 stays byte-stable across turns."""
+        ckey = self._cache_key(session_id)
+        cached = self._lru_get(self._session_profile_cache, ckey)
+        if cached is not None:
+            return str(cached)
+
+        ctx = get_tenant_context()
+        parts: list[str] = []
+        tenant_dir = self.workspace_dir if ctx.is_default else (self.workspace_dir / "tenants" / ctx.tenant_id / ctx.user_id)
+        for base in ([tenant_dir, self.workspace_dir] if not ctx.is_default else [self.workspace_dir]):
+            if base == self.workspace_dir and not ctx.is_default:
+                # Never leak default user's private MEMORY.md into another tenant; allow shared AGENTS.md only
+                agents_md = base / "AGENTS.md"
+                if agents_md.exists() and not any(p.startswith("[AGENTS.md]") for p in parts):
+                    parts.append("[AGENTS.md]\n" + agents_md.read_text(encoding="utf-8").strip())
+                continue
+            agents_md = base / "AGENTS.md"
+            if agents_md.exists():
+                parts.append("[AGENTS.md]\n" + agents_md.read_text(encoding="utf-8").strip())
+            memory_md = base / "MEMORY.md"
+            if memory_md.exists():
+                parts.append("[MEMORY.md]\n" + memory_md.read_text(encoding="utf-8").strip())
+
+        snapshot = "\n\n".join(parts)
+        self._lru_set(self._session_profile_cache, ckey, snapshot)
         return snapshot
 
     @staticmethod
@@ -178,22 +259,23 @@ class ContextProjector:
             (system_content + "\n" + canonical_tools).encode("utf-8")
         ).hexdigest()[:16]
 
-        prev_hash = self._last_prefix_hash.get(session_id)
+        ckey = self._cache_key(session_id)
+        prev_hash = self._lru_get(self._last_prefix_hash, ckey)
         if prev_hash is None:
             cache_status = "first"
         elif prev_hash == static_prefix_hash:
             cache_status = "hit"
         else:
             cache_status = "miss"
-        self._last_prefix_hash[session_id] = static_prefix_hash
+        self._lru_set(self._last_prefix_hash, ckey, static_prefix_hash)
         now_ts = time.time()
-        last_ts = self._last_activity_ts.get(session_id)
+        last_ts = self._lru_get(self._last_activity_ts, ckey)
         cache_temperature = (
             "hot"
-            if (last_ts is not None and (now_ts - last_ts) <= self.hot_cache_ttl_seconds and cache_status == "hit")
+            if (last_ts is not None and (now_ts - float(last_ts)) <= self.hot_cache_ttl_seconds and cache_status == "hit")
             else "cold"
         )
-        self._last_activity_ts[session_id] = now_ts
+        self._lru_set(self._last_activity_ts, ckey, now_ts)
         METRIC_PREFIX_STABILITY.labels(result=cache_status).inc()
 
         messages: list[dict[str, Any]] = [{"role": "system", "content": system_content}]

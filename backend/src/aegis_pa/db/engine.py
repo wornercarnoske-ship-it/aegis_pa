@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -8,17 +9,55 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from aegis_pa.db.models import Base
+from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
 
+_SAFE_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+
+TENANT_SCOPED_TABLES: tuple[str, ...] = (
+    "sessions",
+    "session_nodes",
+    "usage_entries",
+    "action_executions",
+    "local_emails",
+    "local_calendar_events",
+    "trusted_contacts",
+    "memory_items",
+    "routines",
+    "subagent_tasks",
+    "mcp_servers",
+    "connector_grants",
+    "run_executions",
+    "tenant_documents",
+)
+
 
 class DatabaseManager:
-    def __init__(self, database_url: str) -> None:
+    def __init__(
+        self,
+        database_url: str,
+        *,
+        pool_size: int = 20,
+        max_overflow: int = 30,
+        enable_rls: bool = True,
+        rls_role: str = "",
+    ) -> None:
         self.database_url = database_url
         self.is_postgres = database_url.startswith("postgresql")
+        self.enable_rls = enable_rls
+        if rls_role and not _SAFE_SQL_IDENT_RE.fullmatch(rls_role):
+            raise ValueError(f"Invalid SQL RLS role identifier: {rls_role}")
+        self.rls_role = rls_role
         engine_kwargs: dict[str, object] = {"echo": False, "future": True}
         if self.is_postgres:
-            engine_kwargs.update({"pool_size": 10, "max_overflow": 10, "pool_pre_ping": True})
+            engine_kwargs.update(
+                {
+                    "pool_size": max(2, pool_size),
+                    "max_overflow": max(2, max_overflow),
+                    "pool_pre_ping": True,
+                }
+            )
         self.engine: AsyncEngine = create_async_engine(database_url, **engine_kwargs)
         self.session_factory = async_sessionmaker(
             self.engine,
@@ -34,36 +73,99 @@ class DatabaseManager:
                 except Exception as exc:  # pragma: no cover
                     logger.warning("pgvector extension check skipped: %s", exc)
             await conn.run_sync(Base.metadata.create_all)
-            # Idempotent additive column migrations for existing databases
-            add_cols = [
-                ("tool_call_id", "VARCHAR(128) DEFAULT ''"),
-                ("preview_json", "TEXT"),
-                ("undo_ref_json", "TEXT"),
-                ("toxic_flow", "BOOLEAN DEFAULT FALSE"),
-                ("taint_trace_json", "TEXT"),
-                ("owner_host", "VARCHAR(128) DEFAULT ''"),
-                ("owner_pid", "INTEGER DEFAULT 0"),
-                ("owner_instance_id", "VARCHAR(96) DEFAULT ''"),
-                ("heartbeat_at", "TIMESTAMP"),
-            ]
-            run_add_cols = [
-                ("owner_host", "VARCHAR(128) DEFAULT ''"),
-                ("owner_instance_id", "VARCHAR(96) DEFAULT ''"),
-            ]
+
+            per_table_migrations: dict[str, list[tuple[str, str]]] = {
+                "sessions": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("device_id", "VARCHAR(64) DEFAULT ''"),
+                ],
+                "session_nodes": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                ],
+                "usage_entries": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                ],
+                "action_executions": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("tool_call_id", "VARCHAR(128) DEFAULT ''"),
+                    ("preview_json", "TEXT"),
+                    ("undo_ref_json", "TEXT"),
+                    ("toxic_flow", "BOOLEAN DEFAULT FALSE"),
+                    ("taint_trace_json", "TEXT"),
+                    ("owner_host", "VARCHAR(128) DEFAULT ''"),
+                    ("owner_pid", "INTEGER DEFAULT 0"),
+                    ("owner_instance_id", "VARCHAR(96) DEFAULT ''"),
+                    ("heartbeat_at", "TIMESTAMP"),
+                ],
+                "local_emails": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                ],
+                "local_calendar_events": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                ],
+                "trusted_contacts": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("raw_email", "VARCHAR(255) DEFAULT ''"),
+                ],
+                "memory_items": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("expires_at", "TIMESTAMP"),
+                ],
+                "routines": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("claimed_by", "VARCHAR(96) DEFAULT ''"),
+                    ("lease_until", "TIMESTAMP"),
+                ],
+                "subagent_tasks": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                ],
+                "mcp_servers": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                ],
+                "connector_grants": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                ],
+                "run_executions": [
+                    ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("user_id", "VARCHAR(64) DEFAULT 'default'"),
+                    ("device_id", "VARCHAR(64) DEFAULT ''"),
+                    ("owner_host", "VARCHAR(128) DEFAULT ''"),
+                    ("owner_instance_id", "VARCHAR(96) DEFAULT ''"),
+                ],
+            }
+
             if self.is_postgres:
-                for col, ddl in add_cols:
-                    await conn.execute(
-                        text(f"ALTER TABLE action_executions ADD COLUMN IF NOT EXISTS {col} {ddl}")
-                    )
-                for col, ddl in run_add_cols:
-                    await conn.execute(
-                        text(f"ALTER TABLE run_executions ADD COLUMN IF NOT EXISTS {col} {ddl}")
-                    )
-                # Ensure native pgvector 768-dim column + HNSW index on memory_items when extension exists
+                for tbl, cols in per_table_migrations.items():
+                    for col, ddl in cols:
+                        await conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col} {ddl}"))
+                # Expand connector_grants.provider length for scoped keys when migrated from legacy schema
                 try:
-                    await conn.execute(
-                        text("ALTER TABLE memory_items ADD COLUMN IF NOT EXISTS embedding vector(768)")
-                    )
+                    await conn.execute(text("ALTER TABLE connector_grants ALTER COLUMN provider TYPE VARCHAR(192)"))
+                except Exception:
+                    pass
+                # Composite tenant indexes
+                for idx_sql in (
+                    "CREATE INDEX IF NOT EXISTS ix_sessions_tenant_user_updated ON sessions (tenant_id, user_id, updated_at)",
+                    "CREATE INDEX IF NOT EXISTS ix_action_exec_tenant_status ON action_executions (tenant_id, user_id, status, created_at)",
+                    "CREATE INDEX IF NOT EXISTS ix_memory_items_tenant_status_updated ON memory_items (tenant_id, user_id, status, updated_at)",
+                ):
+                    await conn.execute(text(idx_sql))
+
+                # Native pgvector 768-dim column + HNSW index on memory_items
+                try:
+                    await conn.execute(text("ALTER TABLE memory_items ADD COLUMN IF NOT EXISTS embedding vector(768)"))
                     await conn.execute(
                         text(
                             "CREATE INDEX IF NOT EXISTS ix_memory_items_embedding_hnsw "
@@ -72,18 +174,17 @@ class DatabaseManager:
                     )
                 except Exception as exc:
                     logger.warning("pgvector column/index setup skipped: %s", exc)
+
+                if self.enable_rls:
+                    await self._apply_postgres_rls_policies(conn)
             else:
-                res = await conn.execute(text("PRAGMA table_info(action_executions)"))
-                existing = {row[1] for row in res.fetchall()}
-                for col, ddl in add_cols:
-                    if col not in existing:
-                        await conn.execute(text(f"ALTER TABLE action_executions ADD COLUMN {col} {ddl}"))
-                res_r = await conn.execute(text("PRAGMA table_info(run_executions)"))
-                existing_r = {row[1] for row in res_r.fetchall()}
-                for col, ddl in run_add_cols:
-                    if col not in existing_r:
-                        await conn.execute(text(f"ALTER TABLE run_executions ADD COLUMN {col} {ddl}"))
-                # Full-corpus SQLite FTS5 index for CJK/ASCII bigram lexical search (eliminates 200-row recency cliff)
+                for tbl, cols in per_table_migrations.items():
+                    res = await conn.execute(text(f"PRAGMA table_info({tbl})"))
+                    existing = {row[1] for row in res.fetchall()}
+                    for col, ddl in cols:
+                        if col not in existing:
+                            await conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN {col} {ddl}"))
+                # Full-corpus SQLite FTS5 index for CJK/ASCII bigram lexical search
                 try:
                     await conn.execute(
                         text(
@@ -94,23 +195,104 @@ class DatabaseManager:
                 except Exception as exc:
                     logger.warning("SQLite FTS5 virtual table creation skipped: %s", exc)
 
+    async def _apply_postgres_rls_policies(self, conn: Any) -> None:
+        """Install & enforce PostgreSQL Row-Level Security (RLS) policies on all multi-tenant tables."""
+        for tbl in TENANT_SCOPED_TABLES:
+            if not _SAFE_SQL_IDENT_RE.fullmatch(tbl):
+                continue
+            await conn.execute(text(f"ALTER TABLE {tbl} ENABLE ROW LEVEL SECURITY"))
+            await conn.execute(text(f"ALTER TABLE {tbl} FORCE ROW LEVEL SECURITY"))
+            policy_name = f"tenant_isolation_{tbl}"
+            await conn.execute(
+                text(
+                    f"""
+                    DO $$
+                    BEGIN
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_policies
+                            WHERE schemaname = current_schema()
+                              AND tablename = '{tbl}'
+                              AND policyname = '{policy_name}'
+                        ) THEN
+                            CREATE POLICY {policy_name} ON {tbl}
+                            USING (
+                                COALESCE(current_setting('app.rls_bypass', true), '') = 'on'
+                                OR (
+                                    tenant_id = COALESCE(NULLIF(current_setting('app.tenant_id', true), ''), 'default')
+                                    AND (
+                                        COALESCE(current_setting('app.user_id', true), '') = ''
+                                        OR user_id = current_setting('app.user_id', true)
+                                    )
+                                )
+                            )
+                            WITH CHECK (
+                                COALESCE(current_setting('app.rls_bypass', true), '') = 'on'
+                                OR (
+                                    tenant_id = COALESCE(NULLIF(current_setting('app.tenant_id', true), ''), 'default')
+                                    AND (
+                                        COALESCE(current_setting('app.user_id', true), '') = ''
+                                        OR user_id = current_setting('app.user_id', true)
+                                    )
+                                )
+                            );
+                        END IF;
+                    END $$;
+                    """
+                )
+            )
+
     async def health_check(self) -> dict[str, object]:
         try:
             async with self.engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
-            return {"ok": True, "backend": "postgresql" if self.is_postgres else "sqlite"}
+            return {
+                "ok": True,
+                "backend": "postgresql" if self.is_postgres else "sqlite",
+                "rls_enabled": bool(self.is_postgres and self.enable_rls),
+            }
         except Exception as exc:
             return {"ok": False, "backend": "postgresql" if self.is_postgres else "sqlite", "error": str(exc)}
 
     @asynccontextmanager
-    async def session(self) -> AsyncIterator[AsyncSession]:
+    async def session(
+        self,
+        *,
+        tenant_id: str | None = None,
+        user_id: str | None = None,
+        bypass_rls: bool = False,
+    ) -> AsyncIterator[AsyncSession]:
+        ctx = get_tenant_context()
+        eff_tid = tenant_id if tenant_id is not None else ctx.tenant_id
+        eff_uid = user_id if user_id is not None else ctx.user_id
         async with self.session_factory() as sess:
             try:
+                if self.is_postgres:
+                    if self.rls_role and not bypass_rls:
+                        await sess.execute(text(f"SET LOCAL ROLE {self.rls_role}"))
+                    await sess.execute(
+                        text(
+                            "SELECT "
+                            "set_config('app.tenant_id', :tid, true), "
+                            "set_config('app.user_id', :uid, true), "
+                            "set_config('app.rls_bypass', :bypass, true)"
+                        ),
+                        {
+                            "tid": eff_tid,
+                            "uid": eff_uid,
+                            "bypass": "on" if bypass_rls else "off",
+                        },
+                    )
                 yield sess
                 await sess.commit()
             except Exception:
                 await sess.rollback()
                 raise
+
+    @asynccontextmanager
+    async def admin_session(self) -> AsyncIterator[AsyncSession]:
+        """Cluster-wide control-plane session (crash recovery / worker cleanup) with explicit RLS bypass."""
+        async with self.session(bypass_rls=True) as sess:
+            yield sess
 
     async def close(self) -> None:
         await self.engine.dispose()

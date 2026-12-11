@@ -117,6 +117,36 @@ class Settings(BaseSettings):
     harness_context_window_tokens: int = Field(default=65_536, alias="HARNESS_CONTEXT_WINDOW_TOKENS")
     harness_obs_mask_keep_recent_turns: int = Field(default=4, alias="HARNESS_OBS_MASK_KEEP_RECENT_TURNS")
 
+    # Enterprise High-Concurrency Multi-Tenant Settings (defaults preserve zero-friction local dev)
+    aegis_enterprise_mode: bool = Field(default=False, alias="AEGIS_ENTERPRISE_MODE")
+    aegis_execution_mode: str = Field(default="inline", alias="AEGIS_EXECUTION_MODE")  # inline | distributed
+    aegis_enable_inline_scheduler: bool = Field(default=True, alias="AEGIS_ENABLE_INLINE_SCHEDULER")
+    aegis_db_enable_rls: bool = Field(default=True, alias="AEGIS_DB_ENABLE_RLS")
+    aegis_db_rls_role: str = Field(default="", alias="AEGIS_DB_RLS_ROLE")
+    aegis_db_pool_size: int = Field(default=20, alias="AEGIS_DB_POOL_SIZE")
+    aegis_db_max_overflow: int = Field(default=30, alias="AEGIS_DB_MAX_OVERFLOW")
+    aegis_artifact_backend: str = Field(default="db", alias="AEGIS_ARTIFACT_BACKEND")  # db | s3 | local
+    aegis_s3_endpoint_url: str = Field(default="", alias="AEGIS_S3_ENDPOINT_URL")
+    aegis_s3_bucket: str = Field(default="", alias="AEGIS_S3_BUCKET")
+    aegis_s3_access_key: str = Field(default="", alias="AEGIS_S3_ACCESS_KEY")
+    aegis_s3_secret_key: str = Field(default="", alias="AEGIS_S3_SECRET_KEY")
+    aegis_mcp_allow_stdio: bool = Field(default=True, alias="AEGIS_MCP_ALLOW_STDIO")
+    aegis_l3_backend: str = Field(default="docker", alias="AEGIS_L3_BACKEND")  # docker | docker_warm | gvisor | microvm_http | subprocess
+    aegis_l3_warm_pool_size: int = Field(default=0, alias="AEGIS_L3_WARM_POOL_SIZE")
+    aegis_docker_runtime: str = Field(default="", alias="AEGIS_DOCKER_RUNTIME")
+    aegis_sandbox_remote_url: str = Field(default="", alias="AEGIS_SANDBOX_REMOTE_URL")
+    aegis_sandbox_remote_token: str = Field(default="", alias="AEGIS_SANDBOX_REMOTE_TOKEN")
+    embeddings_remote_url: str = Field(default="", alias="EMBEDDINGS_REMOTE_URL")
+    embeddings_remote_api_key: str = Field(default="", alias="EMBEDDINGS_REMOTE_API_KEY")
+    model_main_pool_json: str = Field(default="", alias="MODEL_MAIN_POOL_JSON")
+    model_ttft_timeout_seconds: float = Field(default=30.0, alias="MODEL_TTFT_TIMEOUT_SECONDS")
+    model_hedge_delay_seconds: float = Field(default=0.0, alias="MODEL_HEDGE_DELAY_SECONDS")
+    tenant_default_rpm: int = Field(default=120, alias="AEGIS_TENANT_DEFAULT_RPM")
+    tenant_default_tpm: int = Field(default=300_000, alias="AEGIS_TENANT_DEFAULT_TPM")
+    tenant_default_max_concurrency: int = Field(default=10, alias="AEGIS_TENANT_DEFAULT_MAX_CONCURRENCY")
+    memory_default_ttl_days: int = Field(default=0, alias="AEGIS_MEMORY_DEFAULT_TTL_DAYS")
+    memory_scrub_pii: bool = Field(default=True, alias="AEGIS_MEMORY_SCRUB_PII")
+
     def ensure_workspace(self) -> None:
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
         (self.workspace_dir / "spill").mkdir(parents=True, exist_ok=True)
@@ -159,6 +189,9 @@ class Settings(BaseSettings):
             )
             or "duckduckgo-public",
             "workspace_dir": str(self.workspace_dir),
+            "enterprise_mode": self.aegis_enterprise_mode,
+            "execution_mode": self.aegis_execution_mode,
+            "rls_enabled": self.aegis_db_enable_rls and self.database_url.startswith("postgresql"),
         }
 
 

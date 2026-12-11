@@ -26,7 +26,9 @@ from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.observability import init_observability
 from aegis_pa.harness.recovery import CrashRecoveryManager
+from aegis_pa.infra.artifact_store import DatabaseArtifactStore, S3CompatibleArtifactStore
 from aegis_pa.infra.redis_client import RedisControlPlane
+from aegis_pa.infra.worker_pool import DistributedTaskBroker
 from aegis_pa.llm.embeddings import LocalEmbeddingService
 from aegis_pa.llm.q_llm import QuarantineExtractor
 from aegis_pa.llm.router import LLMRouter
@@ -57,17 +59,34 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cfg.ensure_workspace()
-        db = DatabaseManager(cfg.database_url)
+        db = DatabaseManager(
+            cfg.database_url,
+            pool_size=cfg.aegis_db_pool_size,
+            max_overflow=cfg.aegis_db_max_overflow,
+            enable_rls=cfg.aegis_db_enable_rls,
+            rls_role=cfg.aegis_db_rls_role,
+        )
         await db.init_schema()
 
         redis_cp = RedisControlPlane(cfg.redis_url, use_memory_fallback=redis_use_memory_fallback)
         await redis_cp.connect()
 
-        tree_store = SessionTreeStore(db=db, workspace_dir=cfg.workspace_dir)
+        if cfg.aegis_artifact_backend == "s3" and cfg.aegis_s3_endpoint_url and cfg.aegis_s3_bucket:
+            artifact_store: DatabaseArtifactStore | S3CompatibleArtifactStore = S3CompatibleArtifactStore(
+                endpoint_url=cfg.aegis_s3_endpoint_url,
+                bucket=cfg.aegis_s3_bucket,
+                bearer_token=cfg.aegis_s3_secret_key,
+            )
+        else:
+            artifact_store = DatabaseArtifactStore(db=db, local_fallback_dir=cfg.workspace_dir)
+
+        stateless_mode = cfg.aegis_enterprise_mode or cfg.aegis_execution_mode == "distributed"
+        tree_store = SessionTreeStore(db=db, workspace_dir=cfg.workspace_dir, stateless_mode=stateless_mode)
         projector = ContextProjector(
             workspace_dir=cfg.workspace_dir,
             context_window_tokens=cfg.harness_context_window_tokens,
             keep_recent_turns=cfg.harness_obs_mask_keep_recent_turns,
+            artifact_store=artifact_store,
         )
         llm_router = LLMRouter(settings=cfg, redis_cp=redis_cp, db=db)
         q_llm = QuarantineExtractor(llm_router=llm_router)
@@ -86,10 +105,21 @@ def create_app(
             q_llm=q_llm,
         )
 
-        # M3: 5-layer hybrid memory + local ONNX embeddings + Dreaming + L1 Monty + L3 File Analyzer + Routines + MCP + SubAgent
-        embeddings = LocalEmbeddingService(cache_dir=cfg.embeddings_cache_dir, enable_onnx=True)
+        # M3 / Enterprise: 5-layer hybrid memory + remote/ONNX embeddings + Dreaming + L1 Monty + L3 Pool + Routines + MCP + SubAgent
+        embeddings = LocalEmbeddingService(
+            cache_dir=cfg.embeddings_cache_dir,
+            enable_onnx=not stateless_mode,
+            remote_url=cfg.embeddings_remote_url,
+            remote_api_key=cfg.embeddings_remote_api_key,
+        )
         memory_store = MemoryStore(
-            db=db, workspace_dir=cfg.workspace_dir, embeddings=embeddings, llm_router=llm_router
+            db=db,
+            workspace_dir=cfg.workspace_dir,
+            embeddings=embeddings,
+            llm_router=llm_router,
+            default_ttl_days=cfg.memory_default_ttl_days,
+            scrub_pii=cfg.memory_scrub_pii,
+            stateless_mode=stateless_mode,
         )
         dreaming = DreamingEngine(
             db=db,
@@ -103,7 +133,16 @@ def create_app(
         monty_sandbox = MontyScriptSandbox()
         register_codemode_tool(tool_registry, monty_sandbox)
 
-        file_analyzer = IsolatedFileAnalyzer(workspace_dir=cfg.workspace_dir)
+        file_analyzer = IsolatedFileAnalyzer(
+            workspace_dir=cfg.workspace_dir,
+            l3_backend_mode=cfg.aegis_l3_backend,
+            warm_pool_size=cfg.aegis_l3_warm_pool_size,
+            docker_runtime=cfg.aegis_docker_runtime,
+            remote_sandbox_url=cfg.aegis_sandbox_remote_url,
+            remote_sandbox_token=cfg.aegis_sandbox_remote_token,
+        )
+        if file_analyzer.warm_pool_backend is not None:
+            await file_analyzer.warm_pool_backend.warmup()
         register_file_analysis_tools(tool_registry, file_analyzer)
 
         subagent_dispatcher = SubAgentDispatcher(
@@ -115,21 +154,32 @@ def create_app(
         )
         register_subagent_tool(tool_registry, subagent_dispatcher)
 
-        mcp_manager = MCPManager(lock_path=cfg.mcp_lock_path, tool_registry=tool_registry)
+        mcp_manager = MCPManager(
+            lock_path=cfg.mcp_lock_path,
+            tool_registry=tool_registry,
+            enterprise_mode=cfg.aegis_enterprise_mode,
+            allow_stdio=cfg.aegis_mcp_allow_stdio,
+        )
+        instance_id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         routines = RoutineScheduler(
             db=db,
             redis_cp=redis_cp,
             tool_registry=tool_registry,
             llm_router=llm_router,
             poll_seconds=cfg.routines_poll_interval_seconds,
+            instance_id=instance_id,
         )
         await routines.ensure_default_routines()
-        routines.start()
+        if cfg.aegis_enable_inline_scheduler:
+            routines.start()
 
-        instance_id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry, instance_id=instance_id)
         recovery_manager = CrashRecoveryManager(
             db=db, tree_store=tree_store, tool_registry=tool_registry, instance_id=instance_id
+        )
+        task_broker = DistributedTaskBroker(
+            redis_cp=redis_cp,
+            max_pending_per_tenant=cfg.tenant_default_max_concurrency * 2,
         )
         startup_recovery = await recovery_manager.run_startup_recovery()
         if startup_recovery["actions_count"] or startup_recovery["runs_count"]:
@@ -168,6 +218,8 @@ def create_app(
         app.state.subagent_dispatcher = subagent_dispatcher
         app.state.mcp_manager = mcp_manager
         app.state.routines = routines
+        app.state.artifact_store = artifact_store
+        app.state.task_broker = task_broker
         app.state.hitl_manager = hitl_manager
         app.state.recovery_manager = recovery_manager
         app.state.plugin_registry = plugin_registry
@@ -186,6 +238,9 @@ def create_app(
             await subagent_dispatcher.close()
             await mcp_manager.close_all()
             await monty_sandbox.close()
+            await file_analyzer.close()
+            if isinstance(artifact_store, S3CompatibleArtifactStore):
+                await artifact_store.close()
             embeddings.close()
             tasks = list(app.state.background_tasks)
             for t in tasks:

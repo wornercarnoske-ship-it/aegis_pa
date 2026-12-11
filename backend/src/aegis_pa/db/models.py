@@ -19,12 +19,19 @@ class SessionRecord(Base):
     __tablename__ = "sessions"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    device_id: Mapped[str] = mapped_column(String(64), default="")
     title: Mapped[str] = mapped_column(String(200), default="新对话")
     active_head_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     model_override: Mapped[str | None] = mapped_column(String(128), nullable=True)
     compaction_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        Index("ix_sessions_tenant_user_updated", "tenant_id", "user_id", "updated_at"),
+    )
 
 
 class SessionNodeRecord(Base):
@@ -33,6 +40,8 @@ class SessionNodeRecord(Base):
     __tablename__ = "session_nodes"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     session_id: Mapped[str] = mapped_column(String(64), ForeignKey("sessions.id", ondelete="CASCADE"), index=True)
     parent_id: Mapped[str | None] = mapped_column(String(64), ForeignKey("session_nodes.id", ondelete="SET NULL"), nullable=True, index=True)
     node_type: Mapped[str] = mapped_column(String(32), default="message")
@@ -60,6 +69,8 @@ class UsageEntryRecord(Base):
     __tablename__ = "usage_entries"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     run_id: Mapped[str] = mapped_column(String(64), index=True)
     trace_id: Mapped[str] = mapped_column(String(64), default="")
@@ -81,6 +92,8 @@ class ActionExecutionRecord(Base):
     __tablename__ = "action_executions"
 
     action_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     turn_id: Mapped[str] = mapped_column(String(64), index=True)
     tool_call_id: Mapped[str] = mapped_column(String(128), default="")
@@ -102,6 +115,10 @@ class ActionExecutionRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
+    __table_args__ = (
+        Index("ix_action_exec_tenant_status", "tenant_id", "user_id", "status", "created_at"),
+    )
+
 
 class LocalEmailRecord(Base):
     """Built-in local sandbox mailbox for M2 testing/demo before Google OAuth binding."""
@@ -109,6 +126,8 @@ class LocalEmailRecord(Base):
     __tablename__ = "local_emails"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     thread_id: Mapped[str] = mapped_column(String(64), index=True)
     folder: Mapped[str] = mapped_column(String(24), default="INBOX", index=True)  # INBOX | DRAFTS | SENT | TRASH
     sender: Mapped[str] = mapped_column(String(255), default="")
@@ -127,6 +146,8 @@ class LocalCalendarEventRecord(Base):
     __tablename__ = "local_calendar_events"
 
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     calendar_id: Mapped[str] = mapped_column(String(64), default="primary", index=True)
     summary: Mapped[str] = mapped_column(String(300), default="")
     description: Mapped[str] = mapped_column(Text, default="")
@@ -146,6 +167,9 @@ class TrustedContactRecord(Base):
     __tablename__ = "trusted_contacts"
 
     email: Mapped[str] = mapped_column(String(255), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    raw_email: Mapped[str] = mapped_column(String(255), default="")
     name: Mapped[str] = mapped_column(String(128), default="")
     note: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -157,6 +181,8 @@ class MemoryItemRecord(Base):
     __tablename__ = "memory_items"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     layer: Mapped[str] = mapped_column(String(24), default="L2_DAILY", index=True)  # L1_PROFILE | L2_DAILY | L3_INTENT
     category: Mapped[str] = mapped_column(String(32), default="fact", index=True)  # preference | fact | contact | intent
     fact_key: Mapped[str] = mapped_column(String(128), default="", index=True)
@@ -171,8 +197,13 @@ class MemoryItemRecord(Base):
     source_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     embedding_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     recall_count: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        Index("ix_memory_items_tenant_status_updated", "tenant_id", "user_id", "status", "updated_at"),
+    )
 
 
 class RoutineRecord(Base):
@@ -181,6 +212,8 @@ class RoutineRecord(Base):
     __tablename__ = "routines"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     name: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text, default="")
     prompt: Mapped[str] = mapped_column(Text)
@@ -192,6 +225,8 @@ class RoutineRecord(Base):
     last_snapshot_hash: Mapped[str] = mapped_column(String(64), default="")
     last_output: Mapped[str] = mapped_column(Text, default="")
     last_verdict: Mapped[str] = mapped_column(String(24), default="NEVER_RUN")  # PUSHED | NOOP | FAILED | NEVER_RUN
+    claimed_by: Mapped[str] = mapped_column(String(96), default="")
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -202,6 +237,8 @@ class SubAgentTaskRecord(Base):
     __tablename__ = "subagent_tasks"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     role: Mapped[str] = mapped_column(String(64), default="analyst")
     goal: Mapped[str] = mapped_column(Text)
@@ -218,6 +255,8 @@ class MCPServerRecord(Base):
     __tablename__ = "mcp_servers"
 
     name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     transport: Mapped[str] = mapped_column(String(32), default="stdio")  # stdio | streamable_http
     command_or_url: Mapped[str] = mapped_column(String(500))
     args_json: Mapped[str] = mapped_column(Text, default="[]")
@@ -228,11 +267,13 @@ class MCPServerRecord(Base):
 
 
 class ConnectorGrantRecord(Base):
-    """Tracks OAuth granted scopes for M2 Google/external connectors."""
+    """Tracks OAuth granted scopes for M2 Google/external connectors (scoped PK for multi-tenancy)."""
 
     __tablename__ = "connector_grants"
 
-    provider: Mapped[str] = mapped_column(String(64), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(192), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     account_email: Mapped[str] = mapped_column(String(255), default="")
     granted_scopes_json: Mapped[str] = mapped_column(Text, default="[]")
     status: Mapped[str] = mapped_column(String(32), default="DISCONNECTED")
@@ -246,6 +287,9 @@ class RunExecutionRecord(Base):
     __tablename__ = "run_executions"
 
     run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    device_id: Mapped[str] = mapped_column(String(64), default="")
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     status: Mapped[str] = mapped_column(String(32), default="RUNNING", index=True)
     # status: RUNNING | AWAITING_APPROVAL | COMPLETED | INTERRUPTED | FAILED | CANCELLED
@@ -258,6 +302,27 @@ class RunExecutionRecord(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TenantDocumentRecord(Base):
+    """Stateless DB-backed artifact/profile/spill/upload document store scoped by tenant_id + user_id."""
+
+    __tablename__ = "tenant_documents"
+
+    id: Mapped[str] = mapped_column(String(320), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    doc_key: Mapped[str] = mapped_column(String(200), index=True)
+    content: Mapped[str] = mapped_column(Text, default="")
+    content_type: Mapped[str] = mapped_column(String(64), default="text/markdown")
+    sha256: Mapped[str] = mapped_column(String(64), default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        Index("ix_tenant_docs_lookup", "tenant_id", "user_id", "doc_key"),
+    )
 
 
 def row_to_dict(row: Any) -> dict[str, Any]:

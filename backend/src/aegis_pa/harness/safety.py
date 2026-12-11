@@ -120,6 +120,25 @@ def redact_sensitive_text(text: str) -> tuple[str, list[str]]:
     return redacted, hits
 
 
+_MEMORY_BANK_CARD_RE = re.compile(r"(?<![A-Za-z0-9_-])(\d{16,19})(?![A-Za-z0-9_-])")
+_MEMORY_PASSWORD_RE = re.compile(
+    r"((?:密码|口令|password|passphrase|secret|api[_\s]?key)\s*[:=：是为]\s*)([A-Za-z0-9!@#$%^&*._\-]{6,64})",
+    re.I,
+)
+
+
+def scrub_pii_for_memory(text: str) -> tuple[str, list[str]]:
+    """Enterprise pre-storage PII & secret scrubber for long-term memory writes."""
+    scrubbed, hits = redact_sensitive_text(text)
+    if _MEMORY_BANK_CARD_RE.search(scrubbed):
+        hits.append("BANK_CARD")
+        scrubbed = _MEMORY_BANK_CARD_RE.sub("[REDACTED:BANK_CARD]", scrubbed)
+    if _MEMORY_PASSWORD_RE.search(scrubbed):
+        hits.append("CREDENTIAL_VALUE")
+        scrubbed = _MEMORY_PASSWORD_RE.sub(r"\1[REDACTED:SECRET]", scrubbed)
+    return scrubbed, list(dict.fromkeys(hits))
+
+
 def compute_action_id(session_id: str, turn_id: str, tool_name: str, args: dict[str, Any]) -> str:
     """Deterministic SHA256 hex action_id (also valid base32hex [0-9a-f] for Google Calendar)."""
     canonical = json.dumps(args, sort_keys=True, separators=(",", ":"), ensure_ascii=False)

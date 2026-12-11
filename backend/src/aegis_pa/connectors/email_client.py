@@ -19,6 +19,7 @@ from aegis_pa.harness.safety import probe_injection_signals, sanitize_html_to_te
 from aegis_pa.llm.q_llm import QuarantineExtractor
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
 from aegis_pa.security.google_oauth import GoogleOAuthManager
+from aegis_pa.tenancy import get_tenant_context, scoped_key
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +92,20 @@ def register_email_tools(
         norm = _extract_email_addr(addr)
         if not norm:
             return False
-        async with db.session() as sess:
-            rec = await sess.get(TrustedContactRecord, norm)
+        ctx = get_tenant_context()
+        async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            rec = (
+                await sess.execute(
+                    select(TrustedContactRecord).where(
+                        TrustedContactRecord.tenant_id == ctx.tenant_id,
+                        TrustedContactRecord.user_id == ctx.user_id,
+                        or_(
+                            TrustedContactRecord.email == scoped_key(norm, ctx),
+                            TrustedContactRecord.raw_email == norm,
+                        ),
+                    )
+                )
+            ).scalar_one_or_none()
             return rec is not None
 
     async def _use_real_gmail(need_write: bool = False) -> bool:
@@ -156,8 +169,13 @@ def register_email_tools(
                 )
             source = "gmail_api"
         elif settings.enable_local_mail_cal_sandbox:
-            async with db.session() as sess:
-                stmt = select(LocalEmailRecord).where(LocalEmailRecord.folder == folder)
+            ctx = get_tenant_context()
+            async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+                stmt = select(LocalEmailRecord).where(
+                    LocalEmailRecord.tenant_id == ctx.tenant_id,
+                    LocalEmailRecord.user_id == ctx.user_id,
+                    LocalEmailRecord.folder == folder,
+                )
                 if query:
                     tokens = [t.strip() for t in re.split(r"[\s,，]+", query) if t.strip() and t.upper() != "OR"]
                     conds = []
@@ -237,8 +255,17 @@ def register_email_tools(
             plain_body, html_body = _extract_gmail_body(md.get("payload") or {})
             source = "gmail_api"
         elif settings.enable_local_mail_cal_sandbox:
-            async with db.session() as sess:
-                rec = await sess.get(LocalEmailRecord, message_id)
+            ctx = get_tenant_context()
+            async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+                rec = (
+                    await sess.execute(
+                        select(LocalEmailRecord).where(
+                            LocalEmailRecord.id == message_id,
+                            LocalEmailRecord.tenant_id == ctx.tenant_id,
+                            LocalEmailRecord.user_id == ctx.user_id,
+                        )
+                    )
+                ).scalar_one_or_none()
                 if rec is None:
                     return ToolOutcome(content=f"未找到邮件 {message_id}", ok=False)
                 sender = rec.sender
@@ -327,11 +354,14 @@ def register_email_tools(
             draft_id = str(resp.json().get("id") or "")
             source = "gmail_api"
         elif settings.enable_local_mail_cal_sandbox:
+            ctx = get_tenant_context()
             draft_id = f"draft_{uuid.uuid4().hex[:10]}"
-            async with db.session() as sess:
+            async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 sess.add(
                     LocalEmailRecord(
                         id=draft_id,
+                        tenant_id=ctx.tenant_id,
+                        user_id=ctx.user_id,
                         thread_id=thread_id or f"thread_{uuid.uuid4().hex[:8]}",
                         folder="DRAFTS",
                         sender="me@local",
@@ -373,8 +403,15 @@ def register_email_tools(
             resp = await google_oauth.request_google_api("DELETE", f"{GMAIL_BASE}/drafts/{draft_id}")
             return {"deleted": resp.status_code in (200, 204, 404), "draft_id": draft_id}
         if draft_id:
-            async with db.session() as sess:
-                await sess.execute(delete(LocalEmailRecord).where(LocalEmailRecord.id == draft_id))
+            ctx = get_tenant_context()
+            async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+                await sess.execute(
+                    delete(LocalEmailRecord).where(
+                        LocalEmailRecord.id == draft_id,
+                        LocalEmailRecord.tenant_id == ctx.tenant_id,
+                        LocalEmailRecord.user_id == ctx.user_id,
+                    )
+                )
             return {"deleted": True, "draft_id": draft_id}
         return {"deleted": False}
 
@@ -429,10 +466,13 @@ def register_email_tools(
             sent_id = str(resp.json().get("id") or "")
             source = "gmail_api"
         elif settings.enable_local_mail_cal_sandbox:
-            async with db.session() as sess:
+            ctx = get_tenant_context()
+            async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 dup = (
                     await sess.execute(
                         select(LocalEmailRecord).where(
+                            LocalEmailRecord.tenant_id == ctx.tenant_id,
+                            LocalEmailRecord.user_id == ctx.user_id,
                             LocalEmailRecord.folder == "SENT",
                             LocalEmailRecord.rfc822_message_id == det_msgid,
                         )
@@ -448,6 +488,8 @@ def register_email_tools(
                 sess.add(
                     LocalEmailRecord(
                         id=sent_id,
+                        tenant_id=ctx.tenant_id,
+                        user_id=ctx.user_id,
                         thread_id=thread_id or f"thread_{action_id[:8]}",
                         folder="SENT",
                         sender="me@local",
@@ -507,10 +549,13 @@ def register_email_tools(
             except Exception as exc:
                 return {"state": "UNKNOWN", "reason": str(exc)}
         if settings.enable_local_mail_cal_sandbox:
-            async with db.session() as sess:
+            ctx = get_tenant_context()
+            async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 rec = (
                     await sess.execute(
                         select(LocalEmailRecord).where(
+                            LocalEmailRecord.tenant_id == ctx.tenant_id,
+                            LocalEmailRecord.user_id == ctx.user_id,
                             LocalEmailRecord.folder == "SENT",
                             LocalEmailRecord.rfc822_message_id == det_msgid,
                         )

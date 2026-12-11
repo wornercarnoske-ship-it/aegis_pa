@@ -15,6 +15,7 @@ from aegis_pa.db.models import LocalCalendarEventRecord
 from aegis_pa.harness.safety import sanitize_html_to_text
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
 from aegis_pa.security.google_oauth import GoogleOAuthManager
+from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -102,11 +103,14 @@ def register_calendar_tools(
             return "google_calendar_api", events, has_external
 
         if settings.enable_local_mail_cal_sandbox:
-            async with db.session() as sess:
+            ctx = get_tenant_context()
+            async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 rows = (
                     await sess.execute(
                         select(LocalCalendarEventRecord).where(
-                            LocalCalendarEventRecord.status != "cancelled"
+                            LocalCalendarEventRecord.tenant_id == ctx.tenant_id,
+                            LocalCalendarEventRecord.user_id == ctx.user_id,
+                            LocalCalendarEventRecord.status != "cancelled",
                         )
                     )
                 ).scalars().all()
@@ -301,8 +305,17 @@ def register_calendar_tools(
             source = "google_calendar_api"
             html_link = str(created.get("htmlLink") or "")
         elif settings.enable_local_mail_cal_sandbox:
-            async with db.session() as sess:
-                existing = await sess.get(LocalCalendarEventRecord, event_id)
+            ctx = get_tenant_context()
+            async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+                existing = (
+                    await sess.execute(
+                        select(LocalCalendarEventRecord).where(
+                            LocalCalendarEventRecord.id == event_id,
+                            LocalCalendarEventRecord.tenant_id == ctx.tenant_id,
+                            LocalCalendarEventRecord.user_id == ctx.user_id,
+                        )
+                    )
+                ).scalar_one_or_none()
                 if existing is not None:
                     return ToolOutcome(
                         content=f"日程已存在（本地幂等命中，event_id={event_id}）：{existing.summary}",
@@ -321,6 +334,8 @@ def register_calendar_tools(
                 sess.add(
                     LocalCalendarEventRecord(
                         id=event_id,
+                        tenant_id=ctx.tenant_id,
+                        user_id=ctx.user_id,
                         calendar_id="primary",
                         summary=summary,
                         description=description,
@@ -367,9 +382,14 @@ def register_calendar_tools(
             )
             return {"deleted": resp.status_code in (200, 204, 404, 410), "event_id": event_id}
         if event_id:
-            async with db.session() as sess:
+            ctx = get_tenant_context()
+            async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 await sess.execute(
-                    delete(LocalCalendarEventRecord).where(LocalCalendarEventRecord.id == event_id)
+                    delete(LocalCalendarEventRecord).where(
+                        LocalCalendarEventRecord.id == event_id,
+                        LocalCalendarEventRecord.tenant_id == ctx.tenant_id,
+                        LocalCalendarEventRecord.user_id == ctx.user_id,
+                    )
                 )
             return {"deleted": True, "event_id": event_id}
         return {"deleted": False}
@@ -397,8 +417,17 @@ def register_calendar_tools(
             except Exception as exc:
                 return {"state": "UNKNOWN", "reason": str(exc)}
         if settings.enable_local_mail_cal_sandbox:
-            async with db.session() as sess:
-                existing = await sess.get(LocalCalendarEventRecord, event_id)
+            ctx = get_tenant_context()
+            async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+                existing = (
+                    await sess.execute(
+                        select(LocalCalendarEventRecord).where(
+                            LocalCalendarEventRecord.id == event_id,
+                            LocalCalendarEventRecord.tenant_id == ctx.tenant_id,
+                            LocalCalendarEventRecord.user_id == ctx.user_id,
+                        )
+                    )
+                ).scalar_one_or_none()
             if existing is not None and existing.status != "cancelled":
                 return {
                     "state": "CONFIRMED_EXECUTED",

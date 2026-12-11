@@ -13,6 +13,7 @@ from sqlalchemy import delete, select
 from aegis_pa.api.auth import require_local_auth
 from aegis_pa.connectors.sandbox_seed import seed_local_sandbox_data
 from aegis_pa.db.models import LocalCalendarEventRecord, LocalEmailRecord, TrustedContactRecord
+from aegis_pa.tenancy import get_tenant_context, scoped_key, tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -80,20 +81,28 @@ async def decide_approval(
     is_replay = bool(resolved["idempotent_replay"])
     session_id = updated["session_id"]
 
-    # Check if all pending W2 approvals in this turn are now resolved -> auto resume loop in background
+    # Check if all pending W2 approvals in this turn are now resolved -> auto resume loop
     resumed = False
     if body.auto_resume and not is_replay and resolved["pending_remaining"] == 0:
         resumed = True
+        ctx = get_tenant_context()
+        if state.settings.aegis_execution_mode == "distributed" and getattr(state, "task_broker", None) is not None:
+            await state.task_broker.enqueue(
+                job_type="resume_approvals",
+                session_id=session_id,
+                tenant=ctx,
+            )
+        else:
+            async def _bg_resume() -> None:
+                with tenant_scope(ctx):
+                    try:
+                        await state.runtime.resume_after_approvals(session_id)
+                    except Exception as exc:
+                        logger.exception("Auto-resume after approval failed: %s", exc)
 
-        async def _bg_resume() -> None:
-            try:
-                await state.runtime.resume_after_approvals(session_id)
-            except Exception as exc:
-                logger.exception("Auto-resume after approval failed: %s", exc)
-
-        task = asyncio.create_task(_bg_resume())
-        state.background_tasks.add(task)
-        task.add_done_callback(state.background_tasks.discard)
+            task = asyncio.create_task(_bg_resume())
+            state.background_tasks.add(task)
+            task.add_done_callback(state.background_tasks.discard)
 
     return {"action": updated, "idempotent_replay": is_replay, "resumed": resumed}
 
@@ -165,26 +174,53 @@ async def google_oauth_disconnect(request: Request) -> dict[str, Any]:
 
 @m2_router.get("/contacts", dependencies=[Depends(require_local_auth)])
 async def list_contacts(request: Request) -> dict[str, Any]:
-    async with request.app.state.db.session() as sess:
-        rows = (await sess.execute(select(TrustedContactRecord).order_by(TrustedContactRecord.email))).scalars().all()
+    ctx = get_tenant_context()
+    async with request.app.state.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+        rows = (
+            await sess.execute(
+                select(TrustedContactRecord)
+                .where(
+                    TrustedContactRecord.tenant_id == ctx.tenant_id,
+                    TrustedContactRecord.user_id == ctx.user_id,
+                )
+                .order_by(TrustedContactRecord.email)
+            )
+        ).scalars().all()
     return {
-        "contacts": [{"email": r.email, "name": r.name, "note": r.note} for r in rows]
+        "contacts": [{"email": r.raw_email or r.email, "name": r.name, "note": r.note} for r in rows]
     }
 
 
 @m2_router.post("/contacts", dependencies=[Depends(require_local_auth)])
 async def upsert_contact(body: ContactCreateRequest, request: Request) -> dict[str, Any]:
+    ctx = get_tenant_context()
     email_norm = body.email.strip().lower()
-    async with request.app.state.db.session() as sess:
-        rec = TrustedContactRecord(email=email_norm, name=body.name.strip(), note=body.note.strip())
+    pk = scoped_key(email_norm, ctx)
+    async with request.app.state.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+        rec = TrustedContactRecord(
+            email=pk,
+            tenant_id=ctx.tenant_id,
+            user_id=ctx.user_id,
+            raw_email=email_norm,
+            name=body.name.strip(),
+            note=body.note.strip(),
+        )
         await sess.merge(rec)
     return {"contact": {"email": email_norm, "name": body.name.strip(), "note": body.note.strip()}}
 
 
 @m2_router.delete("/contacts/{email}", dependencies=[Depends(require_local_auth)])
 async def delete_contact(email: str, request: Request) -> dict[str, Any]:
-    async with request.app.state.db.session() as sess:
-        await sess.execute(delete(TrustedContactRecord).where(TrustedContactRecord.email == email.strip().lower()))
+    ctx = get_tenant_context()
+    email_norm = email.strip().lower()
+    async with request.app.state.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+        await sess.execute(
+            delete(TrustedContactRecord).where(
+                TrustedContactRecord.tenant_id == ctx.tenant_id,
+                TrustedContactRecord.user_id == ctx.user_id,
+                TrustedContactRecord.email == scoped_key(email_norm, ctx),
+            )
+        )
     return {"deleted": True}
 
 
@@ -192,10 +228,32 @@ async def delete_contact(email: str, request: Request) -> dict[str, Any]:
 
 @m2_router.get("/sandbox/status", dependencies=[Depends(require_local_auth)])
 async def sandbox_status(request: Request) -> dict[str, Any]:
-    async with request.app.state.db.session() as sess:
-        emails = (await sess.execute(select(LocalEmailRecord))).scalars().all()
-        events = (await sess.execute(select(LocalCalendarEventRecord))).scalars().all()
-        contacts = (await sess.execute(select(TrustedContactRecord))).scalars().all()
+    ctx = get_tenant_context()
+    async with request.app.state.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+        emails = (
+            await sess.execute(
+                select(LocalEmailRecord).where(
+                    LocalEmailRecord.tenant_id == ctx.tenant_id,
+                    LocalEmailRecord.user_id == ctx.user_id,
+                )
+            )
+        ).scalars().all()
+        events = (
+            await sess.execute(
+                select(LocalCalendarEventRecord).where(
+                    LocalCalendarEventRecord.tenant_id == ctx.tenant_id,
+                    LocalCalendarEventRecord.user_id == ctx.user_id,
+                )
+            )
+        ).scalars().all()
+        contacts = (
+            await sess.execute(
+                select(TrustedContactRecord).where(
+                    TrustedContactRecord.tenant_id == ctx.tenant_id,
+                    TrustedContactRecord.user_id == ctx.user_id,
+                )
+            )
+        ).scalars().all()
     by_folder: dict[str, int] = {}
     for em in emails:
         by_folder[em.folder] = by_folder.get(em.folder, 0) + 1

@@ -10,7 +10,9 @@ from aegis_pa.config import Settings
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.recovery import DEFAULT_STALE_AFTER_SECONDS, CrashRecoveryManager
-from aegis_pa.infra.redis_client import RedisControlPlane
+from aegis_pa.infra.artifact_store import ArtifactStore, DatabaseArtifactStore
+from aegis_pa.infra.redis_client import InMemoryRedisBroker, RedisControlPlane
+from aegis_pa.infra.worker_pool import DistributedTaskBroker
 from aegis_pa.llm.providers import BaseLLMProvider, ProviderRegistry
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.plugins import AgentPlugin, PluginContext, PluginRegistry
@@ -20,14 +22,67 @@ from aegis_pa.runtime.hooks import HarnessHook, HookRegistry, create_default_hoo
 from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import ToolRegistry, ToolSpec
+from aegis_pa.tenancy import TenantContext, tenant_scope
+
+
+class TenantHarnessView:
+    """Lightweight multi-tenant scoped view sharing the underlying stateless AegisHarness pools."""
+
+    def __init__(self, harness: AegisHarness, ctx: TenantContext) -> None:
+        self._harness = harness
+        self.ctx = ctx
+
+    async def create_session(self, title: str = "SDK Session") -> dict[str, Any]:
+        with tenant_scope(self.ctx):
+            return await self._harness.create_session(title)
+
+    async def list_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
+        with tenant_scope(self.ctx):
+            return await self._harness.tree_store.list_sessions(limit=limit)
+
+    async def run(self, session_id: str, user_message: str, **kwargs: Any) -> dict[str, Any]:
+        with tenant_scope(self.ctx):
+            return await self._harness.run(session_id, user_message, **kwargs)
+
+    async def list_approvals(self, *, session_id: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
+        with tenant_scope(self.ctx):
+            return await self._harness.hitl_manager.list_actions(session_id=session_id, status=status)
+
+    async def approve(
+        self,
+        action_id: str,
+        *,
+        edited_args: dict[str, Any] | None = None,
+        auto_resume: bool = False,
+    ) -> dict[str, Any]:
+        with tenant_scope(self.ctx):
+            return await self._harness.approve(action_id, edited_args=edited_args, auto_resume=auto_resume)
+
+    async def reject(
+        self,
+        action_id: str,
+        reason: str = "Rejected",
+        *,
+        auto_resume: bool = False,
+    ) -> dict[str, Any]:
+        with tenant_scope(self.ctx):
+            return await self._harness.reject(action_id, reason=reason, auto_resume=auto_resume)
+
+    async def undo(self, action_id: str) -> dict[str, Any]:
+        with tenant_scope(self.ctx):
+            return await self._harness.undo(action_id)
+
+    async def resume(self, session_id: str) -> dict[str, Any]:
+        with tenant_scope(self.ctx):
+            return await self._harness.resume(session_id)
 
 
 class AegisHarness:
-    """Standalone, zero-FastAPI embeddable Agent Harness SDK.
+    """Standalone, zero-FastAPI embeddable Agent Harness SDK (single-tenant & enterprise multi-tenant).
 
     Enables reusing Aegis's full production runtime (Double-Loop, Session Tree, 5-Segment Prefix Projector,
     Structured Compactor, Lifecycle Hooks + DLP, Persistent HITL Idempotency, Crash Recovery Reconciler,
-    and Multi-Provider LLM Router) inside ANY custom Agent (DevOps, Coding, Data Ops, CLI, or Personal Agent).
+    Enterprise Multi-Key LLM Gateway, Fair-Queued Task Broker, and RLS Multi-Tenancy) inside ANY custom Agent.
     """
 
     def __init__(
@@ -46,6 +101,8 @@ class AegisHarness:
         recovery_manager: CrashRecoveryManager,
         plugin_registry: PluginRegistry,
         runtime: AgentRuntime,
+        artifact_store: ArtifactStore | None = None,
+        task_broker: DistributedTaskBroker | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -60,6 +117,8 @@ class AegisHarness:
         self.recovery_manager = recovery_manager
         self.plugin_registry = plugin_registry
         self.runtime = runtime
+        self.artifact_store = artifact_store
+        self.task_broker = task_broker
         self._owns_router = isinstance(llm_router, LLMRouter)
 
     @classmethod
@@ -69,10 +128,15 @@ class AegisHarness:
         workspace_dir: Path,
         database_url: str | None = None,
         redis_url: str = "",
+        shared_redis_broker: InMemoryRedisBroker | None = None,
         llm_provider: str = "openai",
         model_name: str = "qwen4-35b-a3b",
         model_base_url: str = "http://127.0.0.1:8080/v1",
         model_api_key: str = "",
+        model_main_pool_json: str = "",
+        enterprise_mode: bool = False,
+        enable_rls: bool = True,
+        stateless_mode: bool = False,
         llm_router_override: Any | None = None,
         plugins: list[AgentPlugin] | None = None,
         hooks: list[HarnessHook] | None = None,
@@ -93,17 +157,31 @@ class AegisHarness:
             MODEL_MAIN_NAME=model_name,
             MODEL_MAIN_BASE_URL=model_base_url,
             MODEL_MAIN_API_KEY=model_api_key,
+            MODEL_MAIN_POOL_JSON=model_main_pool_json,
             MODEL_DECISION_ENABLED=False,
+            AEGIS_ENTERPRISE_MODE=enterprise_mode,
+            AEGIS_DB_ENABLE_RLS=enable_rls,
         )
         cfg.workspace_dir = ws
 
-        db = DatabaseManager(db_url)
+        db = DatabaseManager(
+            db_url,
+            pool_size=cfg.aegis_db_pool_size,
+            max_overflow=cfg.aegis_db_max_overflow,
+            enable_rls=cfg.aegis_db_enable_rls,
+            rls_role=cfg.aegis_db_rls_role,
+        )
         await db.init_schema()
-        redis_cp = RedisControlPlane(redis_url or None, use_memory_fallback=True)
+        redis_cp = RedisControlPlane(
+            redis_url or None,
+            use_memory_fallback=True,
+            shared_broker=shared_redis_broker,
+        )
         await redis_cp.connect()
 
-        tree_store = SessionTreeStore(db=db, workspace_dir=ws)
-        projector = ContextProjector(workspace_dir=ws)
+        artifact_store = DatabaseArtifactStore(db=db, local_fallback_dir=ws if not stateless_mode else None)
+        tree_store = SessionTreeStore(db=db, workspace_dir=ws, stateless_mode=stateless_mode)
+        projector = ContextProjector(workspace_dir=ws, artifact_store=artifact_store)
         tool_registry = ToolRegistry(projector=projector)
         hook_registry = create_default_hook_registry()
         for h in hooks or []:
@@ -150,6 +228,10 @@ class AegisHarness:
             compactor=compactor,
             instance_id=inst_id,
         )
+        task_broker = DistributedTaskBroker(
+            redis_cp=redis_cp,
+            max_pending_per_tenant=cfg.tenant_default_max_concurrency * 2,
+        )
 
         inst = cls(
             settings=cfg,
@@ -165,10 +247,26 @@ class AegisHarness:
             recovery_manager=recovery_manager,
             plugin_registry=plugin_registry,
             runtime=runtime,
+            artifact_store=artifact_store,
+            task_broker=task_broker,
         )
         if run_recovery_on_start:
             await recovery_manager.run_startup_recovery(stale_after_seconds=stale_after_seconds)
         return inst
+
+    def for_tenant(
+        self,
+        tenant_id: str,
+        user_id: str = "default",
+        *,
+        device_id: str = "",
+        tier: str = "standard",
+    ) -> TenantHarnessView:
+        """Return a strict tenant-scoped handle sharing this harness's stateless connection pools."""
+        return TenantHarnessView(
+            self,
+            TenantContext(tenant_id=tenant_id, user_id=user_id, device_id=device_id, tier=tier),
+        )
 
     def register_tool(self, spec: ToolSpec) -> None:
         self.tool_registry.register(spec)

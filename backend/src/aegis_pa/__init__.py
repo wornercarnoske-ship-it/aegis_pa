@@ -18,6 +18,12 @@ __all__ = [
     "ToolOutcome",
     "BaseLLMProvider",
     "ProviderRegistry",
+    "TenantContext",
+    "tenant_scope",
+    "UpstreamEndpoint",
+    "EndpointPool",
+    "DistributedTaskBroker",
+    "HarnessWorker",
 ]
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
@@ -31,6 +37,12 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "ToolOutcome": ("aegis_pa.runtime.tools", "ToolOutcome"),
     "BaseLLMProvider": ("aegis_pa.llm.providers", "BaseLLMProvider"),
     "ProviderRegistry": ("aegis_pa.llm.providers", "ProviderRegistry"),
+    "TenantContext": ("aegis_pa.tenancy", "TenantContext"),
+    "tenant_scope": ("aegis_pa.tenancy", "tenant_scope"),
+    "UpstreamEndpoint": ("aegis_pa.llm.gateway", "UpstreamEndpoint"),
+    "EndpointPool": ("aegis_pa.llm.gateway", "EndpointPool"),
+    "DistributedTaskBroker": ("aegis_pa.infra.worker_pool", "DistributedTaskBroker"),
+    "HarnessWorker": ("aegis_pa.infra.worker_pool", "HarnessWorker"),
 }
 
 

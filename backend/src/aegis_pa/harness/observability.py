@@ -13,6 +13,8 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
+from aegis_pa.tenancy import ctx_device_id, ctx_tenant_id, ctx_user_id
+
 ctx_session_id: ContextVar[str] = ContextVar("aegis_session_id", default="")
 ctx_run_id: ContextVar[str] = ContextVar("aegis_run_id", default="")
 
@@ -42,6 +44,26 @@ METRIC_PREFIX_STABILITY = Counter(
     "Prefix stability checks across turns",
     ["result"],  # hit | miss | first
 )
+METRIC_LLM_TTFT = Histogram(
+    "aegis_llm_ttft_seconds",
+    "Time to first token in seconds",
+    ["endpoint_id", "model"],
+)
+METRIC_LLM_ENDPOINT_SWITCHES = Counter(
+    "aegis_llm_endpoint_switches_total",
+    "LLM gateway endpoint failovers and hedged switches",
+    ["reason", "from_ep", "to_ep"],
+)
+METRIC_TENANT_QUOTA_REJECTS = Counter(
+    "aegis_tenant_quota_rejects_total",
+    "Tenant RPM/TPM/concurrency quota rejections",
+    ["tenant_id", "kind"],
+)
+METRIC_QUEUE_JOBS_TOTAL = Counter(
+    "aegis_queue_jobs_total",
+    "Distributed task broker jobs",
+    ["queue", "status"],
+)
 
 
 class JsonLogFormatter(logging.Formatter):
@@ -68,6 +90,9 @@ class JsonLogFormatter(logging.Formatter):
             "msg": record.getMessage(),
             "otel_trace_id": trace_id,
             "otel_span_id": span_id,
+            "tenant_id": ctx_tenant_id.get("default"),
+            "user_id": ctx_user_id.get("default"),
+            "device_id": ctx_device_id.get(""),
             "session_id": ctx_session_id.get(""),
             "run_id": ctx_run_id.get(""),
         }

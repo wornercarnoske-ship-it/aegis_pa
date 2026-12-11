@@ -19,6 +19,8 @@ from aegis_pa.api.auth import (
     verify_session_token,
 )
 from aegis_pa.db.models import UsageEntryRecord
+from aegis_pa.infra.worker_pool import BackpressureError
+from aegis_pa.tenancy import get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +71,7 @@ async def health(request: Request, probe_models: bool = Query(default=False)) ->
         "database": db_health,
         "redis": redis_health,
         "config": state.settings.redacted_summary(),
+        "llm_pool_size": len(state.llm_router.endpoint_pool.endpoints),
         "tools": state.tool_registry.catalog_summary(),
     }
     if probe_models:
@@ -138,15 +141,16 @@ async def get_session_tree(session_id: str, request: Request) -> dict[str, Any]:
         tree = await request.app.state.tree_store.get_full_tree(session_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Session not found")
-    active_run = request.app.state.runtime.get_active_run(session_id)
-    tree["is_running"] = active_run is not None
-    tree["active_run_id"] = active_run.run_id if active_run else None
+    is_running, active_run_id = await request.app.state.runtime.is_session_running(session_id)
+    tree["is_running"] = is_running
+    tree["active_run_id"] = active_run_id
     return tree
 
 
 @router.post("/sessions/{session_id}/switch-head", dependencies=[Depends(require_local_auth)])
 async def switch_head(session_id: str, body: SwitchHeadRequest, request: Request) -> dict[str, Any]:
-    if request.app.state.runtime.get_active_run(session_id) is not None:
+    is_running, _ = await request.app.state.runtime.is_session_running(session_id)
+    if is_running:
         raise HTTPException(status_code=409, detail="当前会话正在运行中，请先停止再切换分支")
     try:
         tree = await request.app.state.tree_store.switch_head(session_id, body.target_node_id)
@@ -171,39 +175,67 @@ async def post_message(
     if sess is None:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    active_run = state.runtime.get_active_run(session_id)
+    is_running, active_run_id = await state.runtime.is_session_running(session_id)
 
-    # Explicit steering or follow-up when a run is already active
+    # Explicit steering or follow-up when a run is already active (local OR remote worker pod!)
     if body.mode == "steer":
         ok = await state.runtime.inject_steering(session_id, body.content)
         if not ok:
-            # No active run; fall through and launch a fresh turn
             pass
         else:
-            return {"accepted": True, "action": "steering_queued", "run_id": active_run.run_id if active_run else None}
+            return {"accepted": True, "action": "steering_queued", "run_id": active_run_id}
 
     if body.mode == "followup":
         ok = await state.runtime.enqueue_followup(session_id, body.content)
         if ok:
-            return {"accepted": True, "action": "followup_queued", "run_id": active_run.run_id if active_run else None}
+            return {"accepted": True, "action": "followup_queued", "run_id": active_run_id}
 
     # If user hits Enter while running in "send" mode, seamlessly steer the active run
-    if active_run is not None and body.mode == "send":
+    if is_running and body.mode == "send":
         await state.runtime.inject_steering(session_id, body.content)
-        return {"accepted": True, "action": "steering_queued", "run_id": active_run.run_id}
+        return {"accepted": True, "action": "steering_queued", "run_id": active_run_id}
 
-    # Launch background turn tracked in app.state.background_tasks for graceful drain
-    async def _bg_run() -> None:
+    ctx = get_tenant_context()
+    # Distributed Worker Pool mode (stateless Gateway Pod enqueues fair job -> Worker Pod executes)
+    if state.settings.aegis_execution_mode == "distributed" and getattr(state, "task_broker", None) is not None:
         try:
-            await state.runtime.run_turn(
+            env = await state.task_broker.enqueue(
+                job_type="run_turn",
                 session_id=session_id,
-                user_message=body.content,
-                parent_node_id=body.parent_node_id,
-                model_override=body.model_override,
-                deadline_ms=x_deadline_ms,
+                tenant=ctx,
+                payload={
+                    "user_message": body.content,
+                    "parent_node_id": body.parent_node_id,
+                    "model_override": body.model_override,
+                    "deadline_ms": x_deadline_ms,
+                },
             )
-        except Exception as exc:
-            logger.exception("Background run_turn error: %s", exc)
+            return {
+                "accepted": True,
+                "action": "run_queued",
+                "job_id": env.job_id,
+                "session_id": session_id,
+            }
+        except BackpressureError as exc:
+            raise HTTPException(
+                status_code=429,
+                detail=str(exc),
+                headers={"Retry-After": str(int(exc.retry_after_seconds))},
+            )
+
+    # Inline execution mode (preserves TenantContext across background asyncio task)
+    async def _bg_run() -> None:
+        with tenant_scope(ctx):
+            try:
+                await state.runtime.run_turn(
+                    session_id=session_id,
+                    user_message=body.content,
+                    parent_node_id=body.parent_node_id,
+                    model_override=body.model_override,
+                    deadline_ms=x_deadline_ms,
+                )
+            except Exception as exc:
+                logger.exception("Background run_turn error: %s", exc)
 
     task = asyncio.create_task(_bg_run())
     state.background_tasks.add(task)

@@ -17,6 +17,7 @@ from aegis_pa.db.models import ActionExecutionRecord
 from aegis_pa.harness.observability import METRIC_TOOL_CALLS_TOTAL
 from aegis_pa.harness.safety import TurnTaintState
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry
+from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -89,13 +90,24 @@ class HITLApprovalManager:
             or bool(dlp_warnings)
         )
 
-        async with self.db.session() as sess:
-            existing = await sess.get(ActionExecutionRecord, action_id)
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            existing = (
+                await sess.execute(
+                    select(ActionExecutionRecord).where(
+                        ActionExecutionRecord.action_id == action_id,
+                        ActionExecutionRecord.tenant_id == ctx.tenant_id,
+                        ActionExecutionRecord.user_id == ctx.user_id,
+                    )
+                )
+            ).scalar_one_or_none()
             if existing is not None:
                 return self._to_dict(existing), existing.status == "SUCCEEDED"
 
             rec = ActionExecutionRecord(
                 action_id=action_id,
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
                 session_id=session_id,
                 turn_id=turn_id,
                 tool_call_id=tool_call_id,
@@ -128,12 +140,23 @@ class HITLApprovalManager:
         ok: bool,
     ) -> dict[str, Any]:
         """Record an automatically executed reversible W1 action (e.g. email_draft) for audit & undo."""
-        async with self.db.session() as sess:
-            existing = await sess.get(ActionExecutionRecord, action_id)
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            existing = (
+                await sess.execute(
+                    select(ActionExecutionRecord).where(
+                        ActionExecutionRecord.action_id == action_id,
+                        ActionExecutionRecord.tenant_id == ctx.tenant_id,
+                        ActionExecutionRecord.user_id == ctx.user_id,
+                    )
+                )
+            ).scalar_one_or_none()
             if existing is not None:
                 return self._to_dict(existing)
             rec = ActionExecutionRecord(
                 action_id=action_id,
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
                 session_id=session_id,
                 turn_id=turn_id,
                 tool_call_id=tool_call_id,
@@ -159,11 +182,14 @@ class HITLApprovalManager:
     ) -> dict[str, Any]:
         """Atomically claim PENDING_APPROVAL -> EXECUTING and execute idempotently."""
         now_utc = datetime.now(timezone.utc)
-        async with self.db.session() as sess:
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             res = await sess.execute(
                 update(ActionExecutionRecord)
                 .where(
                     ActionExecutionRecord.action_id == action_id,
+                    ActionExecutionRecord.tenant_id == ctx.tenant_id,
+                    ActionExecutionRecord.user_id == ctx.user_id,
                     ActionExecutionRecord.status == "PENDING_APPROVAL",
                 )
                 .values(
@@ -176,7 +202,15 @@ class HITLApprovalManager:
                 )
             )
             claimed = (res.rowcount or 0) == 1
-            rec = await sess.get(ActionExecutionRecord, action_id)
+            rec = (
+                await sess.execute(
+                    select(ActionExecutionRecord).where(
+                        ActionExecutionRecord.action_id == action_id,
+                        ActionExecutionRecord.tenant_id == ctx.tenant_id,
+                        ActionExecutionRecord.user_id == ctx.user_id,
+                    )
+                )
+            ).scalar_one_or_none()
             if rec is None:
                 raise KeyError(f"Action not found: {action_id}")
             if not claimed:
@@ -244,8 +278,17 @@ class HITLApprovalManager:
             await asyncio.gather(hb_task, return_exceptions=True)
 
     async def reject_action(self, action_id: str, reason: str = "用户拒绝执行") -> dict[str, Any]:
-        async with self.db.session() as sess:
-            rec = await sess.get(ActionExecutionRecord, action_id)
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            rec = (
+                await sess.execute(
+                    select(ActionExecutionRecord).where(
+                        ActionExecutionRecord.action_id == action_id,
+                        ActionExecutionRecord.tenant_id == ctx.tenant_id,
+                        ActionExecutionRecord.user_id == ctx.user_id,
+                    )
+                )
+            ).scalar_one_or_none()
             if rec is None:
                 raise KeyError(f"Action not found: {action_id}")
             if rec.status == "PENDING_APPROVAL":
@@ -256,8 +299,17 @@ class HITLApprovalManager:
             return self._to_dict(rec)
 
     async def undo_action(self, action_id: str) -> dict[str, Any]:
-        async with self.db.session() as sess:
-            rec = await sess.get(ActionExecutionRecord, action_id)
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            rec = (
+                await sess.execute(
+                    select(ActionExecutionRecord).where(
+                        ActionExecutionRecord.action_id == action_id,
+                        ActionExecutionRecord.tenant_id == ctx.tenant_id,
+                        ActionExecutionRecord.user_id == ctx.user_id,
+                    )
+                )
+            ).scalar_one_or_none()
             if rec is None:
                 raise KeyError(f"Action not found: {action_id}")
             if rec.status != "SUCCEEDED":
@@ -284,8 +336,17 @@ class HITLApprovalManager:
             return self._to_dict(rec)
 
     async def get_action(self, action_id: str) -> dict[str, Any] | None:
-        async with self.db.session() as sess:
-            rec = await sess.get(ActionExecutionRecord, action_id)
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            rec = (
+                await sess.execute(
+                    select(ActionExecutionRecord).where(
+                        ActionExecutionRecord.action_id == action_id,
+                        ActionExecutionRecord.tenant_id == ctx.tenant_id,
+                        ActionExecutionRecord.user_id == ctx.user_id,
+                    )
+                )
+            ).scalar_one_or_none()
             return self._to_dict(rec) if rec else None
 
     async def list_actions(
@@ -295,8 +356,17 @@ class HITLApprovalManager:
         status: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        async with self.db.session() as sess:
-            stmt = select(ActionExecutionRecord).order_by(desc(ActionExecutionRecord.created_at)).limit(limit)
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            stmt = (
+                select(ActionExecutionRecord)
+                .where(
+                    ActionExecutionRecord.tenant_id == ctx.tenant_id,
+                    ActionExecutionRecord.user_id == ctx.user_id,
+                )
+                .order_by(desc(ActionExecutionRecord.created_at))
+                .limit(limit)
+            )
             if session_id:
                 stmt = stmt.where(ActionExecutionRecord.session_id == session_id)
             if status:

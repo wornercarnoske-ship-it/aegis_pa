@@ -8,13 +8,14 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, or_, select, update
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import RoutineRecord
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.runtime.tools import ToolRegistry
+from aegis_pa.tenancy import get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +42,14 @@ class RoutineScheduler:
         tool_registry: ToolRegistry,
         llm_router: LLMRouter,
         poll_seconds: int = 30,
+        instance_id: str | None = None,
     ) -> None:
         self.db = db
         self.redis_cp = redis_cp
         self.tool_registry = tool_registry
         self.llm_router = llm_router
         self.poll_seconds = max(5, poll_seconds)
+        self.instance_id = instance_id or f"rtn_{uuid.uuid4().hex[:8]}"
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
 
@@ -106,13 +109,19 @@ class RoutineScheduler:
 
     async def _tick_due_routines(self) -> None:
         now = datetime.now(timezone.utc)
-        async with self.db.session() as sess:
+        async with self.db.admin_session() as sess:
             rows = (
                 await sess.execute(select(RoutineRecord).where(RoutineRecord.enabled.is_(True)))
             ).scalars().all()
         for r in rows:
-            if r.last_run_at is None or (now - r.last_run_at) >= timedelta(minutes=max(1, r.interval_minutes)):
-                await self.run_routine(r.id, force_push=False)
+            last_run = r.last_run_at
+            if last_run is not None and last_run.tzinfo is None:
+                last_run = last_run.replace(tzinfo=timezone.utc)
+            if last_run is None or (now - last_run) >= timedelta(minutes=max(1, r.interval_minutes)):
+                tid = getattr(r, "tenant_id", "default") or "default"
+                uid = getattr(r, "user_id", "default") or "default"
+                with tenant_scope(tenant_id=tid, user_id=uid):
+                    await self.run_routine(r.id, force_push=False)
 
     async def create_routine(
         self,
@@ -123,10 +132,13 @@ class RoutineScheduler:
         summary_instruction: str,
         interval_minutes: int = 60,
     ) -> dict[str, Any]:
+        ctx = get_tenant_context()
         rid = f"rtn_{uuid.uuid4().hex[:10]}"
         # Enforce disabled=False by design so user must test-run before enabling
         rec = RoutineRecord(
             id=rid,
+            tenant_id=ctx.tenant_id,
+            user_id=ctx.user_id,
             name=name[:160],
             description=description,
             prompt=json.dumps({"checks": checks, "summary_instruction": summary_instruction}, ensure_ascii=False),
@@ -135,14 +147,23 @@ class RoutineScheduler:
             status="IDLE",
             last_verdict="NEVER_RUN",
         )
-        async with self.db.session() as sess:
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             sess.add(rec)
             await sess.flush()
             return self._to_dict(rec)
 
     async def set_enabled(self, routine_id: str, enabled: bool) -> dict[str, Any]:
-        async with self.db.session() as sess:
-            rec = await sess.get(RoutineRecord, routine_id)
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            rec = (
+                await sess.execute(
+                    select(RoutineRecord).where(
+                        RoutineRecord.id == routine_id,
+                        RoutineRecord.tenant_id == ctx.tenant_id,
+                        RoutineRecord.user_id == ctx.user_id,
+                    )
+                )
+            ).scalar_one_or_none()
             if rec is None:
                 raise KeyError(f"Routine not found: {routine_id}")
             rec.enabled = enabled
@@ -154,9 +175,17 @@ class RoutineScheduler:
             return self._to_dict(rec)
 
     async def list_routines(self) -> list[dict[str, Any]]:
-        async with self.db.session() as sess:
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             rows = (
-                await sess.execute(select(RoutineRecord).order_by(desc(RoutineRecord.updated_at)))
+                await sess.execute(
+                    select(RoutineRecord)
+                    .where(
+                        RoutineRecord.tenant_id == ctx.tenant_id,
+                        RoutineRecord.user_id == ctx.user_id,
+                    )
+                    .order_by(desc(RoutineRecord.updated_at))
+                )
             ).scalars().all()
         return [self._to_dict(r) for r in rows]
 
@@ -168,16 +197,92 @@ class RoutineScheduler:
         override_snapshot: str | None = None,
         simulate_failure: bool = False,
     ) -> dict[str, Any]:
-        """Execute a single routine pass with Quiet-on-Noop gating and 2-strike failure pause."""
-        async with self.db.session() as sess:
-            rec = await sess.get(RoutineRecord, routine_id)
-            if rec is None:
-                raise KeyError(f"Routine not found: {routine_id}")
-            prev_hash = rec.last_snapshot_hash
-            prev_output = rec.last_output
-            prompt_raw = rec.prompt
-            routine_name = rec.name
-            rec.status = "RUNNING"
+        """Execute a routine pass safely under multi-replica leader claim + Quiet-on-Noop gating."""
+        ctx = get_tenant_context()
+        now_utc = datetime.now(timezone.utc)
+        lease_until = now_utc + timedelta(seconds=120)
+
+        try:
+            async with self.redis_cp.lane_lock(f"routine:{routine_id}", ttl_seconds=120, acquire_timeout=0.05):
+                async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+                    rec = (
+                        await sess.execute(
+                            select(RoutineRecord).where(
+                                RoutineRecord.id == routine_id,
+                                RoutineRecord.tenant_id == ctx.tenant_id,
+                                RoutineRecord.user_id == ctx.user_id,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if rec is None:
+                        raise KeyError(f"Routine not found: {routine_id}")
+
+                    claim_res = await sess.execute(
+                        update(RoutineRecord)
+                        .where(
+                            RoutineRecord.id == routine_id,
+                            RoutineRecord.tenant_id == ctx.tenant_id,
+                            RoutineRecord.user_id == ctx.user_id,
+                            or_(
+                                RoutineRecord.status != "RUNNING",
+                                RoutineRecord.lease_until.is_(None),
+                                RoutineRecord.lease_until < now_utc,
+                            ),
+                        )
+                        .values(
+                            status="RUNNING",
+                            claimed_by=self.instance_id,
+                            lease_until=lease_until,
+                            updated_at=now_utc,
+                        )
+                    )
+                    if (claim_res.rowcount or 0) == 0:
+                        return {
+                            **self._to_dict(rec),
+                            "verdict": "SKIPPED_ALREADY_CLAIMED",
+                            "last_verdict": rec.last_verdict,
+                            "main_llm_called": False,
+                            "reason": "claimed_by_peer_replica",
+                        }
+                    prev_hash = rec.last_snapshot_hash
+                    prev_output = rec.last_output
+                    prompt_raw = rec.prompt
+                    routine_name = rec.name
+
+                return await self._execute_claimed_routine(
+                    routine_id=routine_id,
+                    routine_name=routine_name,
+                    prev_hash=prev_hash,
+                    prev_output=prev_output,
+                    prompt_raw=prompt_raw,
+                    force_push=force_push,
+                    override_snapshot=override_snapshot,
+                    simulate_failure=simulate_failure,
+                )
+        except TimeoutError:
+            async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+                rec = await sess.get(RoutineRecord, routine_id)
+                base = self._to_dict(rec) if rec else {"id": routine_id}
+            return {
+                **base,
+                "verdict": "SKIPPED_ALREADY_CLAIMED",
+                "main_llm_called": False,
+                "reason": "distributed_lock_held_by_peer",
+            }
+
+    async def _execute_claimed_routine(
+        self,
+        *,
+        routine_id: str,
+        routine_name: str,
+        prev_hash: str,
+        prev_output: str,
+        prompt_raw: str,
+        force_push: bool,
+        override_snapshot: str | None,
+        simulate_failure: bool,
+    ) -> dict[str, Any]:
+        ctx = get_tenant_context()
 
         run_id = f"rtnrun_{uuid.uuid4().hex[:8]}"
         try:
@@ -280,13 +385,15 @@ class RoutineScheduler:
 
         except Exception as exc:
             logger.warning("Routine %s failed: %s", routine_id, exc)
-            async with self.db.session() as sess:
+            async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 rec = await sess.get(RoutineRecord, routine_id)
                 assert rec is not None
                 rec.consecutive_failures += 1
                 rec.last_run_at = datetime.now(timezone.utc)
                 rec.last_verdict = "FAILED"
                 rec.last_output = f"巡检失败：{exc}"
+                rec.claimed_by = ""
+                rec.lease_until = None
                 auto_paused = False
                 if rec.consecutive_failures >= 2:
                     rec.enabled = False
@@ -312,10 +419,13 @@ class RoutineScheduler:
         main_llm_called: bool,
         reason: str,
     ) -> dict[str, Any]:
-        async with self.db.session() as sess:
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             rec = await sess.get(RoutineRecord, routine_id)
             assert rec is not None
             rec.status = "IDLE"
+            rec.claimed_by = ""
+            rec.lease_until = None
             rec.consecutive_failures = 0
             rec.last_run_at = datetime.now(timezone.utc)
             rec.last_snapshot_hash = snapshot_hash

@@ -17,6 +17,7 @@ from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
+from aegis_pa.tenancy import TenantContext, get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -83,14 +84,17 @@ class SubAgentDispatcher:
     ) -> dict[str, Any]:
         task_id = f"sub_{uuid.uuid4().hex[:10]}"
         eff_steps = max(1, min(6, int(max_steps)))
+        ctx = get_tenant_context()
         rec = SubAgentTaskRecord(
             id=task_id,
+            tenant_id=ctx.tenant_id,
+            user_id=ctx.user_id,
             session_id=session_id,
             role=role[:64],
             goal=goal,
             status="QUEUED",
         )
-        async with self.db.session() as sess:
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             sess.add(rec)
             await sess.flush()
             out = self._to_dict(rec)
@@ -109,6 +113,7 @@ class SubAgentDispatcher:
                 max_tokens=max_tokens,
                 timeout_seconds=timeout_seconds,
                 auto_handoff=auto_handoff,
+                tenant=ctx,
             )
         )
         self._tasks.add(bg)
@@ -176,6 +181,36 @@ class SubAgentDispatcher:
             return False, f"Tool '{name}' error: {exc}", {"error": str(exc)}, False
 
     async def _run_worker(
+        self,
+        *,
+        task_id: str,
+        session_id: str,
+        role: str,
+        goal: str,
+        tool_name: str | None,
+        tool_args: dict[str, Any] | None,
+        max_steps: int,
+        max_tokens: int,
+        timeout_seconds: float,
+        auto_handoff: bool,
+        tenant: TenantContext | None = None,
+    ) -> None:
+        eff = tenant or get_tenant_context()
+        with tenant_scope(eff):
+            await self._run_worker_scoped(
+                task_id=task_id,
+                session_id=session_id,
+                role=role,
+                goal=goal,
+                tool_name=tool_name,
+                tool_args=tool_args,
+                max_steps=max_steps,
+                max_tokens=max_tokens,
+                timeout_seconds=timeout_seconds,
+                auto_handoff=auto_handoff,
+            )
+
+    async def _run_worker_scoped(
         self,
         *,
         task_id: str,
@@ -365,13 +400,31 @@ class SubAgentDispatcher:
         return node
 
     async def get_task(self, task_id: str) -> dict[str, Any] | None:
-        async with self.db.session() as sess:
-            rec = await sess.get(SubAgentTaskRecord, task_id)
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            rec = (
+                await sess.execute(
+                    select(SubAgentTaskRecord).where(
+                        SubAgentTaskRecord.id == task_id,
+                        SubAgentTaskRecord.tenant_id == ctx.tenant_id,
+                        SubAgentTaskRecord.user_id == ctx.user_id,
+                    )
+                )
+            ).scalar_one_or_none()
             return self._to_dict(rec) if rec else None
 
     async def list_tasks(self, session_id: str | None = None, limit: int = 30) -> list[dict[str, Any]]:
-        async with self.db.session() as sess:
-            stmt = select(SubAgentTaskRecord).order_by(desc(SubAgentTaskRecord.created_at)).limit(limit)
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            stmt = (
+                select(SubAgentTaskRecord)
+                .where(
+                    SubAgentTaskRecord.tenant_id == ctx.tenant_id,
+                    SubAgentTaskRecord.user_id == ctx.user_id,
+                )
+                .order_by(desc(SubAgentTaskRecord.created_at))
+                .limit(limit)
+            )
             if session_id:
                 stmt = stmt.where(SubAgentTaskRecord.session_id == session_id)
             rows = (await sess.execute(stmt)).scalars().all()

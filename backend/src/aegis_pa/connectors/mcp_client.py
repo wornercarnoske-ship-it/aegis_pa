@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 
 from aegis_pa.runtime.tools import RiskLevel, ToolOutcome, ToolRegistry, ToolSpec
+from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -204,11 +205,17 @@ class MCPStreamableHttpSession:
     async def request(self, method: str, params: dict[str, Any], timeout: float = 12.0) -> dict[str, Any]:
         self._req_id += 1
         payload = {"jsonrpc": "2.0", "id": self._req_id, "method": method, "params": params}
+        ctx = get_tenant_context()
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(
                 self.url,
                 json=payload,
-                headers={"Content-Type": "application/json", "Accept": "application/json"},
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "X-Tenant-Id": ctx.tenant_id,
+                    "X-User-Id": ctx.user_id,
+                },
             )
             resp.raise_for_status()
             body = resp.json()
@@ -230,9 +237,18 @@ class MCPStreamableHttpSession:
 class MCPManager:
     """Manages external MCP servers with strict mcp-lock.json Schema Pinning & namespace isolation."""
 
-    def __init__(self, *, lock_path: Path, tool_registry: ToolRegistry) -> None:
+    def __init__(
+        self,
+        *,
+        lock_path: Path,
+        tool_registry: ToolRegistry,
+        enterprise_mode: bool = False,
+        allow_stdio: bool = True,
+    ) -> None:
         self.lock_path = lock_path
         self.tool_registry = tool_registry
+        self.enterprise_mode = enterprise_mode
+        self.allow_stdio = allow_stdio
         self._sessions: dict[str, MCPStdioSession | MCPStreamableHttpSession] = {}
         self._server_status: dict[str, dict[str, Any]] = {}
 
@@ -270,6 +286,10 @@ class MCPManager:
 
         session: MCPStdioSession | MCPStreamableHttpSession
         if transport == "stdio":
+            if self.enterprise_mode or not self.allow_stdio:
+                raise PermissionError(
+                    "Enterprise policy forbids host-local stdio MCP servers; use streamable_http MCP gateway instead."
+                )
             session = MCPStdioSession(command=command_or_url, args=list(args or []))
         elif transport == "streamable_http":
             session = MCPStreamableHttpSession(url=command_or_url)

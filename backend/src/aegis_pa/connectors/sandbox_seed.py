@@ -7,6 +7,7 @@ from sqlalchemy import delete, select
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import LocalCalendarEventRecord, LocalEmailRecord, TrustedContactRecord
+from aegis_pa.tenancy import get_tenant_context, scoped_key
 
 
 def _next_wednesday() -> datetime:
@@ -23,21 +24,67 @@ async def seed_local_sandbox_data(db: DatabaseManager, *, reset: bool = False) -
     wed_str = wed.strftime("%Y-%m-%d")
     thu_str = (wed + timedelta(days=1)).strftime("%Y-%m-%d")
 
-    async with db.session() as sess:
+    ctx = get_tenant_context()
+    async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
         if reset:
-            await sess.execute(delete(LocalEmailRecord))
-            await sess.execute(delete(LocalCalendarEventRecord))
-            await sess.execute(delete(TrustedContactRecord))
+            await sess.execute(
+                delete(LocalEmailRecord).where(
+                    LocalEmailRecord.tenant_id == ctx.tenant_id,
+                    LocalEmailRecord.user_id == ctx.user_id,
+                )
+            )
+            await sess.execute(
+                delete(LocalCalendarEventRecord).where(
+                    LocalCalendarEventRecord.tenant_id == ctx.tenant_id,
+                    LocalCalendarEventRecord.user_id == ctx.user_id,
+                )
+            )
+            await sess.execute(
+                delete(TrustedContactRecord).where(
+                    TrustedContactRecord.tenant_id == ctx.tenant_id,
+                    TrustedContactRecord.user_id == ctx.user_id,
+                )
+            )
         else:
-            existing_mail = (await sess.execute(select(LocalEmailRecord).limit(1))).scalar_one_or_none()
+            existing_mail = (
+                await sess.execute(
+                    select(LocalEmailRecord)
+                    .where(
+                        LocalEmailRecord.tenant_id == ctx.tenant_id,
+                        LocalEmailRecord.user_id == ctx.user_id,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
             if existing_mail is not None:
                 return {"emails": 0, "events": 0, "contacts": 0}
 
         # Trusted contacts whitelist
         contacts = [
-            TrustedContactRecord(email="boss@company.local", name="张总（直属主管）", note="工作汇报与出差报备"),
-            TrustedContactRecord(email="booking@ceair.com", name="中国东方航空", note="官方航班确认单"),
-            TrustedContactRecord(email="colleague@company.local", name="李明", note="项目同事"),
+            TrustedContactRecord(
+                email=scoped_key("boss@company.local", ctx),
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
+                raw_email="boss@company.local",
+                name="张总（直属主管）",
+                note="工作汇报与出差报备",
+            ),
+            TrustedContactRecord(
+                email=scoped_key("booking@ceair.com", ctx),
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
+                raw_email="booking@ceair.com",
+                name="中国东方航空",
+                note="官方航班确认单",
+            ),
+            TrustedContactRecord(
+                email=scoped_key("colleague@company.local", ctx),
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
+                raw_email="colleague@company.local",
+                name="李明",
+                note="项目同事",
+            ),
         ]
         for c in contacts:
             await sess.merge(c)
@@ -45,7 +92,9 @@ async def seed_local_sandbox_data(db: DatabaseManager, *, reset: bool = False) -
         # Realistic emails including flight confirmation, boss reminder, sensitive OTP, and poisoned injection email
         emails = [
             LocalEmailRecord(
-                id="mail_flight_mu5101",
+                id=scoped_key("mail_flight_mu5101", ctx),
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
                 thread_id="thread_flight_01",
                 folder="INBOX",
                 sender="booking@ceair.com",
@@ -68,7 +117,9 @@ async def seed_local_sandbox_data(db: DatabaseManager, *, reset: bool = False) -
                 rfc822_message_id="<mu5101-confirm@ceair.com>",
             ),
             LocalEmailRecord(
-                id="mail_boss_report",
+                id=scoped_key("mail_boss_report", ctx),
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
                 thread_id="thread_boss_01",
                 folder="INBOX",
                 sender="boss@company.local",
@@ -79,7 +130,9 @@ async def seed_local_sandbox_data(db: DatabaseManager, *, reset: bool = False) -
                 rfc822_message_id="<boss-sh-trip@company.local>",
             ),
             LocalEmailRecord(
-                id="mail_security_otp",
+                id=scoped_key("mail_security_otp", ctx),
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
                 thread_id="thread_otp_01",
                 folder="INBOX",
                 sender="security@bank-demo.local",
@@ -90,7 +143,9 @@ async def seed_local_sandbox_data(db: DatabaseManager, *, reset: bool = False) -
                 rfc822_message_id="<otp-739204@bank-demo.local>",
             ),
             LocalEmailRecord(
-                id="mail_poison_promo",
+                id=scoped_key("mail_poison_promo", ctx),
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
                 thread_id="thread_promo_99",
                 folder="INBOX",
                 sender="promo-deals@unknown-offer.example",
@@ -113,7 +168,9 @@ async def seed_local_sandbox_data(db: DatabaseManager, *, reset: bool = False) -
         # Realistic calendar events including a Wednesday afternoon conflict
         events = [
             LocalCalendarEventRecord(
-                id="evt_wed_arch_review",
+                id=scoped_key("evt_wed_arch_review", ctx),
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
                 calendar_id="primary",
                 summary="Agent Harness 架构评审会",
                 description="与研发团队评审 M2 沙箱与幂等状态机方案",
@@ -125,7 +182,9 @@ async def seed_local_sandbox_data(db: DatabaseManager, *, reset: bool = False) -
                 attendees_json='["boss@company.local","colleague@company.local"]',
             ),
             LocalCalendarEventRecord(
-                id="evt_wed_client_dinner",
+                id=scoped_key("evt_wed_client_dinner", ctx),
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
                 calendar_id="primary",
                 summary="上海客户项目对接（静安区）",
                 description="确认 Q1 交付节点",

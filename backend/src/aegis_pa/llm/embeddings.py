@@ -9,6 +9,8 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 logger = logging.getLogger(__name__)
 
 EMBEDDING_DIM = 768
@@ -101,18 +103,53 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 class LocalEmbeddingService:
-    """GIL-isolated local embedding service (granite-embedding-311m ONNX in ProcessPoolExecutor)."""
+    """Stateless-ready embedding service (Remote HTTP microservice -> ProcessPool ONNX -> ngram fallback)."""
 
-    def __init__(self, cache_dir: Path | None = None, *, enable_onnx: bool = True) -> None:
-        self.snapshot = _resolve_granite_snapshot(str(cache_dir)) if (cache_dir and enable_onnx) else None
-        self._pool: ProcessPoolExecutor | None = ProcessPoolExecutor(max_workers=1) if self.snapshot else None
-        self.backend_name = (
-            "granite-embedding-311m-onnx" if self.snapshot else "deterministic-ngram-fallback"
+    def __init__(
+        self,
+        cache_dir: Path | None = None,
+        *,
+        enable_onnx: bool = True,
+        remote_url: str = "",
+        remote_api_key: str = "",
+        remote_model: str = "ibm-granite/granite-embedding-311m-multilingual-r2",
+    ) -> None:
+        self.remote_url = remote_url.rstrip("/")
+        self.remote_api_key = remote_api_key
+        self.remote_model = remote_model
+        self._http_client: httpx.AsyncClient | None = (
+            httpx.AsyncClient(timeout=10.0, trust_env=False) if self.remote_url else None
         )
+        self.snapshot = _resolve_granite_snapshot(str(cache_dir)) if (cache_dir and enable_onnx and not self.remote_url) else None
+        self._pool: ProcessPoolExecutor | None = ProcessPoolExecutor(max_workers=1) if self.snapshot else None
+        if self.remote_url:
+            self.backend_name = "remote-embeddings-http"
+        elif self.snapshot:
+            self.backend_name = "granite-embedding-311m-onnx"
+        else:
+            self.backend_name = "deterministic-ngram-fallback"
 
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
+        if self._http_client is not None and self.remote_url:
+            try:
+                hdrs = {"Content-Type": "application/json"}
+                if self.remote_api_key:
+                    hdrs["Authorization"] = f"Bearer {self.remote_api_key}"
+                resp = await self._http_client.post(
+                    f"{self.remote_url}/embeddings",
+                    json={"model": self.remote_model, "input": texts},
+                    headers=hdrs,
+                )
+                resp.raise_for_status()
+                items = resp.json().get("data") or []
+                items.sort(key=lambda x: int(x.get("index", 0)))
+                if len(items) == len(texts):
+                    return [list(map(float, item["embedding"])) for item in items]
+            except Exception as exc:
+                logger.warning("Remote embeddings service failed, falling back to local: %s", exc)
+
         if self._pool is not None and self.snapshot is not None:
             loop = asyncio.get_running_loop()
             try:
@@ -131,3 +168,10 @@ class LocalEmbeddingService:
         if self._pool is not None:
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = None
+        if self._http_client is not None:
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self._http_client.aclose())
+            except RuntimeError:
+                pass
+            self._http_client = None

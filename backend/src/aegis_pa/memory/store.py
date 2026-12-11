@@ -1,22 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import desc, select, text
+from sqlalchemy import delete, desc, select, text
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import MemoryItemRecord
-from aegis_pa.harness.safety import TurnTaintState
+from aegis_pa.harness.safety import TurnTaintState, scrub_pii_for_memory
 from aegis_pa.llm.embeddings import LocalEmbeddingService, cosine_similarity
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
+from aegis_pa.tenancy import TenantContext, get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +92,9 @@ class MemoryStore:
         workspace_dir: Path,
         embeddings: LocalEmbeddingService,
         llm_router: LLMRouter | None = None,
+        default_ttl_days: int = 0,
+        scrub_pii: bool = True,
+        stateless_mode: bool = False,
     ) -> None:
         self.db = db
         self.workspace_dir = workspace_dir
@@ -97,6 +102,10 @@ class MemoryStore:
         self.memory_dir.mkdir(parents=True, exist_ok=True)
         self.embeddings = embeddings
         self.llm_router = llm_router
+        self.default_ttl_days = max(0, int(default_ttl_days))
+        self.scrub_pii = scrub_pii
+        self.stateless_mode = stateless_mode
+        self._bg_write_tasks: set[asyncio.Task[Any]] = set()
 
     async def write_memory(
         self,
@@ -110,11 +119,18 @@ class MemoryStore:
         tainted: bool = False,
         source_session_id: str | None = None,
         source_node_id: str | None = None,
+        ttl_days: int | None = None,
+        tenant: TenantContext | None = None,
     ) -> dict[str, Any]:
-        """Store a traceable memory item with taint quarantine, echo guard, and conflict supersession."""
+        """Store a traceable, tenant-isolated memory item with PII scrubbing, taint quarantine, and supersession."""
+        ctx = tenant or get_tenant_context()
         clean_content = content.strip()
         if not clean_content:
             return {"stored": False, "reason": "empty_content"}
+
+        scrubbed_labels: list[str] = []
+        if self.scrub_pii:
+            clean_content, scrubbed_labels = scrub_pii_for_memory(clean_content)
 
         # Guard 1: Recall Self-Amplification Guard
         if is_recall_echo(clean_content):
@@ -124,15 +140,24 @@ class MemoryStore:
         if (layer == "L1_PROFILE" or category == "preference") and speaker != "owner":
             return {"stored": False, "reason": "speaker_attribution_blocked"}
 
+        eff_ttl_days = self.default_ttl_days if ttl_days is None else ttl_days
+        expires_at = (
+            datetime.now(timezone.utc) + timedelta(days=eff_ttl_days)
+            if eff_ttl_days and eff_ttl_days > 0
+            else None
+        )
+
         # Guard 3: Taint Quarantine — untrusted or tainted content NEVER enters active L1/L2 profile
         is_untrusted = tainted or provenance in TurnTaintState.UNTRUSTED_PROVENANCES
         if is_untrusted:
             mid = f"mem_{uuid.uuid4().hex[:12]}"
             chash = _canonical_hash(clean_content)
-            async with self.db.session() as sess:
+            async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 sess.add(
                     MemoryItemRecord(
                         id=mid,
+                        tenant_id=ctx.tenant_id,
+                        user_id=ctx.user_id,
                         layer="L2_DAILY",
                         category=category,
                         fact_key=fact_key,
@@ -144,6 +169,7 @@ class MemoryStore:
                         status="quarantined",
                         source_session_id=source_session_id,
                         source_node_id=source_node_id,
+                        expires_at=expires_at,
                     )
                 )
             return {
@@ -158,11 +184,13 @@ class MemoryStore:
         mid = f"mem_{uuid.uuid4().hex[:12]}"
         superseded_ids: list[str] = []
 
-        async with self.db.session() as sess:
-            # Deduplicate identical active memory (prevent self-amplification)
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            # Deduplicate identical active memory within this tenant+user namespace
             dup = (
                 await sess.execute(
                     select(MemoryItemRecord).where(
+                        MemoryItemRecord.tenant_id == ctx.tenant_id,
+                        MemoryItemRecord.user_id == ctx.user_id,
                         MemoryItemRecord.content_hash == chash,
                         MemoryItemRecord.status == "active",
                     )
@@ -171,11 +199,13 @@ class MemoryStore:
             if dup is not None:
                 return {"stored": False, "duplicate": True, "id": dup.id, "reason": "exact_duplicate_blocked"}
 
-            # Conflict supersession chain: if same fact_key already has active memory, supersede old one!
+            # Conflict supersession chain: scoped strictly to this tenant+user
             if fact_key:
                 olds = (
                     await sess.execute(
                         select(MemoryItemRecord).where(
+                            MemoryItemRecord.tenant_id == ctx.tenant_id,
+                            MemoryItemRecord.user_id == ctx.user_id,
                             MemoryItemRecord.fact_key == fact_key,
                             MemoryItemRecord.status == "active",
                         )
@@ -189,6 +219,8 @@ class MemoryStore:
 
             rec = MemoryItemRecord(
                 id=mid,
+                tenant_id=ctx.tenant_id,
+                user_id=ctx.user_id,
                 layer=layer,
                 category=category,
                 fact_key=fact_key,
@@ -201,6 +233,7 @@ class MemoryStore:
                 source_session_id=source_session_id,
                 source_node_id=source_node_id,
                 embedding_json=json.dumps(vec),
+                expires_at=expires_at,
             )
             sess.add(rec)
             await sess.flush()
@@ -225,23 +258,57 @@ class MemoryStore:
                 except Exception as exc:
                     logger.debug("SQLite FTS5 insert skipped: %s", exc)
 
-        # Append to human-readable L2 daily markdown log (workspace/memory/YYYY-MM-DD.md)
-        self._append_daily_markdown(
-            mid=mid,
-            category=category,
-            fact_key=fact_key,
-            content=clean_content,
-            superseded_ids=superseded_ids,
-        )
+        if not self.stateless_mode:
+            self._append_daily_markdown(
+                mid=mid,
+                category=category,
+                fact_key=fact_key,
+                content=clean_content,
+                superseded_ids=superseded_ids,
+                ctx=ctx,
+            )
 
         return {
             "stored": True,
             "id": mid,
+            "tenant_id": ctx.tenant_id,
+            "user_id": ctx.user_id,
             "layer": layer,
             "fact_key": fact_key,
             "superseded_ids": superseded_ids,
+            "scrubbed_pii_labels": scrubbed_labels,
+            "expires_at": expires_at.isoformat() if expires_at else None,
             "embedding_backend": self.embeddings.backend_name,
         }
+
+    def enqueue_write(self, **kwargs: Any) -> asyncio.Task[dict[str, Any]]:
+        """Non-blocking background memory write preserving current TenantContext (never blocks hot turns)."""
+        ctx = get_tenant_context()
+
+        async def _bg() -> dict[str, Any]:
+            with tenant_scope(ctx):
+                return await self.write_memory(**kwargs)
+
+        t = asyncio.create_task(_bg())
+        self._bg_write_tasks.add(t)
+        t.add_done_callback(self._bg_write_tasks.discard)
+        return t
+
+    async def flush_background_writes(self) -> None:
+        if self._bg_write_tasks:
+            await asyncio.gather(*list(self._bg_write_tasks), return_exceptions=True)
+
+    async def purge_expired_memories(self) -> int:
+        now_utc = datetime.now(timezone.utc)
+        now_cmp = now_utc if self.db.is_postgres else now_utc.replace(tzinfo=None)
+        async with self.db.admin_session() as sess:
+            res = await sess.execute(
+                delete(MemoryItemRecord).where(
+                    MemoryItemRecord.expires_at.is_not(None),
+                    MemoryItemRecord.expires_at <= now_cmp,
+                )
+            )
+            return int(res.rowcount or 0)
 
     async def hybrid_search(
         self,
@@ -262,6 +329,9 @@ class MemoryStore:
         if not q:
             return []
 
+        ctx = get_tenant_context()
+        now_utc = datetime.now(timezone.utc)
+        now_cmp = now_utc if self.db.is_postgres else now_utc.replace(tzinfo=None)
         q_vec = await self.embeddings.embed_one(q)
         q_tokens = _tokenize_bm25(q)
         allowed_statuses = ["active", "superseded"] if include_superseded else ["active"]
@@ -270,26 +340,26 @@ class MemoryStore:
         pg_vec_ranks: dict[str, int] = {}
         lexical_candidate_ids: list[str] = []
 
-        async with self.db.session() as sess:
-            # --- Path A: Full-corpus semantic candidate retrieval (Top-50) ---
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            # --- Path A: Full-corpus semantic candidate retrieval (Top-50, tenant + TTL scoped) ---
             if self.db.is_postgres:
                 vec_lit = "[" + ",".join(f"{x:.6f}" for x in q_vec) + "]"
                 try:
                     vres = await sess.execute(
                         text(
                             f"SELECT id FROM memory_items "
-                            f"WHERE tainted = FALSE AND status IN {status_sql} AND embedding IS NOT NULL "
+                            f"WHERE tenant_id = :tid AND user_id = :uid AND tainted = FALSE AND status IN {status_sql} "
+                            f"AND (expires_at IS NULL OR expires_at > :now_utc) AND embedding IS NOT NULL "
                             f"ORDER BY embedding <=> CAST(:vec AS vector) LIMIT 50"
                         ),
-                        {"vec": vec_lit},
+                        {"vec": vec_lit, "tid": ctx.tenant_id, "uid": ctx.user_id, "now_utc": now_utc},
                     )
                     for rank_idx, r in enumerate(vres.fetchall(), start=1):
                         pg_vec_ranks[str(r[0])] = rank_idx
                 except Exception as exc:
                     logger.warning("pgvector search fallback to full-corpus cosine: %s", exc)
 
-                # --- Path B (Postgres): Full-corpus lexical candidate retrieval (no recency cutoff) ---
-                # Extract salient ASCII words and Chinese 2-4 char chunks for broad SQL lexical recall
+                # --- Path B (Postgres): Full-corpus lexical candidate retrieval (tenant + TTL scoped) ---
                 lex_terms = sorted(
                     {t for t in re.findall(r"[a-zA-Z0-9._@-]{2,}|[\u4e00-\u9fff]{2,4}", q)},
                     key=len,
@@ -298,7 +368,7 @@ class MemoryStore:
                 if not lex_terms:
                     lex_terms = [q[:16]]
                 cond_clauses = []
-                lex_params: dict[str, Any] = {}
+                lex_params: dict[str, Any] = {"tid": ctx.tenant_id, "uid": ctx.user_id, "now_utc": now_utc}
                 for i, term in enumerate(lex_terms):
                     pkey = f"lt_{i}"
                     cond_clauses.append(f"(content ILIKE :{pkey} OR fact_key ILIKE :{pkey})")
@@ -307,7 +377,8 @@ class MemoryStore:
                     lres = await sess.execute(
                         text(
                             f"SELECT id FROM memory_items "
-                            f"WHERE tainted = FALSE AND status IN {status_sql} "
+                            f"WHERE tenant_id = :tid AND user_id = :uid AND tainted = FALSE AND status IN {status_sql} "
+                            f"AND (expires_at IS NULL OR expires_at > :now_utc) "
                             f"AND ({' OR '.join(cond_clauses)}) LIMIT 80"
                         ),
                         lex_params,
@@ -316,7 +387,7 @@ class MemoryStore:
                 except Exception as exc:
                     logger.warning("Postgres lexical candidate lookup skipped: %s", exc)
             else:
-                # --- Path B (SQLite): Full-corpus FTS5 bigram/token index lookup ---
+                # --- Path B (SQLite): Tenant-filtered FTS5 lookup (filters BEFORE LIMIT 80!) ---
                 unique_q = list(dict.fromkeys(q_tokens))[:24]
                 if unique_q:
                     fts_expr = " OR ".join(f'"{t.replace(chr(34), "")}"' for t in unique_q if t.strip())
@@ -324,22 +395,35 @@ class MemoryStore:
                         try:
                             fres = await sess.execute(
                                 text(
-                                    "SELECT memory_id FROM memory_items_fts "
-                                    "WHERE memory_items_fts MATCH :expr ORDER BY bm25(memory_items_fts) LIMIT 80"
+                                    f"SELECT f.memory_id FROM memory_items_fts f "
+                                    f"INNER JOIN memory_items m ON m.id = f.memory_id "
+                                    f"WHERE memory_items_fts MATCH :expr "
+                                    f"AND m.tenant_id = :tid AND m.user_id = :uid "
+                                    f"AND m.tainted = 0 AND m.status IN {status_sql} "
+                                    f"AND (m.expires_at IS NULL OR m.expires_at > :now_iso) "
+                                    f"ORDER BY bm25(memory_items_fts) LIMIT 80"
                                 ),
-                                {"expr": fts_expr},
+                                {
+                                    "expr": fts_expr,
+                                    "tid": ctx.tenant_id,
+                                    "uid": ctx.user_id,
+                                    "now_iso": now_utc.strftime("%Y-%m-%d %H:%M:%S"),
+                                },
                             )
                             lexical_candidate_ids = [str(r[0]) for r in fres.fetchall()]
                         except Exception as exc:
                             logger.debug("SQLite FTS5 lookup skipped: %s", exc)
 
-            # Fallback full-corpus vector scan when pgvector ANN was not used (e.g. SQLite or missing extension)
+            # Fallback full-corpus vector scan (strictly scoped to tenant_id + user_id + non-expired)
             if not pg_vec_ranks:
                 stream_stmt = (
                     select(MemoryItemRecord.id, MemoryItemRecord.embedding_json, MemoryItemRecord.fact_key, MemoryItemRecord.content)
                     .where(
+                        MemoryItemRecord.tenant_id == ctx.tenant_id,
+                        MemoryItemRecord.user_id == ctx.user_id,
                         MemoryItemRecord.tainted.is_(False),
                         MemoryItemRecord.status.in_(allowed_statuses),
+                        (MemoryItemRecord.expires_at.is_(None)) | (MemoryItemRecord.expires_at > now_cmp),
                     )
                 )
                 all_light = (await sess.execute(stream_stmt)).all()
@@ -364,7 +448,7 @@ class MemoryStore:
                     lex_fallback.sort(key=lambda kv: kv[1], reverse=True)
                     lexical_candidate_ids = [rid for rid, _ in lex_fallback[:80]]
 
-            # Hydrate ONLY the union of full-corpus semantic + lexical candidates (bounded <= ~130 rows)
+            # Hydrate ONLY the union of full-corpus semantic + lexical candidates
             candidate_id_set = set(pg_vec_ranks.keys()) | set(lexical_candidate_ids)
             if not candidate_id_set:
                 return []
@@ -373,12 +457,22 @@ class MemoryStore:
                 await sess.execute(
                     select(MemoryItemRecord).where(
                         MemoryItemRecord.id.in_(candidate_id_set),
+                        MemoryItemRecord.tenant_id == ctx.tenant_id,
+                        MemoryItemRecord.user_id == ctx.user_id,
                         MemoryItemRecord.tainted.is_(False),
                         MemoryItemRecord.status.in_(allowed_statuses),
+                        (MemoryItemRecord.expires_at.is_(None)) | (MemoryItemRecord.expires_at > now_cmp),
                     )
                 )
             ).scalars().all()
 
+        # Defense-in-depth timezone-safe TTL filter
+        rows = [
+            r
+            for r in rows
+            if r.expires_at is None
+            or (r.expires_at if r.expires_at.tzinfo else r.expires_at.replace(tzinfo=timezone.utc)) > now_utc
+        ]
         if not rows:
             return []
 
@@ -432,6 +526,8 @@ class MemoryStore:
             final_items.append(
                 {
                     "id": rec.id,
+                    "tenant_id": rec.tenant_id,
+                    "user_id": rec.user_id,
                     "layer": rec.layer,
                     "category": rec.category,
                     "fact_key": rec.fact_key,
@@ -451,14 +547,28 @@ class MemoryStore:
         return final_items
 
     async def list_memories(self, *, status: str | None = None, limit: int = 80) -> list[dict[str, Any]]:
-        async with self.db.session() as sess:
-            stmt = select(MemoryItemRecord).order_by(desc(MemoryItemRecord.updated_at)).limit(limit)
+        ctx = get_tenant_context()
+        now_utc = datetime.now(timezone.utc)
+        now_cmp = now_utc if self.db.is_postgres else now_utc.replace(tzinfo=None)
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            stmt = (
+                select(MemoryItemRecord)
+                .where(
+                    MemoryItemRecord.tenant_id == ctx.tenant_id,
+                    MemoryItemRecord.user_id == ctx.user_id,
+                    (MemoryItemRecord.expires_at.is_(None)) | (MemoryItemRecord.expires_at > now_cmp),
+                )
+                .order_by(desc(MemoryItemRecord.updated_at))
+                .limit(limit)
+            )
             if status:
                 stmt = stmt.where(MemoryItemRecord.status == status)
             rows = (await sess.execute(stmt)).scalars().all()
         return [
             {
                 "id": r.id,
+                "tenant_id": r.tenant_id,
+                "user_id": r.user_id,
                 "layer": r.layer,
                 "category": r.category,
                 "fact_key": r.fact_key,
@@ -481,9 +591,13 @@ class MemoryStore:
         fact_key: str,
         content: str,
         superseded_ids: list[str],
+        ctx: TenantContext | None = None,
     ) -> None:
+        eff = ctx or get_tenant_context()
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        daily_path = self.memory_dir / f"{today}.md"
+        base_dir = self.memory_dir if eff.is_default else (self.memory_dir / eff.tenant_id / eff.user_id)
+        base_dir.mkdir(parents=True, exist_ok=True)
+        daily_path = base_dir / f"{today}.md"
         if not daily_path.exists():
             daily_path.write_text(f"# Daily Memory Log ({today})\n\n", encoding="utf-8")
         sup_note = f" (supersedes: {', '.join(superseded_ids)})" if superseded_ids else ""
