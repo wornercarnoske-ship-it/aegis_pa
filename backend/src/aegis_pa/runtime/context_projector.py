@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -34,6 +35,8 @@ class ProjectionStats:
     utilization_ratio: float
     needs_compaction: bool
     safe_cut_node_id: str | None = None
+    cache_temperature: str = "cold"  # hot | cold
+    reasoning_passthrough_count: int = 0
     segment_sizes: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,6 +51,8 @@ class ProjectionStats:
             "utilization_ratio": round(self.utilization_ratio, 4),
             "needs_compaction": self.needs_compaction,
             "safe_cut_node_id": self.safe_cut_node_id,
+            "cache_temperature": self.cache_temperature,
+            "reasoning_passthrough_count": self.reasoning_passthrough_count,
             "segment_sizes": self.segment_sizes,
         }
 
@@ -69,6 +74,7 @@ class ContextProjector:
         context_window_tokens: int = 65_536,
         keep_recent_turns: int = 4,
         spill_threshold_chars: int = 6_000,
+        hot_cache_ttl_seconds: float = 300.0,
     ) -> None:
         self.workspace_dir = workspace_dir
         self.spill_dir = workspace_dir / "spill"
@@ -76,8 +82,10 @@ class ContextProjector:
         self.context_window_tokens = context_window_tokens
         self.keep_recent_turns = keep_recent_turns
         self.spill_threshold_chars = spill_threshold_chars
+        self.hot_cache_ttl_seconds = hot_cache_ttl_seconds
         self._session_profile_cache: dict[str, str] = {}
         self._last_prefix_hash: dict[str, str] = {}
+        self._last_activity_ts: dict[str, float] = {}
 
     def invalidate_profile_cache(self, session_id: str | None = None) -> None:
         if session_id is None:
@@ -178,6 +186,14 @@ class ContextProjector:
         else:
             cache_status = "miss"
         self._last_prefix_hash[session_id] = static_prefix_hash
+        now_ts = time.time()
+        last_ts = self._last_activity_ts.get(session_id)
+        cache_temperature = (
+            "hot"
+            if (last_ts is not None and (now_ts - last_ts) <= self.hot_cache_ttl_seconds and cache_status == "hit")
+            else "cold"
+        )
+        self._last_activity_ts[session_id] = now_ts
         METRIC_PREFIX_STABILITY.labels(result=cache_status).inc()
 
         messages: list[dict[str, Any]] = [{"role": "system", "content": system_content}]
@@ -219,11 +235,12 @@ class ContextProjector:
         else:
             active_nodes = branch_nodes
 
-        # Determine user turn positions for Stage 1 Observation Masking
+        # Determine user turn positions for Stage 1 Observation Masking & DeepSeek Thinking-with-Tools pass-through
         user_indices = [
             i for i, n in enumerate(active_nodes)
             if n.get("role") == "user" and n.get("id") not in masked_node_ids
         ]
+        last_user_idx = user_indices[-1] if user_indices else -1
         mask_cutoff_idx = (
             user_indices[-self.keep_recent_turns]
             if len(user_indices) > self.keep_recent_turns
@@ -232,6 +249,7 @@ class ContextProjector:
 
         # Segment 4: Recent raw messages with Stage 1 zero-cost Observation Masking
         masked_obs_count = 0
+        reasoning_passthrough_count = 0
         seen_tool_call_ids: set[str] = set()
         answered_tool_call_ids: set[str] = set()
         recent_chars = 0
@@ -266,6 +284,13 @@ class ContextProjector:
             elif role == "assistant":
                 tcs = node.get("tool_calls") or []
                 msg: dict[str, Any] = {"role": "assistant", "content": content}
+                # DeepSeek Thinking-with-Tools protocol:
+                # Pass reasoning_content ONLY for assistant tool-calling turns within the CURRENT active user turn;
+                # strip reasoning_content on all completed historical user turns to save tokens & preserve cache.
+                rc = str((node.get("meta") or {}).get("reasoning_content") or "").strip()
+                if rc and tcs and idx > last_user_idx:
+                    msg["reasoning_content"] = rc
+                    reasoning_passthrough_count += 1
                 if tcs:
                     formatted_tcs = []
                     for tc in tcs:
@@ -344,7 +369,11 @@ class ContextProjector:
         total_chars = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) + len(canonical_tools)
         est_tokens = self._estimate_tokens("x" * total_chars)
         util = est_tokens / max(1, self.context_window_tokens)
-        needs_compaction = util >= 0.78
+        # Cache-temperature-aware compaction trigger:
+        # When KV cache is hot, prefer Stage 1 masking up to 0.85 to avoid unnecessary prefix invalidation;
+        # when cold, compact earlier at 0.72.
+        compaction_threshold = 0.85 if cache_temperature == "hot" else 0.72
+        needs_compaction = util >= compaction_threshold
         safe_cut = self.find_safe_compaction_cut(active_nodes) if needs_compaction else None
 
         stats = ProjectionStats(
@@ -358,6 +387,8 @@ class ContextProjector:
             utilization_ratio=util,
             needs_compaction=needs_compaction,
             safe_cut_node_id=safe_cut,
+            cache_temperature=cache_temperature,
+            reasoning_passthrough_count=reasoning_passthrough_count,
             segment_sizes={
                 "s1_static_system_chars": len(STATIC_SYSTEM_PROMPT),
                 "s2_profile_chars": len(profile_snapshot),

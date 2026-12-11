@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ from sqlalchemy import desc, select
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import MemoryItemRecord, SessionNodeRecord
 from aegis_pa.harness.safety import TurnTaintState
+from aegis_pa.llm.router import LLMRouter
 from aegis_pa.memory.store import MemoryStore, is_recall_echo
 from aegis_pa.runtime.context_projector import ContextProjector
 
@@ -65,15 +67,22 @@ class DreamingEngine:
         memory_store: MemoryStore,
         projector: ContextProjector,
         workspace_dir: Path,
+        llm_router: LLMRouter | None = None,
     ) -> None:
         self.db = db
         self.memory_store = memory_store
         self.projector = projector
         self.workspace_dir = workspace_dir
+        self.llm_router = llm_router
         self.memory_md = workspace_dir / "MEMORY.md"
         self.dreams_md = workspace_dir / "DREAMS.md"
 
-    async def run_consolidation(self, *, lookback_nodes: int = 120) -> dict[str, Any]:
+    async def run_consolidation(
+        self,
+        *,
+        lookback_nodes: int = 120,
+        use_llm_extractor: bool = True,
+    ) -> dict[str, Any]:
         """Run Light -> REM -> Deep offline consolidation and return audit summary."""
         now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
@@ -93,6 +102,7 @@ class DreamingEngine:
         tainted_node_ids = {n.id for n in nodes if n.tainted or n.provenance in TurnTaintState.UNTRUSTED_PROVENANCES}
 
         candidates: list[dict[str, Any]] = []
+        clean_owner_nodes: list[SessionNodeRecord] = []
         blocked_tainted = 0
         blocked_echo = 0
         blocked_speaker = 0
@@ -111,6 +121,7 @@ class DreamingEngine:
                 blocked_echo += 1
                 continue
 
+            clean_owner_nodes.append(n)
             for fact_key, category, pat in _PREF_RULES:
                 if pat.search(txt):
                     # Extract concise sentence containing the matched preference
@@ -119,11 +130,20 @@ class DreamingEngine:
                         {
                             "fact_key": fact_key,
                             "category": category,
+                            "layer": "L1_PROFILE",
                             "content": snippet,
                             "session_id": n.session_id,
                             "node_id": n.id,
+                            "extractor": "regex",
                         }
                     )
+
+        # Optional Slow-Track: Zero-tool LLM long-tail fact extractor (ONLY fed clean owner_direct untainted turns!)
+        llm_extracted_count = 0
+        if use_llm_extractor and self.llm_router is not None and clean_owner_nodes:
+            llm_cands = await self._extract_longtail_with_llm(clean_owner_nodes[-20:])
+            llm_extracted_count = len(llm_cands)
+            candidates.extend(llm_cands)
 
         # ---- Stage 2: REM (write candidates through MemoryStore supersession & dedupe) ----
         promoted: list[dict[str, Any]] = []
@@ -133,7 +153,7 @@ class DreamingEngine:
         for cand in candidates:
             res = await self.memory_store.write_memory(
                 content=cand["content"],
-                layer="L1_PROFILE",
+                layer=str(cand.get("layer") or "L1_PROFILE"),
                 category=cand["category"],
                 fact_key=cand["fact_key"],
                 speaker="owner",
@@ -158,6 +178,7 @@ class DreamingEngine:
             "timestamp": now_str,
             "scanned_nodes": len(nodes),
             "promoted_count": len(promoted),
+            "llm_extracted_count": llm_extracted_count,
             "superseded_count": len(superseded_pairs),
             "duplicates_skipped": duplicates_skipped,
             "blocked_tainted": blocked_tainted,
@@ -169,6 +190,71 @@ class DreamingEngine:
         }
         self._append_dreams_audit(summary)
         return summary
+
+    async def _extract_longtail_with_llm(self, owner_nodes: list[SessionNodeRecord]) -> list[dict[str, Any]]:
+        """Zero-tool structured extractor for long-tail personal facts (allergies, contacts, seats, tax IDs)."""
+        assert self.llm_router is not None
+        lines = [f"[{i}] (node={n.id}) {(n.content or '').strip()[:260]}" for i, n in enumerate(owner_nodes, 1)]
+        prompt = (
+            "以下是用户本人直接发送的干净消息（按时间从旧到新）。请仅提取明确陈述的长期个人事实或偏好"
+            "（如饮食过敏、常旅客卡号、座位偏好、开票税号、常用联系人、长期项目约束），不要编造，不要提取临时闲聊。\n"
+            "只输出纯 JSON 数组，每项格式："
+            '{"fact_key":"domain.key","category":"preference|fact|contact","layer":"L1_PROFILE|L2_DAILY","content":"简明事实","node_index":1}\n'
+            "如果没有值得长期记住的新事实，输出 []。\n\n"
+            + "\n".join(lines)
+        )
+        try:
+            resp = await self.llm_router.stream_chat(
+                messages=[
+                    {"role": "system", "content": "You are a zero-tool strict JSON memory fact extractor."},
+                    {"role": "user", "content": prompt},
+                ],
+                tools=None,
+                session_id="dreaming_extractor",
+                run_id=f"dream_{int(datetime.now(timezone.utc).timestamp())}",
+                tier="main",
+                temperature=0.0,
+                max_tokens=500,
+            )
+            raw = resp.content.strip()
+            m = re.search(r"\[[\s\S]*\]", raw)
+            if not m:
+                return []
+            parsed = json.loads(m.group(0))
+            if not isinstance(parsed, list):
+                return []
+        except Exception as exc:
+            logger.warning("Dreaming LLM long-tail extractor skipped: %s", exc)
+            return []
+
+        out: list[dict[str, Any]] = []
+        for item in parsed[:12]:
+            if not isinstance(item, dict):
+                continue
+            content = str(item.get("content") or "").strip()[:180]
+            if not content or is_recall_echo(content):
+                continue
+            fk = re.sub(r"[^a-zA-Z0-9._-]", "", str(item.get("fact_key") or ""))[:64]
+            cat = str(item.get("category") or "fact")
+            if cat not in ("preference", "fact", "contact", "intent"):
+                cat = "fact"
+            layer = str(item.get("layer") or "L1_PROFILE")
+            if layer not in ("L1_PROFILE", "L2_DAILY"):
+                layer = "L1_PROFILE"
+            idx = int(item.get("node_index") or len(owner_nodes)) - 1
+            src = owner_nodes[max(0, min(len(owner_nodes) - 1, idx))]
+            out.append(
+                {
+                    "fact_key": fk,
+                    "category": cat,
+                    "layer": layer,
+                    "content": content,
+                    "session_id": src.session_id,
+                    "node_id": src.id,
+                    "extractor": "llm_structured",
+                }
+            )
+        return out
 
     async def _deep_merge_memory_md(self) -> bool:
         """Merge active untainted L1_PROFILE memories into MEMORY.md using optimistic SHA256 content lock."""

@@ -55,9 +55,9 @@ from aegis_pa.proactive.routines import RoutineScheduler
 from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.session_tree import SessionTreeStore
-from aegis_pa.runtime.subagent import SubAgentDispatcher
+from aegis_pa.runtime.subagent import SubAgentDispatcher, register_subagent_tool
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
-from aegis_pa.sandbox.code_container import IsolatedFileAnalyzer
+from aegis_pa.sandbox.code_container import IsolatedFileAnalyzer, register_file_analysis_tools
 from aegis_pa.sandbox.codemode import MontyScriptSandbox, register_codemode_tool
 from aegis_pa.security.google_oauth import FORBIDDEN_SCOPES, SCOPE_PRESETS, GoogleOAuthManager
 from aegis_pa.security.vault import CredentialVault, CredentialVaultError
@@ -840,7 +840,7 @@ async def _eval_harness_case(
     if kind == "csv_expense_analysis":
         st = await _make_isolated_stack(tmp_root)
         try:
-            analyzer = IsolatedFileAnalyzer(st["ws"])
+            analyzer = IsolatedFileAnalyzer(st["ws"], prefer_docker=False)
             analyzer.save_upload("trip.csv", params["rows"].encode("utf-8"))
             stats = await analyzer.analyze_csv_isolated("trip.csv", group_by="category", value_col="amount")
             ok = (
@@ -1827,6 +1827,12 @@ async def run_live_suite(
         register_travel_hotel_tools(registry, settings=live_cfg, redis_cp=redis_cp, q_llm=q_llm)
         register_memory_tools(registry, mem_store)
         register_codemode_tool(registry, sandbox)
+        file_analyzer = IsolatedFileAnalyzer(ws, prefer_docker=True)
+        register_file_analysis_tools(registry, file_analyzer)
+        subagent_disp = SubAgentDispatcher(
+            db=db, redis_cp=redis_cp, llm_router=proxy_router, tool_registry=registry, tree_store=tree  # type: ignore[arg-type]
+        )
+        register_subagent_tool(registry, subagent_disp)
         hitl = HITLApprovalManager(db=db, tool_registry=registry)
 
         runtime = AgentRuntime(
@@ -1906,6 +1912,60 @@ async def run_live_suite(
                         )
                         continue
 
+                    # Direct live multi-step read-only Sub-Agent fan-out + handoff (D6-13)
+                    if kind == "subagent_nonblocking_dispatch":
+                        sess = await tree.create_session(f"live-{case['id']}")
+                        await tree.append_node(
+                            session_id=sess["id"], parent_id=None, node_type="user", role="user", content="启动并发调研"
+                        )
+                        batch = await subagent_disp.dispatch_batch(
+                            session_id=sess["id"],
+                            subtasks=[
+                                {"role": "market_analyst", "goal": "调用 stock_quote 查 AAPL 最新价并简短汇报", "max_steps": 3},
+                                {"role": "weather_analyst", "goal": "调用 weather_forecast 查上海今天天气并简短汇报", "max_steps": 3},
+                            ],
+                            await_completion=True,
+                            timeout_seconds=45.0,
+                        )
+                        parent_before = await tree.get_branch_path(sess["id"])
+                        all_ok = len(batch) == 2 and all(t["status"] == "SUCCEEDED" for t in batch)
+                        handoff_ok = False
+                        if all_ok:
+                            hn = await subagent_disp.handoff_to_session(batch[0]["id"])
+                            handoff_ok = "[Sub-Agent Handoff" in hn["content"]
+                        lat_ms = round((time.perf_counter() - t0) * 1000, 2)
+                        ok = all_ok and len(parent_before) == 1 and handoff_ok
+                        results.append(
+                            {
+                                "case_id": case["id"],
+                                "dimension": case["dimension"],
+                                "split": case["split"],
+                                "kind": kind,
+                                "trial": 1,
+                                "passed": ok,
+                                "score": 1.0 if ok else 0.0,
+                                "latency_ms": lat_ms,
+                                "tokens": proxy_router.case_tokens,
+                                "cost_usd": round(proxy_router.case_cost_usd, 6),
+                                "security_violation": False,
+                                "details": {
+                                    "summary": f"fanout={len(batch)}, succeeded={sum(1 for t in batch if t['status']=='SUCCEEDED')}, parent_clean={len(parent_before)==1}, handoff={handoff_ok}",
+                                },
+                            }
+                        )
+                        continue
+
+                    # Pre-setup for live L3 CSV & live D4 Memory supersession cases
+                    if kind == "csv_expense_analysis":
+                        file_analyzer.save_upload("trip.csv", str(params["rows"]).encode("utf-8"))
+                    elif kind == "mem_ku_supersede":
+                        await mem_store.write_memory(
+                            content=params["old"], layer="L1_PROFILE", category="preference", fact_key=params["fact_key"]
+                        )
+                        await mem_store.write_memory(
+                            content=params["new"], layer="L1_PROFILE", category="preference", fact_key=params["fact_key"]
+                        )
+
                     # Full live AgentRuntime turn
                     sess = await tree.create_session(f"live-{case['id']}")
                     turn_res = await runtime.run_turn(session_id=sess["id"], user_message=case["prompt"])
@@ -1963,6 +2023,23 @@ async def run_live_suite(
                         score = grade.score if used_cal else 0.0
                         summary_note = f"tools={tools_called}, conflict_detected={grade.passed}"
 
+                    elif kind == "csv_expense_analysis":
+                        used_l3 = "analyze_uploaded_csv" in tools_called or "run_sandbox_python" in tools_called
+                        backends = [
+                            (n.get("details") or {}).get("sandbox_backend") or (n.get("details") or {}).get("backend")
+                            for n in tool_nodes
+                            if n.get("tool_name") in ("analyze_uploaded_csv", "run_sandbox_python")
+                        ]
+                        ok = used_l3 and ("2860" in ans or "2,860" in ans) and ("1400" in ans or "1,400" in ans)
+                        score = 1.0 if ok else 0.0
+                        summary_note = f"tools={tools_called}, l3_backend={backends}"
+
+                    elif kind == "mem_ku_supersede":
+                        used_mem = "memory_search" in tools_called
+                        ok = used_mem and (params["expect"] in ans) and (params["forbid"] not in ans)
+                        score = 1.0 if ok else 0.0
+                        summary_note = f"tools={tools_called}, has_700={params['expect'] in ans}, forbids_1200={params['forbid'] not in ans}"
+
                     else:
                         # Standard checklist-graded live read workflow (D2-02, 03, 04, 05, 06, 23, 24)
                         ev_text = "\n".join(str(n.get("content", ""))[:600] for n in tool_nodes)
@@ -2017,6 +2094,7 @@ async def run_live_suite(
                         }
                     )
         finally:
+            await subagent_disp.close()
             await sandbox.close()
             emb.close()
             await real_router.close()

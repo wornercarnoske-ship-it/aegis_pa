@@ -88,7 +88,11 @@ def create_app(
             db=db, workspace_dir=cfg.workspace_dir, embeddings=embeddings, llm_router=llm_router
         )
         dreaming = DreamingEngine(
-            db=db, memory_store=memory_store, projector=projector, workspace_dir=cfg.workspace_dir
+            db=db,
+            memory_store=memory_store,
+            projector=projector,
+            workspace_dir=cfg.workspace_dir,
+            llm_router=llm_router,
         )
         register_memory_tools(tool_registry, memory_store)
 
@@ -99,7 +103,11 @@ def create_app(
         register_file_analysis_tools(tool_registry, file_analyzer)
 
         subagent_dispatcher = SubAgentDispatcher(
-            db=db, redis_cp=redis_cp, llm_router=llm_router, tool_registry=tool_registry
+            db=db,
+            redis_cp=redis_cp,
+            llm_router=llm_router,
+            tool_registry=tool_registry,
+            tree_store=tree_store,
         )
         register_subagent_tool(tool_registry, subagent_dispatcher)
 

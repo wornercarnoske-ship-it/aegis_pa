@@ -163,6 +163,17 @@ async def list_subagent_tasks(
     return {"tasks": tasks}
 
 
+@m3_router.post("/subagents/{task_id}/handoff", dependencies=[Depends(require_local_auth)])
+async def handoff_subagent_task(task_id: str, request: Request) -> dict[str, Any]:
+    try:
+        node = await request.app.state.subagent_dispatcher.handoff_to_session(task_id)
+        return {"node": node}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
 @m3_router.get("/uploads", dependencies=[Depends(require_local_auth)])
 async def list_uploads(request: Request) -> dict[str, Any]:
     return {"files": request.app.state.file_analyzer.list_uploads()}

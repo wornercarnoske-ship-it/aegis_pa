@@ -302,9 +302,10 @@ class MemoryStore:
             cos_pairs.sort(key=lambda kv: kv[1], reverse=True)
             pg_vec_ranks = {rid: idx for idx, (rid, _sc) in enumerate(cos_pairs[:30], start=1)}
 
-        # Reciprocal Rank Fusion (RRF, k=60)
+        # Reciprocal Rank Fusion (RRF, k=60) + half-life time decay for transient L2_DAILY memories
         rrf_k = 60.0
-        scored: list[tuple[float, MemoryItemRecord]] = []
+        now_utc = datetime.now(timezone.utc)
+        scored: list[tuple[float, float, MemoryItemRecord]] = []
         for r in rows:
             score = 0.0
             if r.id in pg_vec_ranks:
@@ -312,14 +313,20 @@ class MemoryStore:
             if r.id in bm25_ranks:
                 score += 1.2 / (rrf_k + bm25_ranks[r.id])  # Slight lexical boost for exact numbers/IDs
             if score > 0:
-                scored.append((score, r))
+                decay = 1.0
+                if r.layer != "L1_PROFILE" and r.updated_at is not None:
+                    ts = r.updated_at if r.updated_at.tzinfo else r.updated_at.replace(tzinfo=timezone.utc)
+                    age_days = max(0.0, (now_utc - ts).total_seconds() / 86400.0)
+                    # 30-day exponential half-life decay (floor 0.35) so recent events outrank stale daily logs
+                    decay = max(0.35, 0.5 ** (age_days / 30.0))
+                scored.append((score * decay, decay, r))
 
         scored.sort(key=lambda kv: kv[0], reverse=True)
         candidates = scored[: max(top_k * 2, 10)]
 
         # Optional Tier 1 0.6B relevance filter (drops irrelevant noise, gracefully degrades on timeout)
         final_items: list[dict[str, Any]] = []
-        for rrf_score, rec in candidates:
+        for rrf_score, time_decay, rec in candidates:
             rel_prob: float | None = None
             if use_06b_rerank and self.llm_router is not None and len(candidates) > top_k:
                 dec = await self.llm_router.decide_binary(
@@ -345,6 +352,7 @@ class MemoryStore:
                     "superseded_by": rec.superseded_by,
                     "provenance": rec.provenance,
                     "rrf_score": round(rrf_score, 5),
+                    "time_decay": round(time_decay, 4),
                     "relevance_06b": round(rel_prob, 3) if rel_prob is not None else None,
                     "created_at": rec.created_at.isoformat() if rec.created_at else "",
                 }

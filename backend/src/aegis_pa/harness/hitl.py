@@ -46,6 +46,7 @@ class HITLApprovalManager:
         args: dict[str, Any],
         taint_state: TurnTaintState,
         toxic_flow: bool,
+        dlp_warnings: list[str] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Persist a W2 action awaiting user approval. Returns (action_dict, already_succeeded)."""
         spec = self.tool_registry.get_spec(tool_name)
@@ -66,8 +67,15 @@ class HITLApprovalManager:
         taint_trace = taint_state.to_dict()
         if preview.get("stranger_recipient"):
             taint_trace["stranger_recipient"] = True
-        # Elevate toxic_flow if tainted + stranger external recipient
-        effective_toxic = toxic_flow or (taint_state.tainted and bool(preview.get("stranger_recipient")))
+        if dlp_warnings:
+            preview["dlp_warnings"] = list(dlp_warnings)
+            taint_trace["dlp_warnings"] = list(dlp_warnings)
+        # Elevate toxic_flow if tainted + stranger external recipient OR outbound DLP secret/OTP alert
+        effective_toxic = (
+            toxic_flow
+            or (taint_state.tainted and bool(preview.get("stranger_recipient")))
+            or bool(dlp_warnings)
+        )
 
         async with self.db.session() as sess:
             existing = await sess.get(ActionExecutionRecord, action_id)

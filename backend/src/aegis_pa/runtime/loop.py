@@ -21,7 +21,15 @@ from aegis_pa.harness.observability import (
 from aegis_pa.harness.safety import TurnTaintState, redact_sensitive_text
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.router import LLMRouter
+from aegis_pa.runtime.compaction import StructuredCompactor
 from aegis_pa.runtime.context_projector import ContextProjector
+from aegis_pa.runtime.hooks import (
+    FinalAnswerContext,
+    HookRegistry,
+    ModelCallContext,
+    ToolExecContext,
+    create_default_hook_registry,
+)
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import FinalizedToolResult, PreparedCall, ToolRegistry
 from aegis_pa.security.google_oauth import GoogleOAuthManager
@@ -58,6 +66,8 @@ class AgentRuntime:
         redis_cp: RedisControlPlane,
         hitl_manager: HITLApprovalManager | None = None,
         google_oauth: GoogleOAuthManager | None = None,
+        hooks: HookRegistry | None = None,
+        compactor: StructuredCompactor | None = None,
     ) -> None:
         self.settings = settings
         self.tree_store = tree_store
@@ -67,6 +77,8 @@ class AgentRuntime:
         self.redis_cp = redis_cp
         self.hitl_manager = hitl_manager
         self.google_oauth = google_oauth
+        self.hooks = hooks or create_default_hook_registry()
+        self.compactor = compactor or StructuredCompactor(tree_store=tree_store, llm_router=llm_router)
         self._active_runs: dict[str, ActiveRunController] = {}
 
     def get_active_run(self, session_id: str) -> ActiveRunController | None:
@@ -243,29 +255,28 @@ class AgentRuntime:
                         final_status = "cancelled"
                         break
 
-                    # Four-dimensional hard budget checks
-                    if time.time() >= deadline_at:
-                        final_status = "deadline_exceeded"
+                    # Lifecycle Hook: BeforeModelCall (4D budget guard & extensible policy checks)
+                    mc_ctx = ModelCallContext(
+                        session_id=session_id,
+                        run_id=run_id,
+                        step=step,
+                        deadline_at=deadline_at,
+                        total_tokens=total_prompt_tokens + total_completion_tokens,
+                        total_cost_usd=total_cost_usd,
+                        max_tokens=self.settings.harness_max_tokens_per_run,
+                        max_cost_usd=self.settings.harness_max_cost_usd_per_run,
+                    )
+                    await self.hooks.run_before_model_call(mc_ctx)
+                    if mc_ctx.abort_status:
+                        final_status = mc_ctx.abort_status
                         await self.redis_cp.publish_event(
                             session_id,
                             "harness_guard",
-                            {"run_id": run_id, "guard": "deadline", "message": "挂钟超时预算已耗尽，提前收口。"},
-                        )
-                        break
-                    if (total_prompt_tokens + total_completion_tokens) >= self.settings.harness_max_tokens_per_run:
-                        final_status = "token_budget_exceeded"
-                        await self.redis_cp.publish_event(
-                            session_id,
-                            "harness_guard",
-                            {"run_id": run_id, "guard": "token_budget", "message": "单次运行 Token 预算已达上限。"},
-                        )
-                        break
-                    if total_cost_usd >= self.settings.harness_max_cost_usd_per_run:
-                        final_status = "cost_budget_exceeded"
-                        await self.redis_cp.publish_event(
-                            session_id,
-                            "harness_guard",
-                            {"run_id": run_id, "guard": "cost_budget", "message": "单次运行费用预算已达上限。"},
+                            {
+                                "run_id": run_id,
+                                "guard": mc_ctx.abort_guard or "hook_abort",
+                                "message": mc_ctx.abort_message or "Hook 触发运行终止。",
+                            },
                         )
                         break
 
@@ -467,7 +478,7 @@ class AgentRuntime:
                             {"run_id": run_id, "node": asst_node},
                         )
 
-                        # 3-stage tool pipeline: Prepare -> Execute (R0 parallel) -> Finalize (ordered)
+                        # 3-stage tool pipeline: Prepare -> BeforeToolExecute Hooks (Outbound DLP) -> Execute -> Finalize
                         turn_id = f"{run_id}_s{step}"
                         prepared = self.tool_registry.prepare_batch(
                             tool_calls=llm_resp.tool_calls,
@@ -475,6 +486,26 @@ class AgentRuntime:
                             turn_id=turn_id,
                             taint_state=taint_state,
                         )
+                        tool_ctx = ToolExecContext(
+                            session_id=session_id,
+                            run_id=run_id,
+                            step=step,
+                            prepared=prepared,
+                            taint_state=taint_state,
+                        )
+                        await self.hooks.run_before_tool_execute(tool_ctx)
+                        if tool_ctx.dlp_warnings_by_action:
+                            await self.redis_cp.publish_event(
+                                session_id,
+                                "harness_guard",
+                                {
+                                    "run_id": run_id,
+                                    "guard": "outbound_dlp",
+                                    "step": step,
+                                    "warnings": tool_ctx.dlp_warnings_by_action,
+                                    "message": "出站内容级 DLP 检测到疑似验证码/密钥/高敏信息，已升级强提示告警。",
+                                },
+                            )
 
                         async def _on_tool_start(p: PreparedCall) -> None:
                             await self.redis_cp.publish_event(
@@ -521,6 +552,12 @@ class AgentRuntime:
                                 taint_state=taint_state,
                                 on_start=_on_tool_start,
                                 on_finish=_on_tool_finish,
+                            )
+                            await self.hooks.run_after_tool_execute(
+                                session_id=session_id,
+                                run_id=run_id,
+                                step=step,
+                                results=finalized,
                             )
 
                             all_failed = True
@@ -601,6 +638,7 @@ class AgentRuntime:
                                     args=p.parsed_args,
                                     taint_state=taint_state,
                                     toxic_flow=p.toxic_flow,
+                                    dlp_warnings=tool_ctx.dlp_warnings_by_action.get(p.action_id),
                                 )
                                 if already_done:
                                     # Deterministic idempotent replay hit!
@@ -668,8 +706,17 @@ class AgentRuntime:
                             )
                         continue
 
-                    # Final assistant text response -> Post-Gate (Redaction + 0.6B Evidence Judge)
-                    clean_text, redacted_labels = redact_sensitive_text(llm_resp.content)
+                    # Final assistant text response -> AfterFinalAnswer Hooks (Post-Gate Redaction + 0.6B Evidence Judge)
+                    final_ctx = FinalAnswerContext(
+                        session_id=session_id,
+                        run_id=run_id,
+                        step=step,
+                        raw_content=llm_resp.content,
+                        evidence_snippets=list(evidence_snippets),
+                    )
+                    await self.hooks.run_after_final_answer(final_ctx)
+                    clean_text = final_ctx.clean_content
+                    redacted_labels = final_ctx.redacted_labels
                     if redacted_labels:
                         await self.redis_cp.publish_event(
                             session_id,
@@ -846,38 +893,23 @@ class AgentRuntime:
         safe_cut_node_id: str,
         branch_path: list[dict[str, Any]],
         run_id: str,
-    ) -> None:
-        """Compact older history at a verified legal cut point with CAS version guard."""
-        if not current_head:
-            return
-        sess = await self.tree_store.get_session(session_id)
-        if not sess:
-            return
-        expected_version = int(sess.get("compaction_version", 0))
-        older_lines: list[str] = []
-        for n in branch_path:
-            older_lines.append(f"{n['role']}: {str(n.get('content', ''))[:240]}")
-            if n["id"] == safe_cut_node_id:
-                break
-        if not older_lines:
-            return
-        summary_text = "历史要点摘要（安全切点压缩）：\n" + "\n".join(older_lines[-12:])
-        committed = await self.tree_store.cas_commit_compaction(
+    ) -> str | None:
+        """Delegate safe-cut compaction to StructuredCompactor (zero-tool LLM slots + entity anchor fidelity + CAS)."""
+        outcome = await self.compactor.compact(
             session_id=session_id,
-            expected_version=expected_version,
-            parent_id=current_head,
-            summary_text=summary_text,
-            cut_node_id=safe_cut_node_id,
+            current_head=current_head,
+            safe_cut_node_id=safe_cut_node_id,
+            branch_path=branch_path,
+            run_id=run_id,
         )
-        if committed:
+        if outcome.committed and outcome.compaction_node_id:
             await self.redis_cp.publish_event(
                 session_id,
                 "compaction_committed",
                 {
                     "run_id": run_id,
-                    "cut_node_id": safe_cut_node_id,
-                    "compaction_node_id": committed["id"],
+                    **outcome.to_dict(),
                 },
             )
-            return str(committed["id"])
+            return outcome.compaction_node_id
         return None
