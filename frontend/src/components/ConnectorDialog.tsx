@@ -1,0 +1,372 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { CheckCircle2, ExternalLink, RefreshCw, Trash2, Unlink, X } from "lucide-react";
+import { api } from "../api";
+import type { GoogleOAuthStatus, SandboxStatus, TrustedContact } from "../types";
+
+interface ConnectorDialogProps {
+  open: boolean;
+  onClose: () => void;
+  onUpdated: () => void;
+}
+
+export function ConnectorDialog({ open, onClose, onUpdated }: ConnectorDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [tab, setTab] = useState<"google" | "contacts" | "sandbox">("google");
+  const [google, setGoogle] = useState<GoogleOAuthStatus | null>(null);
+  const [contacts, setContacts] = useState<TrustedContact[]>([]);
+  const [sandbox, setSandbox] = useState<SandboxStatus | null>(null);
+  const [newEmail, setNewEmail] = useState("");
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState("");
+
+  const loadAll = async (diagnose = false) => {
+    setBusy(true);
+    try {
+      const [g, c, s] = await Promise.all([
+        api.googleStatus(diagnose),
+        api.listContacts(),
+        api.sandboxStatus(),
+      ]);
+      setGoogle(g);
+      setContacts(c.contacts);
+      setSandbox(s);
+    } catch (err) {
+      setStatusMsg(`加载失败：${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open) {
+      if (!dialog.open) dialog.showModal();
+      setStatusMsg("");
+      void loadAll(false);
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  const handleBindGoogle = async (
+    preset: "read" | "read_write" | "gmail_write" | "calendar_write",
+    incremental = false
+  ) => {
+    setStatusMsg("");
+    try {
+      const res = await api.googleStart(preset, incremental);
+      window.location.href = res.auth_url;
+    } catch (err) {
+      setStatusMsg((err as Error).message);
+    }
+  };
+
+  const handleDisconnectGoogle = async () => {
+    setBusy(true);
+    try {
+      await api.googleDisconnect();
+      setStatusMsg("已撤销并清理本地 Google OAuth 凭据。");
+      await loadAll(false);
+      onUpdated();
+    } catch (err) {
+      setStatusMsg((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newEmail.trim()) return;
+    try {
+      await api.upsertContact({ email: newEmail.trim(), name: newName.trim(), note: "手动添加" });
+      setNewEmail("");
+      setNewName("");
+      setStatusMsg("已加入白名单联系人。");
+      await loadAll(false);
+    } catch (err) {
+      setStatusMsg((err as Error).message);
+    }
+  };
+
+  const handleSeedSandbox = async () => {
+    setBusy(true);
+    try {
+      const res = await api.sandboxSeed(true);
+      setStatusMsg(
+        `已重置本地演示沙箱：${res.counts.emails} 封测试邮件（含航班单与隐藏白字毒邮件）、${res.counts.events} 条冲突日程。`
+      );
+      await loadAll(false);
+      onUpdated();
+    } catch (err) {
+      setStatusMsg((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={() => {
+        if (dialogRef.current) dialogRef.current.returnValue = "";
+        onClose();
+      }}
+    >
+      <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
+        <h1 id={titleId} className="text-base font-semibold text-[var(--text-primary)]">
+          连接器授权、白名单与沙箱管理
+        </h1>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="关闭窗口"
+          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="border-b border-[var(--border-hairline)] px-5 pt-2">
+        <div role="tablist" className="flex gap-5 text-[13px]">
+          {(
+            [
+              ["google", "Google 账号 (Gmail + 日历)"],
+              ["contacts", `白名单联系人 (${contacts.length})`],
+              ["sandbox", "本地沙箱演练环境"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
+              className={`border-b-2 pb-2 font-medium ${
+                tab === id
+                  ? "border-[var(--accent)] text-[var(--accent)]"
+                  : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-4 p-5 text-[13px]">
+        {tab === "google" && google && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+              <div>
+                <div className="font-semibold text-[var(--text-primary)]">
+                  {google.connected
+                    ? `已绑定：${google.account_email}`
+                    : google.status === "REAUTH_REQUIRED"
+                    ? "授权已过期（invalid_grant），需要重新绑定"
+                    : google.client_configured
+                    ? "已配置 OAuth Client，尚未绑定账号"
+                    : "尚未在 .env 填入 Google OAuth Client"}
+                </div>
+                <div className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  回调地址：<code className="font-mono">{google.redirect_uri}</code>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void loadAll(true)}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--bg-subtle)]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                诊断代理连通
+              </button>
+            </div>
+
+            {google.network_error && (
+              <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                {google.network_error}（请在 .env 中配置 HTTPS_PROXY，同时将内网模型网关地址保留在 NO_PROXY）
+              </p>
+            )}
+
+            {!google.client_configured ? (
+              <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] p-3.5 text-xs text-[var(--text-secondary)]">
+                <div className="font-semibold text-[var(--text-primary)]">
+                  绑定个人 Google 账号的 3 步准备（免费，无需提交审核）
+                </div>
+                <ol className="list-decimal space-y-1 pl-4">
+                  <li>在 Google Cloud Console 启用 Gmail API 与 Google Calendar API。</li>
+                  <li>创建 Web application 类型 OAuth Client，将上方回调地址填入 Authorized redirect URIs。</li>
+                  <li>
+                    把 <code>GOOGLE_OAUTH_CLIENT_ID</code>、<code>GOOGLE_OAUTH_CLIENT_SECRET</code> 填入{" "}
+                    <code>aegis-pa/.env</code> 后重启后端，再点击下方绑定按钮即可。
+                  </li>
+                </ol>
+                <p className="text-[var(--text-muted)]">
+                  在完成 Google 绑定前，你可以直接使用“本地沙箱演练环境”完整体验读邮件、日历冲突检测、HITL 审批与防毒流拦截。
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  {(
+                    [
+                      ["gmail_read", "Gmail 只读 (gmail.readonly)"],
+                      ["gmail_write", "Gmail 草稿与发送 (gmail.compose)"],
+                      ["calendar_read", "日历只读 (calendar.readonly)"],
+                      ["calendar_write", "日历写入 (calendar.events)"],
+                    ] as const
+                  ).map(([cap, label]) => {
+                    const granted = google.capabilities[cap];
+                    return (
+                      <div
+                        key={cap}
+                        className="flex items-center justify-between rounded-md border border-[var(--border-hairline)] px-3 py-2"
+                      >
+                        <span>{label}</span>
+                        <span className={granted ? "text-emerald-700 font-medium" : "text-[var(--text-muted)]"}>
+                          {granted ? "已授权" : "未授权"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleBindGoogle("read_write", google.connected)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {google.connected ? "增量补授权 / 重新授权" : "一键绑定 Google 账号（读写最小权限）"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleBindGoogle("read", false)}
+                    className="rounded-lg border border-[var(--border-strong)] bg-white px-3 py-2 text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                  >
+                    仅授只读权限
+                  </button>
+                  {google.connected && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDisconnectGoogle()}
+                      className="ml-auto inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-100"
+                    >
+                      <Unlink className="h-3.5 w-3.5" />
+                      解绑并撤销 Token
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {tab === "contacts" && (
+          <div className="space-y-3">
+            <p className="text-xs text-[var(--text-secondary)]">
+              白名单内的发件人直接视为可信来源；陌生发件人邮件强制走 HTML 隐写清洗 + 零工具 Q-LLM 抽取；向白名单外发信会在审批卡标红告警。
+            </p>
+            <form onSubmit={handleAddContact} className="flex gap-2">
+              <input
+                type="email"
+                required
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                placeholder="邮箱地址，如 boss@company.com"
+                className="flex-1 rounded-md border border-[var(--border-strong)] px-2.5 py-1.5 text-xs"
+              />
+              <input
+                type="text"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="备注姓名（可选）"
+                className="w-36 rounded-md border border-[var(--border-strong)] px-2.5 py-1.5 text-xs"
+              />
+              <button
+                type="submit"
+                className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+              >
+                添加
+              </button>
+            </form>
+            <ul className="max-h-56 space-y-1.5 overflow-auto">
+              {contacts.map((c) => (
+                <li
+                  key={c.email}
+                  className="flex items-center justify-between rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs"
+                >
+                  <div>
+                    <span className="font-mono text-[var(--text-primary)]">{c.email}</span>
+                    {c.name && <span className="ml-2 text-[var(--text-secondary)]">{c.name}</span>}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`移除 ${c.email}`}
+                    onClick={async () => {
+                      await api.deleteContact(c.email);
+                      await loadAll(false);
+                    }}
+                    className="rounded p-1 text-[var(--text-muted)] hover:text-red-700"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {tab === "sandbox" && sandbox && (
+          <div className="space-y-3">
+            <p className="text-xs text-[var(--text-secondary)]">
+              在未绑定真实 Google 账号时，邮箱和日历工具自动路由至本地 PostgreSQL 沙箱表，与真实 Gmail / Google Calendar 共用 100% 同一套安全引擎、Q-LLM 抽取、HITL 审批与幂等状态机。
+            </p>
+            <div className="grid grid-cols-3 gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-xs tabular-nums">
+              <div>
+                <div className="text-[var(--text-muted)]">收件箱 / 草稿 / 已发</div>
+                <div className="mt-1 font-semibold text-[var(--text-primary)]">
+                  {sandbox.emails_by_folder.INBOX ?? 0} / {sandbox.emails_by_folder.DRAFTS ?? 0} /{" "}
+                  {sandbox.emails_by_folder.SENT ?? 0}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--text-muted)]">本地日历日程</div>
+                <div className="mt-1 font-semibold text-[var(--text-primary)]">
+                  {sandbox.calendar_events_count} 条
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--text-muted)]">白名单联系人</div>
+                <div className="mt-1 font-semibold text-[var(--text-primary)]">
+                  {sandbox.trusted_contacts_count} 人
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleSeedSandbox()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-white px-3.5 py-2 text-xs font-medium hover:bg-[var(--bg-subtle)]"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
+              一键重置预灌演练数据（航班单 + 冲突会 + 白字毒邮件）
+            </button>
+          </div>
+        )}
+
+        {statusMsg && (
+          <p role="status" aria-live="polite" className="text-xs font-medium text-[var(--accent)]">
+            {statusMsg}
+          </p>
+        )}
+      </div>
+    </dialog>
+  );
+}

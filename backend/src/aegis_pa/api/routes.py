@@ -1,0 +1,338 @@
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import logging
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import desc, select
+
+from aegis_pa.api.auth import (
+    COOKIE_NAME,
+    clear_auth_cookie,
+    require_local_auth,
+    set_auth_cookie,
+    verify_session_token,
+)
+from aegis_pa.db.models import UsageEntryRecord
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api")
+
+
+# ---- Request Schemas ----
+
+class LoginRequest(BaseModel):
+    passphrase: str
+
+
+class CreateSessionRequest(BaseModel):
+    title: str = "新对话"
+    model_override: str | None = None
+
+
+class UpdateSessionRequest(BaseModel):
+    title: str | None = None
+    model_override: str | None = None
+    clear_model_override: bool = False
+
+
+class SwitchHeadRequest(BaseModel):
+    target_node_id: str | None = None
+
+
+class SendMessageRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=32_000)
+    mode: Literal["send", "steer", "followup"] = "send"
+    parent_node_id: str | None = None
+    model_override: str | None = None
+
+
+class UpdateMemoryRequest(BaseModel):
+    content: str = Field(max_length=40_000)
+
+
+# ---- Auth & Health ----
+
+@router.get("/health")
+async def health(request: Request, probe_models: bool = Query(default=False)) -> dict[str, Any]:
+    state = request.app.state
+    db_health = await state.db.health_check()
+    redis_health = await state.redis_cp.health_check()
+    out: dict[str, Any] = {
+        "ok": bool(db_health.get("ok")) and bool(redis_health.get("ok")),
+        "database": db_health,
+        "redis": redis_health,
+        "config": state.settings.redacted_summary(),
+        "tools": state.tool_registry.catalog_summary(),
+    }
+    if probe_models:
+        out["model_probes"] = await state.llm_router.probe_models()
+    return out
+
+
+@router.get("/auth/status")
+async def auth_status(request: Request) -> dict[str, Any]:
+    settings = request.app.state.settings
+    if not settings.aegis_auth_passphrase:
+        return {"authenticated": True, "auth_required": False}
+    cookie_val = request.cookies.get(COOKIE_NAME)
+    authed = verify_session_token(cookie_val, settings.aegis_session_secret)
+    return {"authenticated": authed, "auth_required": True}
+
+
+@router.post("/auth/login")
+async def auth_login(body: LoginRequest, request: Request, response: Response) -> dict[str, Any]:
+    settings = request.app.state.settings
+    if settings.aegis_auth_passphrase and not hmac.compare_digest(
+        body.passphrase, settings.aegis_auth_passphrase
+    ):
+        raise HTTPException(status_code=401, detail="口令不正确")
+    set_auth_cookie(response, settings)
+    return {"authenticated": True}
+
+
+@router.post("/auth/logout")
+async def auth_logout(response: Response) -> dict[str, Any]:
+    clear_auth_cookie(response)
+    return {"authenticated": False}
+
+
+# ---- Sessions & Session Tree ----
+
+@router.get("/sessions", dependencies=[Depends(require_local_auth)])
+async def list_sessions(request: Request) -> dict[str, Any]:
+    sessions = await request.app.state.tree_store.list_sessions()
+    return {"sessions": sessions}
+
+
+@router.post("/sessions", dependencies=[Depends(require_local_auth)])
+async def create_session(body: CreateSessionRequest, request: Request) -> dict[str, Any]:
+    sess = await request.app.state.tree_store.create_session(
+        title=body.title, model_override=body.model_override
+    )
+    return {"session": sess}
+
+
+@router.patch("/sessions/{session_id}", dependencies=[Depends(require_local_auth)])
+async def update_session(session_id: str, body: UpdateSessionRequest, request: Request) -> dict[str, Any]:
+    sess = await request.app.state.tree_store.update_session(
+        session_id,
+        title=body.title,
+        model_override=body.model_override,
+        clear_model_override=body.clear_model_override,
+    )
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"session": sess}
+
+
+@router.get("/sessions/{session_id}/tree", dependencies=[Depends(require_local_auth)])
+async def get_session_tree(session_id: str, request: Request) -> dict[str, Any]:
+    try:
+        tree = await request.app.state.tree_store.get_full_tree(session_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Session not found")
+    active_run = request.app.state.runtime.get_active_run(session_id)
+    tree["is_running"] = active_run is not None
+    tree["active_run_id"] = active_run.run_id if active_run else None
+    return tree
+
+
+@router.post("/sessions/{session_id}/switch-head", dependencies=[Depends(require_local_auth)])
+async def switch_head(session_id: str, body: SwitchHeadRequest, request: Request) -> dict[str, Any]:
+    if request.app.state.runtime.get_active_run(session_id) is not None:
+        raise HTTPException(status_code=409, detail="当前会话正在运行中，请先停止再切换分支")
+    try:
+        tree = await request.app.state.tree_store.switch_head(session_id, body.target_node_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    tree["is_running"] = False
+    tree["active_run_id"] = None
+    return tree
+
+
+# ---- Chat, Steering, Follow-up, Cancel & Resumable SSE ----
+
+@router.post("/sessions/{session_id}/messages", dependencies=[Depends(require_local_auth)])
+async def post_message(
+    session_id: str,
+    body: SendMessageRequest,
+    request: Request,
+    x_deadline_ms: int | None = Header(default=None, alias="X-Deadline-Ms"),
+) -> dict[str, Any]:
+    state = request.app.state
+    sess = await state.tree_store.get_session(session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    active_run = state.runtime.get_active_run(session_id)
+
+    # Explicit steering or follow-up when a run is already active
+    if body.mode == "steer":
+        ok = await state.runtime.inject_steering(session_id, body.content)
+        if not ok:
+            # No active run; fall through and launch a fresh turn
+            pass
+        else:
+            return {"accepted": True, "action": "steering_queued", "run_id": active_run.run_id if active_run else None}
+
+    if body.mode == "followup":
+        ok = await state.runtime.enqueue_followup(session_id, body.content)
+        if ok:
+            return {"accepted": True, "action": "followup_queued", "run_id": active_run.run_id if active_run else None}
+
+    # If user hits Enter while running in "send" mode, seamlessly steer the active run
+    if active_run is not None and body.mode == "send":
+        await state.runtime.inject_steering(session_id, body.content)
+        return {"accepted": True, "action": "steering_queued", "run_id": active_run.run_id}
+
+    # Launch background turn tracked in app.state.background_tasks for graceful drain
+    async def _bg_run() -> None:
+        try:
+            await state.runtime.run_turn(
+                session_id=session_id,
+                user_message=body.content,
+                parent_node_id=body.parent_node_id,
+                model_override=body.model_override,
+                deadline_ms=x_deadline_ms,
+            )
+        except Exception as exc:
+            logger.exception("Background run_turn error: %s", exc)
+
+    task = asyncio.create_task(_bg_run())
+    state.background_tasks.add(task)
+    task.add_done_callback(state.background_tasks.discard)
+    return {"accepted": True, "action": "run_started", "session_id": session_id}
+
+
+@router.post("/sessions/{session_id}/cancel", dependencies=[Depends(require_local_auth)])
+async def cancel_session_run(session_id: str, request: Request) -> dict[str, Any]:
+    cancelled = await request.app.state.runtime.cancel_run(session_id)
+    return {"cancelled": cancelled}
+
+
+@router.get("/sessions/{session_id}/events", dependencies=[Depends(require_local_auth)])
+async def stream_session_events(
+    session_id: str,
+    request: Request,
+    last_id: str | None = Query(default=None),
+    last_event_id_header: str | None = Header(default=None, alias="Last-Event-ID"),
+) -> StreamingResponse:
+    state = request.app.state
+    sess = await state.tree_store.get_session(session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    cursor = last_event_id_header or last_id or "$"
+
+    async def event_generator():
+        yield "retry: 2000\n\n"
+        try:
+            async for eid, etype, payload in state.redis_cp.read_events(session_id, last_id=cursor, block_ms=15_000):
+                if await request.is_disconnected():
+                    break
+                if etype == "ping":
+                    yield ": keep-alive\n\n"
+                    continue
+                data_json = json.dumps(payload, ensure_ascii=False, default=str)
+                if eid:
+                    yield f"id: {eid}\nevent: {etype}\ndata: {data_json}\n\n"
+                else:
+                    yield f"event: {etype}\ndata: {data_json}\n\n"
+        except asyncio.CancelledError:
+            return
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+# ---- Live Harness Inspector & Workspace Memory ----
+
+@router.get("/sessions/{session_id}/inspector", dependencies=[Depends(require_local_auth)])
+async def get_inspector_snapshot(session_id: str, request: Request) -> dict[str, Any]:
+    state = request.app.state
+    async with state.db.session() as db_sess:
+        res = await db_sess.execute(
+            select(UsageEntryRecord)
+            .where(UsageEntryRecord.session_id == session_id)
+            .order_by(desc(UsageEntryRecord.created_at))
+            .limit(40)
+        )
+        rows = res.scalars().all()
+
+    entries = [
+        {
+            "id": r.id,
+            "run_id": r.run_id,
+            "trace_id": r.trace_id,
+            "tier": r.tier,
+            "model": r.model,
+            "prompt_tokens": r.prompt_tokens,
+            "completion_tokens": r.completion_tokens,
+            "cached_tokens": r.cached_tokens,
+            "latency_ms": r.latency_ms,
+            "cost_usd": round(r.cost_usd, 6),
+            "prefix_hash": r.prefix_hash,
+            "status": r.status,
+            "created_at": r.created_at.isoformat() if r.created_at else "",
+        }
+        for r in rows
+    ]
+
+    totals = {
+        "prompt_tokens": sum(e["prompt_tokens"] for e in entries),
+        "completion_tokens": sum(e["completion_tokens"] for e in entries),
+        "cached_tokens": sum(e["cached_tokens"] for e in entries),
+        "cost_usd": round(sum(e["cost_usd"] for e in entries), 6),
+        "calls": len(entries),
+    }
+
+    main_hashes = [e["prefix_hash"] for e in entries if e["tier"] == "main" and e["prefix_hash"]]
+    unique_hashes = len(set(main_hashes))
+    stability_pct = (
+        round((1.0 - (unique_hashes - 1) / max(1, len(main_hashes) - 1)) * 100.0, 1)
+        if len(main_hashes) >= 2
+        else (100.0 if len(main_hashes) == 1 else 0.0)
+    )
+
+    return {
+        "session_id": session_id,
+        "totals": totals,
+        "prefix_stability_pct": stability_pct,
+        "recent_prefix_hashes": main_hashes[:8],
+        "usage_entries": entries,
+        "tools": state.tool_registry.catalog_summary(),
+    }
+
+
+@router.get("/workspace/memory", dependencies=[Depends(require_local_auth)])
+async def get_workspace_memory(request: Request) -> dict[str, Any]:
+    settings = request.app.state.settings
+    mem_path = settings.workspace_dir / "MEMORY.md"
+    agents_path = settings.workspace_dir / "AGENTS.md"
+    return {
+        "memory_md": mem_path.read_text(encoding="utf-8") if mem_path.exists() else "",
+        "agents_md": agents_path.read_text(encoding="utf-8") if agents_path.exists() else "",
+    }
+
+
+@router.put("/workspace/memory", dependencies=[Depends(require_local_auth)])
+async def update_workspace_memory(body: UpdateMemoryRequest, request: Request) -> dict[str, Any]:
+    state = request.app.state
+    mem_path = state.settings.workspace_dir / "MEMORY.md"
+    mem_path.write_text(body.content, encoding="utf-8")
+    state.projector.invalidate_profile_cache()
+    return {"saved": True, "chars": len(body.content)}

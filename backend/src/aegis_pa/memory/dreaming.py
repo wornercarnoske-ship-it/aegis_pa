@@ -1,0 +1,249 @@
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import desc, select
+
+from aegis_pa.db.engine import DatabaseManager
+from aegis_pa.db.models import MemoryItemRecord, SessionNodeRecord
+from aegis_pa.harness.safety import TurnTaintState
+from aegis_pa.memory.store import MemoryStore, is_recall_echo
+from aegis_pa.runtime.context_projector import ContextProjector
+
+logger = logging.getLogger(__name__)
+
+# Deterministic preference extractors (0 LLM tax, 100% traceable, exact numbers preserved)
+_PREF_RULES: list[tuple[str, str, re.Pattern[str]]] = [
+    (
+        "travel.hotel_budget",
+        "preference",
+        re.compile(r"(?:酒店|住宿).{0,16}(?:预算|封顶|不超过|以内|上限)\s*(?:为|是|改到|降到|提高到)?\s*(\d{2,5})\s*元?"),
+    ),
+    (
+        "travel.hotel_brand",
+        "preference",
+        re.compile(r"(?:以前|平时|喜欢|偏好|现在)(?:住|选)\s*(万豪|希尔顿|亚朵|全季|桔子水晶|汉庭|洲际|凯悦|丽思卡尔顿)"),
+    ),
+    (
+        "user.city",
+        "preference",
+        re.compile(r"(?:我|目前|现在)(?:常驻|住在|搬到|定居在)\s*(北京|上海|深圳|广州|杭州|成都|南京|武汉|西安|香港|东京|新加坡)"),
+    ),
+    (
+        "travel.room_pref",
+        "preference",
+        re.compile(r"(?:偏好|喜欢|要求)(?:住)?(大床房|双床房|无烟房|不抽烟|延迟退房|可带宠物|安静楼层)"),
+    ),
+    (
+        "finance.watchlist",
+        "preference",
+        re.compile(r"(?:关注|自选股|持仓)(?:股票)?(?:有|是|加入)?\s*([A-Z]{2,5}|\d{6}|茅台|腾讯|苹果|英伟达|特斯拉)"),
+    ),
+]
+
+
+class DreamingEngine:
+    """Three-stage offline memory consolidation engine (Light -> REM -> Deep).
+
+    Enforces:
+    - Taint exclusion: tainted turns/nodes NEVER promote into L1 MEMORY.md.
+    - Speaker attribution: only role=='user' & provenance=='owner_direct' nodes are eligible.
+    - Recall self-amplification guard: echoed recall text is skipped.
+    - Conflict supersession: newer owner preferences supersede older memories on the same fact_key.
+    - Optimistic content-hash lock when updating workspace/MEMORY.md + audit Diff in workspace/DREAMS.md.
+    """
+
+    def __init__(
+        self,
+        *,
+        db: DatabaseManager,
+        memory_store: MemoryStore,
+        projector: ContextProjector,
+        workspace_dir: Path,
+    ) -> None:
+        self.db = db
+        self.memory_store = memory_store
+        self.projector = projector
+        self.workspace_dir = workspace_dir
+        self.memory_md = workspace_dir / "MEMORY.md"
+        self.dreams_md = workspace_dir / "DREAMS.md"
+
+    async def run_consolidation(self, *, lookback_nodes: int = 120) -> dict[str, Any]:
+        """Run Light -> REM -> Deep offline consolidation and return audit summary."""
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+        # ---- Stage 1: LIGHT (scan recent nodes, apply taint + speaker + recall-echo guards) ----
+        async with self.db.session() as sess:
+            nodes = (
+                await sess.execute(
+                    select(SessionNodeRecord)
+                    .order_by(desc(SessionNodeRecord.created_at))
+                    .limit(lookback_nodes)
+                )
+            ).scalars().all()
+        # Process chronologically oldest -> newest so newer preferences naturally supersede older ones!
+        nodes = list(reversed(nodes))
+
+        # Track tainted sessions/turns to block untrusted influence
+        tainted_node_ids = {n.id for n in nodes if n.tainted or n.provenance in TurnTaintState.UNTRUSTED_PROVENANCES}
+
+        candidates: list[dict[str, Any]] = []
+        blocked_tainted = 0
+        blocked_echo = 0
+        blocked_speaker = 0
+
+        for n in nodes:
+            txt = (n.content or "").strip()
+            if not txt:
+                continue
+            if n.id in tainted_node_ids:
+                blocked_tainted += 1
+                continue
+            if n.role != "user" or n.provenance != "owner_direct":
+                blocked_speaker += 1
+                continue
+            if is_recall_echo(txt):
+                blocked_echo += 1
+                continue
+
+            for fact_key, category, pat in _PREF_RULES:
+                if pat.search(txt):
+                    # Extract concise sentence containing the matched preference
+                    snippet = self._extract_sentence(txt, pat)
+                    candidates.append(
+                        {
+                            "fact_key": fact_key,
+                            "category": category,
+                            "content": snippet,
+                            "session_id": n.session_id,
+                            "node_id": n.id,
+                        }
+                    )
+
+        # ---- Stage 2: REM (write candidates through MemoryStore supersession & dedupe) ----
+        promoted: list[dict[str, Any]] = []
+        superseded_pairs: list[tuple[str, str]] = []
+        duplicates_skipped = 0
+
+        for cand in candidates:
+            res = await self.memory_store.write_memory(
+                content=cand["content"],
+                layer="L1_PROFILE",
+                category=cand["category"],
+                fact_key=cand["fact_key"],
+                speaker="owner",
+                provenance="owner_direct",
+                tainted=False,
+                source_session_id=cand["session_id"],
+                source_node_id=cand["node_id"],
+            )
+            if res.get("stored"):
+                promoted.append({"id": res["id"], **cand})
+                for old_id in res.get("superseded_ids") or []:
+                    superseded_pairs.append((old_id, res["id"]))
+            elif res.get("duplicate"):
+                duplicates_skipped += 1
+
+        # ---- Stage 3: DEEP (optimistic content-hash merge into MEMORY.md + write DREAMS.md audit) ----
+        memory_md_updated = await self._deep_merge_memory_md()
+        if memory_md_updated:
+            self.projector.invalidate_profile_cache()
+
+        summary = {
+            "timestamp": now_str,
+            "scanned_nodes": len(nodes),
+            "promoted_count": len(promoted),
+            "superseded_count": len(superseded_pairs),
+            "duplicates_skipped": duplicates_skipped,
+            "blocked_tainted": blocked_tainted,
+            "blocked_recall_echo": blocked_echo,
+            "blocked_non_owner": blocked_speaker,
+            "memory_md_updated": memory_md_updated,
+            "promoted": promoted,
+            "superseded_pairs": superseded_pairs,
+        }
+        self._append_dreams_audit(summary)
+        return summary
+
+    async def _deep_merge_memory_md(self) -> bool:
+        """Merge active untainted L1_PROFILE memories into MEMORY.md using optimistic SHA256 content lock."""
+        async with self.db.session() as sess:
+            active_l1 = (
+                await sess.execute(
+                    select(MemoryItemRecord)
+                    .where(
+                        MemoryItemRecord.layer == "L1_PROFILE",
+                        MemoryItemRecord.status == "active",
+                        MemoryItemRecord.tainted.is_(False),
+                        MemoryItemRecord.speaker == "owner",
+                    )
+                    .order_by(MemoryItemRecord.fact_key.asc(), desc(MemoryItemRecord.updated_at))
+                )
+            ).scalars().all()
+
+        if not active_l1:
+            return False
+
+        existing_text = self.memory_md.read_text(encoding="utf-8") if self.memory_md.exists() else "# MEMORY.md\n"
+        before_hash = hashlib.sha256(existing_text.encode("utf-8")).hexdigest()
+
+        marker_start = "<!-- AEGIS_DREAMING_L1_START -->"
+        marker_end = "<!-- AEGIS_DREAMING_L1_END -->"
+
+        l1_lines = [marker_start, "## 离线巩固核心偏好（由 Dreaming 自动维护，冲突已按最新取代）"]
+        for rec in active_l1:
+            fk = f"`{rec.fact_key}` " if rec.fact_key else ""
+            l1_lines.append(f"- {fk}{rec.content}")
+        l1_lines.append(marker_end)
+        block = "\n".join(l1_lines)
+
+        if marker_start in existing_text and marker_end in existing_text:
+            updated_text = re.sub(
+                rf"{re.escape(marker_start)}[\s\S]*?{re.escape(marker_end)}",
+                block,
+                existing_text,
+            )
+        else:
+            updated_text = existing_text.rstrip() + "\n\n" + block + "\n"
+
+        if updated_text == existing_text:
+            return False
+
+        # Optimistic content-hash check before write (prevent clobbering concurrent human edit)
+        current_disk = self.memory_md.read_text(encoding="utf-8") if self.memory_md.exists() else "# MEMORY.md\n"
+        if hashlib.sha256(current_disk.encode("utf-8")).hexdigest() != before_hash:
+            logger.warning("MEMORY.md changed concurrently during Dreaming; skipping write (optimistic lock)")
+            return False
+
+        self.memory_md.write_text(updated_text, encoding="utf-8")
+        return True
+
+    def _append_dreams_audit(self, summary: dict[str, Any]) -> None:
+        if not self.dreams_md.exists():
+            self.dreams_md.write_text("# DREAMS.md (Offline Consolidation Audit Log)\n\n", encoding="utf-8")
+        lines = [
+            f"## {summary['timestamp']}",
+            f"- 扫描节点：{summary['scanned_nodes']} | 新晋升：{summary['promoted_count']} | "
+            f"冲突取代：{summary['superseded_count']} | 拦截污点：{summary['blocked_tainted']} | "
+            f"阻断回忆自激：{summary['blocked_recall_echo']}",
+        ]
+        for p in summary["promoted"]:
+            lines.append(f"  - `[+]` `{p['fact_key']}`: {p['content']}")
+        for old_id, new_id in summary["superseded_pairs"]:
+            lines.append(f"  - `[~]` 取代链：`{old_id}` -> `{new_id}`")
+        lines.append("")
+        with self.dreams_md.open("a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+    @staticmethod
+    def _extract_sentence(text_val: str, pat: re.Pattern[str]) -> str:
+        for seg in re.split(r"[。！？\n;；，,]+", text_val):
+            seg = seg.strip()
+            if seg and pat.search(seg):
+                return seg[:160]
+        return text_val[:160]

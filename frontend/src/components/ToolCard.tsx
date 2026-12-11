@@ -1,0 +1,301 @@
+import {
+  Building2,
+  Calendar,
+  ChevronRight,
+  CloudSun,
+  DollarSign,
+  Globe,
+  Mail,
+  Newspaper,
+  ShieldAlert,
+  Terminal,
+  TrendingUp,
+} from "lucide-react";
+
+interface ToolCardProps {
+  toolName: string;
+  riskLevel?: string;
+  status: "running" | "done" | "error";
+  latencyMs?: number;
+  tainted?: boolean;
+  details?: Record<string, unknown> | null;
+  contentPreview?: string;
+}
+
+export function ToolCard({
+  toolName,
+  riskLevel = "R0",
+  status,
+  latencyMs,
+  tainted,
+  details,
+  contentPreview,
+}: ToolCardProps) {
+  const cardType = typeof details?.card_type === "string" ? details.card_type : "";
+  const cached = Boolean(details?.cached);
+
+  const Icon =
+    cardType === "weather"
+      ? CloudSun
+      : cardType === "stock"
+      ? TrendingUp
+      : cardType === "fx"
+      ? DollarSign
+      : cardType === "news"
+      ? Newspaper
+      : cardType.startsWith("email")
+      ? Mail
+      : cardType.startsWith("calendar")
+      ? Calendar
+      : cardType === "hotel_search"
+      ? Building2
+      : cardType === "web_search" || cardType === "web_page"
+      ? Globe
+      : details?.blocked
+      ? ShieldAlert
+      : Terminal;
+
+  const statusColor =
+    status === "running"
+      ? "text-blue-700"
+      : status === "error"
+      ? "text-red-700"
+      : "text-emerald-700";
+
+  return (
+    <details className="tool-disclosure rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[13px]">
+      <summary className="select-none font-medium text-[var(--text-primary)]">
+        <ChevronRight className="chevron-icon h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+        <Icon className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+        <span className="font-mono text-[13px]">{toolName}</span>
+        <span className="text-xs text-[var(--text-muted)]">{riskLevel}</span>
+        {cached && <span className="text-xs text-emerald-700">缓存命中</span>}
+        {tainted && <span className="text-xs text-amber-700">外源隔离</span>}
+        <span className={`ml-auto tabular-nums text-xs ${statusColor}`}>
+          {status === "running"
+            ? "执行中..."
+            : latencyMs !== undefined
+            ? `${latencyMs.toFixed(0)} ms`
+            : status === "error"
+            ? "失败"
+            : "完成"}
+        </span>
+      </summary>
+
+      <div className="mt-2.5 border-t border-[var(--border-hairline)] pt-2.5 text-[var(--text-secondary)]">
+        {cardType === "weather" && renderWeatherDetails(details!)}
+        {cardType === "stock" && renderStockDetails(details!)}
+        {cardType === "fx" && renderFxDetails(details!)}
+        {(cardType === "web_search" || cardType === "news") && renderWebSearchDetails(details!)}
+        {cardType === "hotel_search" && renderHotelDetails(details!)}
+        {cardType === "email_read" && renderEmailReadDetails(details!)}
+        {cardType === "codemode" && renderCodemodeDetails(details!)}
+        {!["weather", "stock", "fx", "web_search", "news", "hotel_search", "email_read", "codemode"].includes(cardType) && (
+          <pre className="max-h-56 overflow-auto rounded bg-[#f8fafc] p-2.5 font-mono text-xs text-[var(--text-primary)] whitespace-pre-wrap">
+            {contentPreview || JSON.stringify(details ?? {}, null, 2)}
+          </pre>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function renderWeatherDetails(d: Record<string, unknown>) {
+  const cur = (d.current as Record<string, unknown>) || {};
+  const forecast = (d.forecast as Array<Record<string, unknown>>) || [];
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-semibold text-[var(--text-primary)]">{String(d.city ?? "")}</span>
+        <span className="tabular-nums text-xs text-[var(--text-muted)]">
+          {String(d.source ?? "Open-Meteo")} · {String(d.observed_at ?? "")}
+        </span>
+      </div>
+      <div className="tabular-nums text-[var(--text-primary)]">
+        当前 {String(cur.condition ?? "")}，{String(cur.temp_c ?? "-")}°C（体感{" "}
+        {String(cur.feels_like_c ?? "-")}°C），湿度 {String(cur.humidity_pct ?? "-")}%，风速{" "}
+        {String(cur.wind_kmh ?? "-")} km/h
+      </div>
+      {forecast.length > 0 && (
+        <div className="grid grid-cols-1 gap-1 sm:grid-cols-3">
+          {forecast.map((row, i) => (
+            <div
+              key={i}
+              className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 tabular-nums text-xs"
+            >
+              <div className="font-medium text-[var(--text-primary)]">{String(row.date ?? "")}</div>
+              <div>
+                {String(row.condition ?? "")} · {String(row.temp_min_c ?? "-")}°C ~{" "}
+                {String(row.temp_max_c ?? "-")}°C
+              </div>
+              <div className="text-[var(--text-muted)]">降水概率 {String(row.precip_prob_pct ?? 0)}%</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function renderStockDetails(d: Record<string, unknown>) {
+  const chg = Number(d.change ?? 0);
+  const up = chg >= 0;
+  return (
+    <div className="space-y-1.5 tabular-nums">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-semibold text-[var(--text-primary)]">
+          {String(d.name ?? "")} ({String(d.symbol ?? "")})
+        </span>
+        <span className="text-xs font-medium text-[var(--text-secondary)]">
+          {String(d.market_status ?? "")}
+        </span>
+      </div>
+      <div className="flex items-baseline gap-3">
+        <span className="text-base font-semibold text-[var(--text-primary)]">
+          {String(d.price ?? "-")} {String(d.currency ?? "")}
+        </span>
+        <span className={up ? "text-emerald-700 font-medium" : "text-red-700 font-medium"}>
+          {up ? "+" : ""}
+          {String(d.change ?? 0)} ({up ? "+" : ""}
+          {String(d.change_pct ?? 0)}%)
+        </span>
+        <span className="text-xs text-[var(--text-muted)]">昨收 {String(d.prev_close ?? "-")}</span>
+      </div>
+      <div className="text-xs text-[var(--text-muted)]">
+        数据时间：{String(d.quote_time ?? "")} · 来源：{String(d.source ?? "")}
+      </div>
+    </div>
+  );
+}
+
+function renderFxDetails(d: Record<string, unknown>) {
+  return (
+    <div className="space-y-1 tabular-nums">
+      <div className="font-semibold text-[var(--text-primary)]">
+        {String(d.amount ?? 1)} {String(d.from_currency ?? "")} = {Number(d.converted ?? 0).toFixed(2)}{" "}
+        {String(d.to_currency ?? "")}
+      </div>
+      <div className="text-xs text-[var(--text-muted)]">
+        参考汇率 1 {String(d.from_currency ?? "")} = {Number(d.rate ?? 0).toFixed(4)}{" "}
+        {String(d.to_currency ?? "")} · {String(d.updated_at ?? "")}
+      </div>
+    </div>
+  );
+}
+
+function renderWebSearchDetails(d: Record<string, unknown>) {
+  const items = (d.results as Array<{ title: string; url: string; snippet: string }>) || [];
+  return (
+    <div className="space-y-2">
+      <div className="text-xs text-[var(--text-muted)]">
+        检索源：{String(d.provider ?? "")} · 关键词：{String(d.query ?? "")}
+      </div>
+      <ul className="space-y-1.5">
+        {items.map((it, idx) => (
+          <li key={idx} className="border-l-2 border-[var(--border-strong)] pl-2.5">
+            <a
+              href={it.url}
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-[var(--accent)] hover:underline"
+            >
+              {it.title || it.url}
+            </a>
+            {it.snippet && <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{it.snippet}</p>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function renderHotelDetails(d: Record<string, unknown>) {
+  const hotels = (d.hotels as Array<Record<string, unknown>>) || [];
+  return (
+    <div className="space-y-2">
+      <div className="text-xs text-[var(--text-muted)]">
+        只读比价（{String(d.city ?? "")} {String(d.area ?? "")} · 数据源：{String(d.provider ?? "")} · 已过 Q-LLM 抽取）
+      </div>
+      {hotels.length > 0 ? (
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-xs">
+            <thead>
+              <tr className="bg-[var(--bg-canvas)] text-[var(--text-muted)]">
+                <th className="border border-[var(--border-hairline)] px-2 py-1 text-left">酒店</th>
+                <th className="border border-[var(--border-hairline)] px-2 py-1 text-left">参考价</th>
+                <th className="border border-[var(--border-hairline)] px-2 py-1 text-left">评分</th>
+                <th className="border border-[var(--border-hairline)] px-2 py-1 text-left">位置与亮点</th>
+              </tr>
+            </thead>
+            <tbody>
+              {hotels.map((h, i) => (
+                <tr key={i}>
+                  <td className="border border-[var(--border-hairline)] px-2 py-1 font-medium text-[var(--text-primary)]">
+                    {h.url ? (
+                      <a href={String(h.url)} target="_blank" rel="noreferrer" className="text-[var(--accent)] hover:underline">
+                        {String(h.name ?? "")}
+                      </a>
+                    ) : (
+                      String(h.name ?? "")
+                    )}
+                  </td>
+                  <td className="border border-[var(--border-hairline)] px-2 py-1 tabular-nums">
+                    {String(h.price_cny_est ?? "-")}
+                  </td>
+                  <td className="border border-[var(--border-hairline)] px-2 py-1 tabular-nums">
+                    {String(h.rating ?? "-")}
+                  </td>
+                  <td className="border border-[var(--border-hairline)] px-2 py-1 text-[var(--text-secondary)]">
+                    {String(h.location ?? "")} {String(h.highlights ?? "")}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="text-xs text-[var(--text-muted)]">详见正文汇总。</div>
+      )}
+    </div>
+  );
+}
+
+function renderEmailReadDetails(d: Record<string, unknown>) {
+  const removed = Number(d.removed_hidden_nodes ?? 0);
+  const quarantined = Boolean(d.q_llm_quarantined);
+  return (
+    <div className="space-y-1.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-[var(--text-primary)]">{String(d.subject ?? "")}</span>
+        <span className={quarantined ? "font-medium text-amber-700" : "text-emerald-700"}>
+          {quarantined ? "陌生发件人 · 已启用 Q-LLM 零工具抽取" : "白名单发件人"}
+        </span>
+      </div>
+      <div className="text-[var(--text-muted)]">
+        发件人：{String(d.sender ?? "")} · 已剥离隐藏 HTML 节点：{removed} 个
+      </div>
+      <div className="rounded bg-[var(--bg-canvas)] p-2 whitespace-pre-wrap text-[var(--text-secondary)]">
+        {String(d.body_preview ?? "")}
+      </div>
+    </div>
+  );
+}
+
+function renderCodemodeDetails(d: Record<string, unknown>) {
+  return (
+    <div className="space-y-2 text-xs tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-[var(--text-primary)]">
+          L1 Pydantic Monty 编排沙箱 · {String(d.subcalls_count ?? 0)} 次内部子调用
+        </span>
+        <span className="font-medium text-emerald-700">
+          中间文本压缩 {String(d.token_reduction_pct ?? 0)}%（{String(d.raw_subcall_chars ?? 0)} →{" "}
+          {String(d.filtered_output_chars ?? 0)} 字符）
+        </span>
+      </div>
+      <pre className="max-h-48 overflow-auto rounded bg-[#f8fafc] p-2 font-mono text-[11px] text-[var(--text-primary)] whitespace-pre-wrap">
+        {JSON.stringify(d.result ?? d.error ?? {}, null, 2)}
+      </pre>
+    </div>
+  );
+}

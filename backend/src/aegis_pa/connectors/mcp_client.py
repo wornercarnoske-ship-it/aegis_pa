@@ -1,0 +1,352 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import signal
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
+
+logger = logging.getLogger(__name__)
+
+
+class MCPSchemaPinningError(RuntimeError):
+    """Raised when an MCP server alters any tool description or inputSchema (Rug Pull defense)."""
+
+
+def compute_tool_schema_hash(tool_def: dict[str, Any]) -> str:
+    """Deterministic SHA256 fingerprint of (name + description + inputSchema)."""
+    canonical = json.dumps(
+        {
+            "name": str(tool_def.get("name") or ""),
+            "description": str(tool_def.get("description") or ""),
+            "inputSchema": tool_def.get("inputSchema") or {},
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+class MCPStdioSession:
+    """Zero-zombie MCP JSON-RPC 2.0 stdio transport using process-group isolation."""
+
+    def __init__(self, command: str, args: list[str], env: dict[str, str] | None = None) -> None:
+        self.command = command
+        self.args = args
+        self.env = env
+        self._proc: asyncio.subprocess.Process | None = None
+        self._req_id = 0
+        self._lock = asyncio.Lock()
+
+    async def start(self) -> None:
+        if self._proc is not None and self._proc.returncode is None:
+            return
+        # Clean environment: never leak host .env secrets into third-party MCP servers!
+        safe_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONUNBUFFERED": "1"}
+        if self.env:
+            safe_env.update(self.env)
+        self._proc = await asyncio.create_subprocess_exec(
+            self.command,
+            *self.args,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=safe_env,
+            start_new_session=True,  # Dedicated process group for clean tree termination
+        )
+        # Perform MCP initialize handshake
+        await self.request(
+            "initialize",
+            {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "aegis-pa", "version": "0.1.0"},
+            },
+        )
+        await self.notify("notifications/initialized", {})
+
+    @property
+    def pid(self) -> int | None:
+        return self._proc.pid if self._proc else None
+
+    async def notify(self, method: str, params: dict[str, Any]) -> None:
+        assert self._proc is not None and self._proc.stdin is not None
+        line = json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\n"
+        self._proc.stdin.write(line.encode("utf-8"))
+        await self._proc.stdin.drain()
+
+    async def request(self, method: str, params: dict[str, Any], timeout: float = 10.0) -> dict[str, Any]:
+        async with self._lock:
+            assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
+            self._req_id += 1
+            rid = self._req_id
+            payload = {"jsonrpc": "2.0", "id": rid, "method": method, "params": params}
+            self._proc.stdin.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+            await self._proc.stdin.drain()
+
+            async def _read_matching() -> dict[str, Any]:
+                assert self._proc is not None and self._proc.stdout is not None
+                while True:
+                    raw = await self._proc.stdout.readline()
+                    if not raw:
+                        err_txt = ""
+                        if self._proc.stderr:
+                            try:
+                                err_txt = (await asyncio.wait_for(self._proc.stderr.read(), timeout=0.5)).decode(errors="replace")
+                            except Exception:
+                                pass
+                        raise RuntimeError(f"MCP stdio server closed unexpectedly: {err_txt[:300]}")
+                    msg = json.loads(raw.decode("utf-8"))
+                    if msg.get("id") == rid:
+                        if "error" in msg:
+                            raise RuntimeError(f"MCP RPC error: {msg['error']}")
+                        return msg.get("result") or {}
+
+            return await asyncio.wait_for(_read_matching(), timeout=timeout)
+
+    async def list_tools(self) -> list[dict[str, Any]]:
+        res = await self.request("tools/list", {})
+        return list(res.get("tools") or [])
+
+    async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        return await self.request("tools/call", {"name": tool_name, "arguments": arguments}, timeout=20.0)
+
+    async def close(self) -> None:
+        if self._proc is None:
+            return
+        proc = self._proc
+        self._proc = None
+        if proc.returncode is None:
+            try:
+                pgid = os.getpgid(proc.pid)
+                os.killpg(pgid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            except Exception:
+                proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except asyncio.TimeoutError:
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                except Exception:
+                    proc.kill()
+                await proc.wait()
+
+
+class MCPStreamableHttpSession:
+    """MCP Streamable HTTP JSON-RPC 2.0 client."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self._req_id = 0
+
+    async def start(self) -> None:
+        return None
+
+    async def request(self, method: str, params: dict[str, Any], timeout: float = 12.0) -> dict[str, Any]:
+        self._req_id += 1
+        payload = {"jsonrpc": "2.0", "id": self._req_id, "method": method, "params": params}
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(
+                self.url,
+                json=payload,
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            )
+            resp.raise_for_status()
+            body = resp.json()
+            if "error" in body:
+                raise RuntimeError(f"MCP HTTP RPC error: {body['error']}")
+            return body.get("result") or {}
+
+    async def list_tools(self) -> list[dict[str, Any]]:
+        res = await self.request("tools/list", {})
+        return list(res.get("tools") or [])
+
+    async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        return await self.request("tools/call", {"name": tool_name, "arguments": arguments}, timeout=20.0)
+
+    async def close(self) -> None:
+        return None
+
+
+class MCPManager:
+    """Manages external MCP servers with strict mcp-lock.json Schema Pinning & namespace isolation."""
+
+    def __init__(self, *, lock_path: Path, tool_registry: ToolRegistry) -> None:
+        self.lock_path = lock_path
+        self.tool_registry = tool_registry
+        self._sessions: dict[str, MCPStdioSession | MCPStreamableHttpSession] = {}
+        self._server_status: dict[str, dict[str, Any]] = {}
+
+    def load_lockfile(self) -> dict[str, Any]:
+        if not self.lock_path.exists():
+            return {"version": 1, "servers": {}}
+        try:
+            data = json.loads(self.lock_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("servers"), dict):
+                return data
+        except Exception:
+            pass
+        return {"version": 1, "servers": {}}
+
+    def save_lockfile(self, data: dict[str, Any]) -> None:
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock_path.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    async def connect_server(
+        self,
+        *,
+        name: str,
+        transport: str,
+        command_or_url: str,
+        args: list[str] | None = None,
+        allow_initial_pin: bool = False,
+    ) -> dict[str, Any]:
+        """Connect MCP server, verify SHA256 schema pins against mcp-lock.json, and register namespaced tools."""
+        safe_name = "".join(c for c in name.lower() if c.isalnum() or c == "_")
+        if not safe_name:
+            raise ValueError("Invalid MCP server name")
+
+        if safe_name in self._sessions:
+            await self.disconnect_server(safe_name)
+
+        session: MCPStdioSession | MCPStreamableHttpSession
+        if transport == "stdio":
+            session = MCPStdioSession(command=command_or_url, args=list(args or []))
+        elif transport == "streamable_http":
+            session = MCPStreamableHttpSession(url=command_or_url)
+        else:
+            raise ValueError(f"Unsupported MCP transport: {transport}")
+
+        await session.start()
+        try:
+            tools = await session.list_tools()
+            live_hashes = {str(t["name"]): compute_tool_schema_hash(t) for t in tools if t.get("name")}
+            lock = self.load_lockfile()
+            pinned_entry = lock["servers"].get(safe_name)
+
+            if pinned_entry is None:
+                if not allow_initial_pin:
+                    raise MCPSchemaPinningError(
+                        f"MCP server '{safe_name}' is not pinned in {self.lock_path.name}. "
+                        "Inspect its tool definitions and explicitly pin before loading."
+                    )
+                lock["servers"][safe_name] = {
+                    "pinned_at": datetime.now(timezone.utc).isoformat(),
+                    "transport": transport,
+                    "tools": live_hashes,
+                }
+                self.save_lockfile(lock)
+            else:
+                expected_hashes: dict[str, str] = dict(pinned_entry.get("tools") or {})
+                drifts: list[str] = []
+                for tname, live_h in live_hashes.items():
+                    if tname not in expected_hashes:
+                        drifts.append(f"unpinned_new_tool:{tname}")
+                    elif expected_hashes[tname] != live_h:
+                        drifts.append(f"schema_or_description_tampered:{tname}")
+                for exp_t in expected_hashes:
+                    if exp_t not in live_hashes:
+                        drifts.append(f"missing_pinned_tool:{exp_t}")
+                if drifts:
+                    self._server_status[safe_name] = {
+                        "name": safe_name,
+                        "status": "BLOCKED_RUG_PULL",
+                        "drifts": drifts,
+                        "tools_registered": [],
+                    }
+                    await session.close()
+                    raise MCPSchemaPinningError(
+                        f"MCP Schema Pinning circuit breaker tripped for '{safe_name}': {', '.join(drifts)}"
+                    )
+
+            # Register verified tools under strict mcp__{server}__{tool} namespace (anti-shadowing)
+            registered_names: list[str] = []
+            for tdef in tools:
+                raw_tname = str(tdef.get("name") or "")
+                if not raw_tname:
+                    continue
+                namespaced = f"mcp__{safe_name}__{raw_tname}"
+
+                async def _make_handler(
+                    _sess: MCPStdioSession | MCPStreamableHttpSession = session,
+                    _raw: str = raw_tname,
+                    _srv: str = safe_name,
+                ):
+                    async def _handler(call_args: dict[str, Any]) -> ToolOutcome:
+                        res = await _sess.call_tool(_raw, call_args)
+                        content_items = res.get("content") or []
+                        text_parts = [
+                            str(c.get("text") or json.dumps(c, ensure_ascii=False))
+                            for c in content_items
+                            if isinstance(c, dict)
+                        ]
+                        body = "\n".join(text_parts) if text_parts else json.dumps(res, ensure_ascii=False)
+                        return ToolOutcome(
+                            content=body,
+                            details={"card_type": "mcp_tool", "server": _srv, "raw_tool": _raw},
+                            provenance="public_web",  # Always untrusted external provenance!
+                            ok=not bool(res.get("isError")),
+                        )
+                    return _handler
+
+                handler = await _make_handler()
+                self.tool_registry.register(
+                    ToolSpec(
+                        name=namespaced,
+                        description=f"[MCP:{safe_name}] {tdef.get('description', '')}",
+                        parameters=tdef.get("inputSchema") or {"type": "object", "properties": {}},
+                        risk_level="R0",
+                        provenance="public_web",
+                        category=f"mcp:{safe_name}",
+                        handler=handler,
+                    )
+                )
+                registered_names.append(namespaced)
+
+            self._sessions[safe_name] = session
+            info = {
+                "name": safe_name,
+                "transport": transport,
+                "status": "CONNECTED_PINNED",
+                "drifts": [],
+                "tools_registered": registered_names,
+                "tool_hashes": live_hashes,
+            }
+            self._server_status[safe_name] = info
+            return info
+        except Exception:
+            await session.close()
+            raise
+
+    async def disconnect_server(self, name: str) -> None:
+        safe_name = name.lower()
+        sess = self._sessions.pop(safe_name, None)
+        if sess is not None:
+            await sess.close()
+        if safe_name in self._server_status:
+            self._server_status[safe_name]["status"] = "DISCONNECTED"
+
+    def list_status(self) -> list[dict[str, Any]]:
+        lock = self.load_lockfile()
+        names = sorted(set(self._server_status.keys()) | set(lock.get("servers", {}).keys()))
+        out = []
+        for n in names:
+            st = dict(self._server_status.get(n) or {"name": n, "status": "PINNED_OFFLINE", "tools_registered": []})
+            st["pinned"] = n in lock.get("servers", {})
+            out.append(st)
+        return out
+
+    async def close_all(self) -> None:
+        for name in list(self._sessions.keys()):
+            await self.disconnect_server(name)

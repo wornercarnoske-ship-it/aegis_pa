@@ -1,0 +1,179 @@
+import type {
+  ApprovalAction,
+  GoogleOAuthStatus,
+  HealthData,
+  InspectorSnapshot,
+  MCPServerStatus,
+  MemoryItem,
+  RoutineItem,
+  SandboxStatus,
+  SessionItem,
+  SessionTreeData,
+  SubAgentTask,
+  TrustedContact,
+} from "./types";
+
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(path, {
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers || {}),
+    },
+    ...init,
+  });
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const body = await resp.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // ignore json parse error
+    }
+    throw new Error(detail);
+  }
+  return resp.json() as Promise<T>;
+}
+
+export const api = {
+  authStatus: () => apiFetch<{ authenticated: boolean; auth_required: boolean }>("/api/auth/status"),
+  login: (passphrase: string) =>
+    apiFetch<{ authenticated: boolean }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ passphrase }),
+    }),
+  logout: () => apiFetch<{ authenticated: boolean }>("/api/auth/logout", { method: "POST" }),
+
+  health: (probeModels = false) =>
+    apiFetch<HealthData>(`/api/health?probe_models=${probeModels ? "true" : "false"}`),
+
+  listSessions: () => apiFetch<{ sessions: SessionItem[] }>("/api/sessions"),
+  createSession: (title = "新对话", modelOverride?: string | null) =>
+    apiFetch<{ session: SessionItem }>("/api/sessions", {
+      method: "POST",
+      body: JSON.stringify({ title, model_override: modelOverride ?? null }),
+    }),
+  updateSession: (
+    sessionId: string,
+    payload: { title?: string; model_override?: string | null; clear_model_override?: boolean }
+  ) =>
+    apiFetch<{ session: SessionItem }>(`/api/sessions/${sessionId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  getSessionTree: (sessionId: string) => apiFetch<SessionTreeData>(`/api/sessions/${sessionId}/tree`),
+  switchHead: (sessionId: string, targetNodeId: string | null) =>
+    apiFetch<SessionTreeData>(`/api/sessions/${sessionId}/switch-head`, {
+      method: "POST",
+      body: JSON.stringify({ target_node_id: targetNodeId }),
+    }),
+
+  sendMessage: (
+    sessionId: string,
+    payload: {
+      content: string;
+      mode?: "send" | "steer" | "followup";
+      parent_node_id?: string | null;
+      model_override?: string | null;
+    }
+  ) =>
+    apiFetch<{ accepted: boolean; action: string }>(`/api/sessions/${sessionId}/messages`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  cancelRun: (sessionId: string) =>
+    apiFetch<{ cancelled: boolean }>(`/api/sessions/${sessionId}/cancel`, { method: "POST" }),
+
+  getInspector: (sessionId: string) =>
+    apiFetch<InspectorSnapshot>(`/api/sessions/${sessionId}/inspector`),
+
+  getMemory: () => apiFetch<{ memory_md: string; agents_md: string }>("/api/workspace/memory"),
+  updateMemory: (content: string) =>
+    apiFetch<{ saved: boolean; chars: number }>("/api/workspace/memory", {
+      method: "PUT",
+      body: JSON.stringify({ content }),
+    }),
+
+  // M2: HITL Approvals & Undo
+  listApprovals: (sessionId?: string, status?: string) => {
+    const qs = new URLSearchParams();
+    if (sessionId) qs.set("session_id", sessionId);
+    if (status) qs.set("status", status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiFetch<{ actions: ApprovalAction[] }>(`/api/approvals${suffix}`);
+  },
+  decideApproval: (
+    actionId: string,
+    payload: {
+      decision: "approve" | "reject";
+      edited_args?: Record<string, unknown> | null;
+      reason?: string;
+      auto_resume?: boolean;
+    }
+  ) =>
+    apiFetch<{ action: ApprovalAction; idempotent_replay: boolean; resumed: boolean }>(
+      `/api/approvals/${actionId}/decision`,
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+  undoApproval: (actionId: string) =>
+    apiFetch<{ action: ApprovalAction }>(`/api/approvals/${actionId}/undo`, { method: "POST" }),
+
+  // M2: Google OAuth & Connectors
+  googleStatus: (diagnose = false) =>
+    apiFetch<GoogleOAuthStatus>(`/api/connectors/google/status?diagnose=${diagnose ? "true" : "false"}`),
+  googleStart: (preset: "read" | "read_write" | "gmail_write" | "calendar_write" | "contacts" = "read_write", incremental = false) =>
+    apiFetch<{ auth_url: string; state: string; scopes: string }>("/api/connectors/google/start", {
+      method: "POST",
+      body: JSON.stringify({ preset, incremental }),
+    }),
+  googleDisconnect: () =>
+    apiFetch<{ disconnected: boolean; revoked_remote: boolean }>("/api/connectors/google/disconnect", {
+      method: "POST",
+    }),
+
+  // M2: Trusted Contacts & Local Sandbox
+  listContacts: () => apiFetch<{ contacts: TrustedContact[] }>("/api/contacts"),
+  upsertContact: (payload: TrustedContact) =>
+    apiFetch<{ contact: TrustedContact }>("/api/contacts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteContact: (email: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/contacts/${encodeURIComponent(email)}`, { method: "DELETE" }),
+
+  sandboxStatus: () => apiFetch<SandboxStatus>("/api/sandbox/status"),
+  sandboxSeed: (reset = true) =>
+    apiFetch<{ seeded: boolean; counts: Record<string, number> }>("/api/sandbox/seed", {
+      method: "POST",
+      body: JSON.stringify({ reset }),
+    }),
+
+  // M3: Memory, Dreaming, Routines, MCP, Sub-Agents
+  listMemoryItems: (status?: string) =>
+    apiFetch<{ items: MemoryItem[]; embedding_backend: string }>(
+      `/api/memory/items${status ? `?status=${encodeURIComponent(status)}` : ""}`
+    ),
+  triggerDreaming: () =>
+    apiFetch<{ summary: Record<string, unknown> }>("/api/memory/dream", { method: "POST" }),
+  getDreamsMd: () => apiFetch<{ dreams_md: string }>("/api/memory/dreams"),
+
+  listRoutines: () => apiFetch<{ routines: RoutineItem[] }>("/api/routines"),
+  toggleRoutine: (id: string, enabled: boolean) =>
+    apiFetch<{ routine: RoutineItem }>(`/api/routines/${id}/toggle`, {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    }),
+  runRoutine: (id: string, forcePush = false) =>
+    apiFetch<{ result: RoutineItem & { reason?: string; main_llm_called?: boolean } }>(
+      `/api/routines/${id}/run`,
+      { method: "POST", body: JSON.stringify({ force_push: forcePush }) }
+    ),
+
+  listMcpServers: () => apiFetch<{ servers: MCPServerStatus[]; lock_file: string }>("/api/mcp/servers"),
+  listSubagents: (sessionId?: string) =>
+    apiFetch<{ tasks: SubAgentTask[] }>(
+      `/api/subagents${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`
+    ),
+};

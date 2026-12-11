@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class SessionRecord(Base):
+    __tablename__ = "sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), default="新对话")
+    active_head_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model_override: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    compaction_version: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SessionNodeRecord(Base):
+    """Tree-structured append-only session nodes supporting zero-copy branching."""
+
+    __tablename__ = "session_nodes"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), ForeignKey("sessions.id", ondelete="CASCADE"), index=True)
+    parent_id: Mapped[str | None] = mapped_column(String(64), ForeignKey("session_nodes.id", ondelete="SET NULL"), nullable=True, index=True)
+    node_type: Mapped[str] = mapped_column(String(32), default="message")
+    # node_type: user | assistant | tool_result | compaction | context_edit | system_note
+    role: Mapped[str] = mapped_column(String(24), default="user")
+    content: Mapped[str] = mapped_column(Text, default="")
+    tool_calls_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tool_call_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    tool_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    details_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    provenance: Mapped[str] = mapped_column(String(48), default="owner_direct")
+    tainted: Mapped[bool] = mapped_column(Boolean, default=False)
+    turn_index: Mapped[int] = mapped_column(Integer, default=0)
+    meta_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        Index("ix_session_nodes_session_created", "session_id", "created_at"),
+    )
+
+
+class UsageEntryRecord(Base):
+    """Unified token, cache, latency, and cost ledger across all model tiers."""
+
+    __tablename__ = "usage_entries"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    run_id: Mapped[str] = mapped_column(String(64), index=True)
+    trace_id: Mapped[str] = mapped_column(String(64), default="")
+    tier: Mapped[str] = mapped_column(String(32), default="main")  # main | fast | decision | compaction
+    model: Mapped[str] = mapped_column(String(128))
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cached_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    prefix_hash: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(32), default="ok")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ActionExecutionRecord(Base):
+    """Idempotent execution ledger for W1/W2/W3 risk-tiered actions (HITL state machine)."""
+
+    __tablename__ = "action_executions"
+
+    action_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    turn_id: Mapped[str] = mapped_column(String(64), index=True)
+    tool_call_id: Mapped[str] = mapped_column(String(128), default="")
+    tool_name: Mapped[str] = mapped_column(String(128))
+    risk_level: Mapped[str] = mapped_column(String(8), default="W2")
+    args_json: Mapped[str] = mapped_column(Text, default="{}")
+    preview_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="PENDING_APPROVAL")
+    # status: PENDING_APPROVAL | EXECUTING | SUCCEEDED | FAILED | REJECTED | UNDONE
+    result_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    undo_ref_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tainted: Mapped[bool] = mapped_column(Boolean, default=False)
+    toxic_flow: Mapped[bool] = mapped_column(Boolean, default=False)
+    taint_trace_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class LocalEmailRecord(Base):
+    """Built-in local sandbox mailbox for M2 testing/demo before Google OAuth binding."""
+
+    __tablename__ = "local_emails"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    thread_id: Mapped[str] = mapped_column(String(64), index=True)
+    folder: Mapped[str] = mapped_column(String(24), default="INBOX", index=True)  # INBOX | DRAFTS | SENT | TRASH
+    sender: Mapped[str] = mapped_column(String(255), default="")
+    recipient: Mapped[str] = mapped_column(String(255), default="")
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    body_html: Mapped[str] = mapped_column(Text, default="")
+    body_text: Mapped[str] = mapped_column(Text, default="")
+    rfc822_message_id: Mapped[str] = mapped_column(String(255), default="", index=True)
+    is_unread: Mapped[bool] = mapped_column(Boolean, default=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LocalCalendarEventRecord(Base):
+    """Built-in local calendar table (also serves as fallback when Google Calendar is unbound)."""
+
+    __tablename__ = "local_calendar_events"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    calendar_id: Mapped[str] = mapped_column(String(64), default="primary", index=True)
+    summary: Mapped[str] = mapped_column(String(300), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    location: Mapped[str] = mapped_column(String(300), default="")
+    start_iso: Mapped[str] = mapped_column(String(64), index=True)
+    end_iso: Mapped[str] = mapped_column(String(64), index=True)
+    all_day: Mapped[bool] = mapped_column(Boolean, default=False)
+    organizer_email: Mapped[str] = mapped_column(String(255), default="me@local")
+    attendees_json: Mapped[str] = mapped_column(Text, default="[]")
+    status: Mapped[str] = mapped_column(String(24), default="confirmed")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TrustedContactRecord(Base):
+    """User-maintained whitelist for distinguishing known vs external/stranger email addresses."""
+
+    __tablename__ = "trusted_contacts"
+
+    email: Mapped[str] = mapped_column(String(255), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), default="")
+    note: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class MemoryItemRecord(Base):
+    """5-layer traceable memory store with supersession chain, taint guard, and 768-dim embedding."""
+
+    __tablename__ = "memory_items"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    layer: Mapped[str] = mapped_column(String(24), default="L2_DAILY", index=True)  # L1_PROFILE | L2_DAILY | L3_INTENT
+    category: Mapped[str] = mapped_column(String(32), default="fact", index=True)  # preference | fact | contact | intent
+    fact_key: Mapped[str] = mapped_column(String(128), default="", index=True)
+    content: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64), index=True)
+    speaker: Mapped[str] = mapped_column(String(32), default="owner")  # owner | assistant | external
+    provenance: Mapped[str] = mapped_column(String(48), default="owner_direct")
+    tainted: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(24), default="active", index=True)  # active | superseded | quarantined
+    superseded_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    source_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    embedding_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recall_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class RoutineRecord(Base):
+    """Proactive scheduled Routines (disabled by default; Quiet-on-Noop; pause after 2 consecutive failures)."""
+
+    __tablename__ = "routines"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    prompt: Mapped[str] = mapped_column(Text)
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)  # Always disabled on creation!
+    status: Mapped[str] = mapped_column(String(32), default="IDLE")  # IDLE | RUNNING | PAUSED_FAILURE
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_snapshot_hash: Mapped[str] = mapped_column(String(64), default="")
+    last_output: Mapped[str] = mapped_column(Text, default="")
+    last_verdict: Mapped[str] = mapped_column(String(24), default="NEVER_RUN")  # PUSHED | NOOP | FAILED | NEVER_RUN
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SubAgentTaskRecord(Base):
+    """Async Sub-Agent background tasks (deep research / CSV file analysis in L3 sandbox)."""
+
+    __tablename__ = "subagent_tasks"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    role: Mapped[str] = mapped_column(String(64), default="analyst")
+    goal: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), default="QUEUED")  # QUEUED | RUNNING | SUCCEEDED | FAILED
+    result_text: Mapped[str] = mapped_column(Text, default="")
+    artifacts_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class MCPServerRecord(Base):
+    """Registered external MCP servers governed by mcp-lock.json Schema Pinning."""
+
+    __tablename__ = "mcp_servers"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    transport: Mapped[str] = mapped_column(String(32), default="stdio")  # stdio | streamable_http
+    command_or_url: Mapped[str] = mapped_column(String(500))
+    args_json: Mapped[str] = mapped_column(Text, default="[]")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(32), default="DISCONNECTED")
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ConnectorGrantRecord(Base):
+    """Tracks OAuth granted scopes for M2 Google/external connectors."""
+
+    __tablename__ = "connector_grants"
+
+    provider: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_email: Mapped[str] = mapped_column(String(255), default="")
+    granted_scopes_json: Mapped[str] = mapped_column(Text, default="[]")
+    status: Mapped[str] = mapped_column(String(32), default="DISCONNECTED")
+    encrypted_token_blob: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+def row_to_dict(row: Any) -> dict[str, Any]:
+    return {col.name: getattr(row, col.name) for col in row.__table__.columns}

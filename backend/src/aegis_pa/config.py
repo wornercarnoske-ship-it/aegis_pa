@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_repo_root() -> Path:
+    # backend/src/aegis_pa/config.py -> repo root is 3 levels up from backend/src/aegis_pa
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "docker-compose.yml").exists() or (parent / ".env.example").exists():
+            return parent
+    return Path.cwd()
+
+
+REPO_ROOT = _default_repo_root()
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(REPO_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Server & local security
+    aegis_host: str = Field(default="127.0.0.1", alias="AEGIS_HOST")
+    aegis_port: int = Field(default=8000, alias="AEGIS_PORT")
+    aegis_log_level: str = Field(default="INFO", alias="AEGIS_LOG_LEVEL")
+    aegis_auth_passphrase: str = Field(default="aegis-dev-local", alias="AEGIS_AUTH_PASSPHRASE")
+    aegis_session_secret: str = Field(default="dev-insecure-secret-replace", alias="AEGIS_SESSION_SECRET")
+    aegis_vault_master_key: str = Field(default="", alias="AEGIS_VAULT_MASTER_KEY")
+
+    # Paths
+    workspace_dir: Path = Field(default_factory=lambda: REPO_ROOT / "workspace")
+    frontend_dist_dir: Path = Field(default_factory=lambda: REPO_ROOT / "frontend" / "dist")
+
+    # Storage & Redis
+    database_url: str = Field(
+        default="postgresql+asyncpg://aegis:aegis_local_dev@127.0.0.1:5439/aegis_pa",
+        alias="DATABASE_URL",
+    )
+    redis_url: str = Field(default="redis://127.0.0.1:6389/0", alias="REDIS_URL")
+
+    # Main LLM (Tier 2)
+    model_main_name: str = Field(default="qwen4-35b-a3b", alias="MODEL_MAIN_NAME")
+    model_main_base_url: str = Field(default="http://127.0.0.1:8080/v1", alias="MODEL_MAIN_BASE_URL")
+    model_main_api_key: str = Field(default="", alias="MODEL_MAIN_API_KEY")
+    model_main_timeout_seconds: float = Field(default=90.0, alias="MODEL_MAIN_TIMEOUT_SECONDS")
+    model_main_max_concurrency: int = Field(default=6, alias="MODEL_MAIN_MAX_CONCURRENCY")
+
+    # Fast / Fallback LLM (Tier 2b)
+    model_fast_name: str = Field(default="qwen3.5-4b", alias="MODEL_FAST_NAME")
+    model_fast_base_url: str = Field(default="http://127.0.0.1:8080/v1", alias="MODEL_FAST_BASE_URL")
+    model_fast_api_key: str = Field(default="", alias="MODEL_FAST_API_KEY")
+
+    # Lightweight Decision Small Model (Tier 1)
+    model_decision_enabled: bool = Field(default=True, alias="MODEL_DECISION_ENABLED")
+    model_decision_name: str = Field(default="arc53/arc-decide-0.6b-v0.1", alias="MODEL_DECISION_NAME")
+    model_decision_base_url: str = Field(default="http://127.0.0.1:8081/v1", alias="MODEL_DECISION_BASE_URL")
+    model_decision_api_key: str = Field(default="", alias="MODEL_DECISION_API_KEY")
+    model_decision_timeout_seconds: float = Field(default=1.5, alias="MODEL_DECISION_TIMEOUT_SECONDS")
+
+    # Optional external connector keys
+    perplexity_api_key: str = Field(default="", alias="PERPLEXITY_API_KEY")
+    tavily_api_key: str = Field(default="", alias="TAVILY_API_KEY")
+    brave_api_key: str = Field(default="", alias="BRAVE_API_KEY")
+    google_api_key: str = Field(default="", alias="GOOGLE_API_KEY")
+    google_cx: str = Field(default="", alias="GOOGLE_CX")
+    amap_api_key: str = Field(default="", alias="AMAP_API_KEY")
+    serpapi_api_key: str = Field(default="", alias="SERPAPI_API_KEY")
+
+    # Google OAuth 2.0 (M2)
+    google_oauth_client_id: str = Field(default="", alias="GOOGLE_OAUTH_CLIENT_ID")
+    google_oauth_client_secret: str = Field(default="", alias="GOOGLE_OAUTH_CLIENT_SECRET")
+    google_oauth_redirect_uri: str = Field(
+        default="http://localhost:8000/api/connectors/google/callback",
+        alias="GOOGLE_OAUTH_REDIRECT_URI",
+    )
+    enable_local_mail_cal_sandbox: bool = Field(
+        default=True,
+        alias="AEGIS_ENABLE_LOCAL_MAIL_CAL_SANDBOX",
+    )
+
+    # M3: Local Embeddings, MCP lockfile & Routines
+    embeddings_cache_dir: Path = Field(
+        default_factory=lambda: REPO_ROOT / ".local-models",
+        alias="EMBEDDINGS_CACHE_DIR",
+    )
+    embeddings_model_name: str = Field(
+        default="ibm-granite/granite-embedding-311m-multilingual-r2",
+        alias="EMBEDDINGS_NAME",
+    )
+    mcp_lock_path: Path = Field(default_factory=lambda: REPO_ROOT / "mcp-lock.json")
+    routines_poll_interval_seconds: int = Field(default=30, alias="AEGIS_ROUTINES_POLL_SECONDS")
+
+    # Proxy
+    https_proxy: str = Field(default="", alias="HTTPS_PROXY")
+    no_proxy: str = Field(default="localhost,127.0.0.1", alias="NO_PROXY")
+
+    # Observability
+    otel_exporter_otlp_endpoint: str = Field(default="", alias="OTEL_EXPORTER_OTLP_ENDPOINT")
+    otel_service_name: str = Field(default="aegis-pa", alias="OTEL_SERVICE_NAME")
+
+    # Harness budgets & context policy
+    harness_max_turns: int = Field(default=10, alias="HARNESS_MAX_TURNS")
+    harness_max_tokens_per_run: int = Field(default=120_000, alias="HARNESS_MAX_TOKENS_PER_RUN")
+    harness_max_cost_usd_per_run: float = Field(default=0.50, alias="HARNESS_MAX_COST_USD_PER_RUN")
+    harness_default_deadline_ms: int = Field(default=120_000, alias="HARNESS_DEFAULT_DEADLINE_MS")
+    harness_context_window_tokens: int = Field(default=65_536, alias="HARNESS_CONTEXT_WINDOW_TOKENS")
+    harness_obs_mask_keep_recent_turns: int = Field(default=4, alias="HARNESS_OBS_MASK_KEEP_RECENT_TURNS")
+
+    def ensure_workspace(self) -> None:
+        self.workspace_dir.mkdir(parents=True, exist_ok=True)
+        (self.workspace_dir / "spill").mkdir(parents=True, exist_ok=True)
+        (self.workspace_dir / "memory").mkdir(parents=True, exist_ok=True)
+
+    def redacted_summary(self) -> dict[str, Any]:
+        return {
+            "host": self.aegis_host,
+            "port": self.aegis_port,
+            "database_backend": "postgresql" if self.database_url.startswith("postgresql") else "sqlite",
+            "redis_configured": bool(self.redis_url),
+            "models": {
+                "main": {
+                    "name": self.model_main_name,
+                    "base_url": self.model_main_base_url,
+                    "has_key": bool(self.model_main_api_key),
+                },
+                "fast": {
+                    "name": self.model_fast_name,
+                    "base_url": self.model_fast_base_url,
+                    "has_key": bool(self.model_fast_api_key),
+                },
+                "decision": {
+                    "enabled": self.model_decision_enabled,
+                    "name": self.model_decision_name,
+                    "base_url": self.model_decision_base_url,
+                    "timeout_seconds": self.model_decision_timeout_seconds,
+                    "has_key": bool(self.model_decision_api_key),
+                },
+            },
+            "search_provider": ",".join(
+                p
+                for p, enabled in (
+                    ("perplexity", bool(self.perplexity_api_key)),
+                    ("tavily", bool(self.tavily_api_key)),
+                    ("brave", bool(self.brave_api_key)),
+                    ("google", bool(self.google_api_key and self.google_cx)),
+                )
+                if enabled
+            )
+            or "duckduckgo-public",
+            "workspace_dir": str(self.workspace_dir),
+        }
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    settings = Settings()
+    if settings.no_proxy and "NO_PROXY" not in os.environ:
+        os.environ["NO_PROXY"] = settings.no_proxy
+    settings.ensure_workspace()
+    return settings
