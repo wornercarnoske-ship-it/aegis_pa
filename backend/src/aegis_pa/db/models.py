@@ -236,5 +236,23 @@ class ConnectorGrantRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class RunExecutionRecord(Base):
+    """Durable per-turn run checkpoint ledger for crash detection, dangling tool repair, and resume."""
+
+    __tablename__ = "run_executions"
+
+    run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(32), default="RUNNING", index=True)
+    # status: RUNNING | AWAITING_APPROVAL | COMPLETED | INTERRUPTED | FAILED | CANCELLED
+    step: Mapped[int] = mapped_column(Integer, default=0)
+    head_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pid: Mapped[int] = mapped_column(Integer, default=0)
+    error_text: Mapped[str] = mapped_column(Text, default="")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 def row_to_dict(row: Any) -> dict[str, Any]:
     return {col.name: getattr(row, col.name) for col in row.__table__.columns}

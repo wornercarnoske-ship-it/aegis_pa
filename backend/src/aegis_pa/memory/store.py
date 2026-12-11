@@ -205,7 +205,7 @@ class MemoryStore:
             sess.add(rec)
             await sess.flush()
 
-            # Also populate native PostgreSQL pgvector column for HNSW ANN search
+            # Populate native PostgreSQL pgvector column (HNSW ANN) OR SQLite FTS5 lexical index
             if self.db.is_postgres:
                 vec_lit = "[" + ",".join(f"{x:.6f}" for x in vec) + "]"
                 try:
@@ -215,6 +215,15 @@ class MemoryStore:
                     )
                 except Exception as exc:
                     logger.warning("pgvector update skipped: %s", exc)
+            else:
+                fts_tokens = " ".join(_tokenize_bm25(f"{fact_key} {clean_content}"))
+                try:
+                    await sess.execute(
+                        text("INSERT INTO memory_items_fts (memory_id, tokens) VALUES (:id, :tokens)"),
+                        {"id": mid, "tokens": fts_tokens},
+                    )
+                except Exception as exc:
+                    logger.debug("SQLite FTS5 insert skipped: %s", exc)
 
         # Append to human-readable L2 daily markdown log (workspace/memory/YYYY-MM-DD.md)
         self._append_daily_markdown(
@@ -244,63 +253,142 @@ class MemoryStore:
         session_id: str = "mem_search",
         run_id: str = "mem_search",
     ) -> list[dict[str, Any]]:
-        """Hybrid vector (pgvector/cosine) + BM25 retrieval fused via Reciprocal Rank Fusion (RRF)."""
+        """Full-corpus two-way hybrid retrieval (pgvector/cosine ANN + FTS5/BM25 lexical) fused via RRF.
+
+        IMPORTANT: Never truncates the corpus by recency (no LIMIT 200 cliff). Even the oldest record
+        among thousands of memories is reachable via both semantic ANN and lexical full-corpus paths.
+        """
         q = query.strip()
         if not q:
             return []
 
         q_vec = await self.embeddings.embed_one(q)
         q_tokens = _tokenize_bm25(q)
+        allowed_statuses = ["active", "superseded"] if include_superseded else ["active"]
+        status_sql = "('active','superseded')" if include_superseded else "('active')"
+
+        pg_vec_ranks: dict[str, int] = {}
+        lexical_candidate_ids: list[str] = []
 
         async with self.db.session() as sess:
-            stmt = select(MemoryItemRecord).where(MemoryItemRecord.tainted.is_(False))
-            if include_superseded:
-                stmt = stmt.where(MemoryItemRecord.status.in_(["active", "superseded"]))
-            else:
-                stmt = stmt.where(MemoryItemRecord.status == "active")
-            rows = (await sess.execute(stmt.order_by(desc(MemoryItemRecord.updated_at)).limit(200))).scalars().all()
-
-            # Native pgvector ANN candidate ranking when on PostgreSQL
-            pg_vec_ranks: dict[str, int] = {}
-            if self.db.is_postgres and rows:
+            # --- Path A: Full-corpus semantic candidate retrieval (Top-50) ---
+            if self.db.is_postgres:
                 vec_lit = "[" + ",".join(f"{x:.6f}" for x in q_vec) + "]"
-                status_filter = "('active','superseded')" if include_superseded else "('active')"
                 try:
                     vres = await sess.execute(
                         text(
                             f"SELECT id FROM memory_items "
-                            f"WHERE tainted = FALSE AND status IN {status_filter} AND embedding IS NOT NULL "
-                            f"ORDER BY embedding <=> CAST(:vec AS vector) LIMIT 30"
+                            f"WHERE tainted = FALSE AND status IN {status_sql} AND embedding IS NOT NULL "
+                            f"ORDER BY embedding <=> CAST(:vec AS vector) LIMIT 50"
                         ),
                         {"vec": vec_lit},
                     )
                     for rank_idx, r in enumerate(vres.fetchall(), start=1):
                         pg_vec_ranks[str(r[0])] = rank_idx
                 except Exception as exc:
-                    logger.warning("pgvector search fallback to python cosine: %s", exc)
+                    logger.warning("pgvector search fallback to full-corpus cosine: %s", exc)
+
+                # --- Path B (Postgres): Full-corpus lexical candidate retrieval (no recency cutoff) ---
+                # Extract salient ASCII words and Chinese 2-4 char chunks for broad SQL lexical recall
+                lex_terms = sorted(
+                    {t for t in re.findall(r"[a-zA-Z0-9._@-]{2,}|[\u4e00-\u9fff]{2,4}", q)},
+                    key=len,
+                    reverse=True,
+                )[:8]
+                if not lex_terms:
+                    lex_terms = [q[:16]]
+                cond_clauses = []
+                lex_params: dict[str, Any] = {}
+                for i, term in enumerate(lex_terms):
+                    pkey = f"lt_{i}"
+                    cond_clauses.append(f"(content ILIKE :{pkey} OR fact_key ILIKE :{pkey})")
+                    lex_params[pkey] = f"%{term}%"
+                try:
+                    lres = await sess.execute(
+                        text(
+                            f"SELECT id FROM memory_items "
+                            f"WHERE tainted = FALSE AND status IN {status_sql} "
+                            f"AND ({' OR '.join(cond_clauses)}) LIMIT 80"
+                        ),
+                        lex_params,
+                    )
+                    lexical_candidate_ids = [str(r[0]) for r in lres.fetchall()]
+                except Exception as exc:
+                    logger.warning("Postgres lexical candidate lookup skipped: %s", exc)
+            else:
+                # --- Path B (SQLite): Full-corpus FTS5 bigram/token index lookup ---
+                unique_q = list(dict.fromkeys(q_tokens))[:24]
+                if unique_q:
+                    fts_expr = " OR ".join(f'"{t.replace(chr(34), "")}"' for t in unique_q if t.strip())
+                    if fts_expr:
+                        try:
+                            fres = await sess.execute(
+                                text(
+                                    "SELECT memory_id FROM memory_items_fts "
+                                    "WHERE memory_items_fts MATCH :expr ORDER BY bm25(memory_items_fts) LIMIT 80"
+                                ),
+                                {"expr": fts_expr},
+                            )
+                            lexical_candidate_ids = [str(r[0]) for r in fres.fetchall()]
+                        except Exception as exc:
+                            logger.debug("SQLite FTS5 lookup skipped: %s", exc)
+
+            # Fallback full-corpus vector scan when pgvector ANN was not used (e.g. SQLite or missing extension)
+            if not pg_vec_ranks:
+                stream_stmt = (
+                    select(MemoryItemRecord.id, MemoryItemRecord.embedding_json, MemoryItemRecord.fact_key, MemoryItemRecord.content)
+                    .where(
+                        MemoryItemRecord.tainted.is_(False),
+                        MemoryItemRecord.status.in_(allowed_statuses),
+                    )
+                )
+                all_light = (await sess.execute(stream_stmt)).all()
+                if not all_light:
+                    return []
+                cos_pairs: list[tuple[str, float]] = []
+                lex_fallback: list[tuple[str, float]] = []
+                for rid, emb_json, fkey, content in all_light:
+                    if emb_json:
+                        try:
+                            rv = json.loads(emb_json)
+                            cos_pairs.append((str(rid), cosine_similarity(q_vec, rv)))
+                        except Exception:
+                            pass
+                    if not lexical_candidate_ids:
+                        bsc = _bm25_score(q_tokens, f"{fkey} {content}")
+                        if bsc > 0:
+                            lex_fallback.append((str(rid), bsc))
+                cos_pairs.sort(key=lambda kv: kv[1], reverse=True)
+                pg_vec_ranks = {rid: idx for idx, (rid, _sc) in enumerate(cos_pairs[:50], start=1)}
+                if lex_fallback:
+                    lex_fallback.sort(key=lambda kv: kv[1], reverse=True)
+                    lexical_candidate_ids = [rid for rid, _ in lex_fallback[:80]]
+
+            # Hydrate ONLY the union of full-corpus semantic + lexical candidates (bounded <= ~130 rows)
+            candidate_id_set = set(pg_vec_ranks.keys()) | set(lexical_candidate_ids)
+            if not candidate_id_set:
+                return []
+
+            rows = (
+                await sess.execute(
+                    select(MemoryItemRecord).where(
+                        MemoryItemRecord.id.in_(candidate_id_set),
+                        MemoryItemRecord.tainted.is_(False),
+                        MemoryItemRecord.status.in_(allowed_statuses),
+                    )
+                )
+            ).scalars().all()
 
         if not rows:
             return []
 
-        # Compute BM25 scores and Python cosine fallback scores
+        # Exact BM25 scoring over hydrated full-corpus union candidates
         bm25_pairs = sorted(
             ((r.id, _bm25_score(q_tokens, f"{r.fact_key} {r.content}")) for r in rows),
             key=lambda kv: kv[1],
             reverse=True,
         )
         bm25_ranks = {rid: idx for idx, (rid, sc) in enumerate(bm25_pairs, start=1) if sc > 0}
-
-        if not pg_vec_ranks:
-            cos_pairs = []
-            for r in rows:
-                if r.embedding_json:
-                    try:
-                        rv = json.loads(r.embedding_json)
-                        cos_pairs.append((r.id, cosine_similarity(q_vec, rv)))
-                    except Exception:
-                        pass
-            cos_pairs.sort(key=lambda kv: kv[1], reverse=True)
-            pg_vec_ranks = {rid: idx for idx, (rid, _sc) in enumerate(cos_pairs[:30], start=1)}
 
         # Reciprocal Rank Fusion (RRF, k=60) + half-life time decay for transient L2_DAILY memories
         rrf_k = 60.0

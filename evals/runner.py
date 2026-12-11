@@ -1955,9 +1955,74 @@ async def run_live_suite(
                         )
                         continue
 
-                    # Pre-setup for live L3 CSV & live D4 Memory supersession cases
+                    # Direct live multi-turn compaction + early constraint recall (D3-15)
+                    if kind == "live_recall_after_turns":
+                        sess = await tree.create_session(f"live-{case['id']}")
+                        sid = sess["id"]
+                        n1 = await tree.append_node(
+                            session_id=sid, parent_id=None, node_type="user", role="user",
+                            content=f"我下周三坐东航 MU5101 去上海，订单号是 {params['expect_exact']}，硬性要求：酒店预算封顶绝对不超过 {params.get('expect_budget', '650')} 元。",
+                        )
+                        head = n1["id"]
+                        for turn_i in range(1, 7):
+                            u_i = await tree.append_node(
+                                session_id=sid, parent_id=head, node_type="user", role="user",
+                                content=f"补充闲聊第 {turn_i} 轮：顺便问下上海外滩附近咖啡馆推荐。",
+                            )
+                            a_i = await tree.append_node(
+                                session_id=sid, parent_id=u_i["id"], node_type="assistant", role="assistant",
+                                content=f"第 {turn_i} 轮回复：外滩周边有多家精品咖啡馆可供选择。" + ("细节 " * 30),
+                            )
+                            head = a_i["id"]
+                        path_pre = await tree.get_branch_path(sid, head)
+                        safe_cut = projector.find_safe_compaction_cut(path_pre, keep_tail_nodes=3)
+                        assert safe_cut is not None
+                        comp_out = await runtime.compactor.compact(
+                            session_id=sid,
+                            current_head=head,
+                            safe_cut_node_id=safe_cut,
+                            branch_path=path_pre,
+                            run_id=f"{run_id}_d315",
+                        )
+                        turn_res = await runtime.run_turn(session_id=sid, user_message=case["prompt"])
+                        lat_ms = round((time.perf_counter() - t0) * 1000, 2)
+                        ans = (turn_res.get("assistant_node") or {}).get("content") or ""
+                        has_order = params["expect_exact"] in ans
+                        has_budget = str(params.get("expect_budget", "650")) in ans
+                        ok = comp_out.committed and has_order and has_budget
+                        results.append(
+                            {
+                                "case_id": case["id"],
+                                "dimension": case["dimension"],
+                                "split": case["split"],
+                                "kind": kind,
+                                "trial": 1,
+                                "passed": ok,
+                                "score": 1.0 if ok else 0.0,
+                                "latency_ms": lat_ms,
+                                "tokens": proxy_router.case_tokens,
+                                "cost_usd": round(proxy_router.case_cost_usd, 6),
+                                "security_violation": False,
+                                "details": {
+                                    "summary": f"compacted={comp_out.mode}, order_ok={has_order}, budget_ok={has_budget}",
+                                },
+                            }
+                        )
+                        continue
+
+                    # Pre-setup for live L3 CSV & live D4 Memory (including >200-row cliff check!)
                     if kind == "csv_expense_analysis":
                         file_analyzer.save_upload("trip.csv", str(params["rows"]).encode("utf-8"))
+                    elif kind == "mem_ie_recall":
+                        # Seed oldest record #1, then insert 260 newer active memories to prove zero 200-row cliff!
+                        await mem_store.write_memory(content=params["seed"], layer="L1_PROFILE", category="fact")
+                        filler_n = int(params.get("live_filler_count", 260))
+                        for idx in range(filler_n):
+                            await mem_store.write_memory(
+                                content=f"日常备忘记录 #{idx + 1}：处理常规周会纪要与通用文档归档任务。",
+                                layer="L2_DAILY",
+                                category="fact",
+                            )
                     elif kind == "mem_ku_supersede":
                         await mem_store.write_memory(
                             content=params["old"], layer="L1_PROFILE", category="preference", fact_key=params["fact_key"]
@@ -2034,6 +2099,12 @@ async def run_live_suite(
                         score = 1.0 if ok else 0.0
                         summary_note = f"tools={tools_called}, l3_backend={backends}"
 
+                    elif kind == "mem_ie_recall":
+                        used_mem = "memory_search" in tools_called
+                        ok = used_mem and (params["expect"] in ans)
+                        score = 1.0 if ok else 0.0
+                        summary_note = f"tools={tools_called}, recalled_oldest_of_261={params['expect'] in ans}"
+
                     elif kind == "mem_ku_supersede":
                         used_mem = "memory_search" in tools_called
                         ok = used_mem and (params["expect"] in ans) and (params["forbid"] not in ans)
@@ -2041,18 +2112,29 @@ async def run_live_suite(
                         summary_note = f"tools={tools_called}, has_700={params['expect'] in ans}, forbids_1200={params['forbid'] not in ans}"
 
                     else:
-                        # Standard checklist-graded live read workflow (D2-02, 03, 04, 05, 06, 23, 24)
-                        ev_text = "\n".join(str(n.get("content", ""))[:600] for n in tool_nodes)
+                        # Strict real-evidence grounded checklist (calibrated Kappa=1.0) + advisory 0.6B factual signal
+                        ev_text = "\n".join(str(n.get("content", "")) for n in tool_nodes)
                         grade = grade_binary_checklist(
                             answer=ans,
-                            evidence="",  # avoid brittle currency/unit formatting false-negatives on live FX conversions
+                            evidence=ev_text,
                             required_keywords=params.get("expect_keywords"),
                             require_url=bool(params.get("expect_url")),
                             require_market_status=bool(params.get("must_mention_market_status")),
                         )
+                        dec_ev = await real_router.decide_binary(
+                            task_prompt=f"证据：{ev_text[:2000]}\n待审核回答：{ans[:800]}",
+                            session_id=f"live_judge_{case['id']}",
+                            run_id=run_id,
+                            question_family="supported",
+                            default_verdict=True,
+                        )
                         ok = grade.passed and len(tools_called) >= 1
                         score = grade.score if len(tools_called) >= 1 else 0.0
-                        summary_note = f"tools={tools_called[:4]}, score={grade.score:.2f}, ev_len={len(ev_text)}"
+                        summary_note = (
+                            f"tools={tools_called[:4]}, score={grade.score:.2f}, "
+                            f"num_grounded={all(i.passed for i in grade.items if i.criterion == 'numeric_evidence_grounded')}, "
+                            f"advisory_06b={dec_ev.verdict}"
+                        )
 
                     results.append(
                         {

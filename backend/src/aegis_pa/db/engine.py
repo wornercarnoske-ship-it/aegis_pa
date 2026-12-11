@@ -66,6 +66,16 @@ class DatabaseManager:
                 for col, ddl in add_cols:
                     if col not in existing:
                         await conn.execute(text(f"ALTER TABLE action_executions ADD COLUMN {col} {ddl}"))
+                # Full-corpus SQLite FTS5 index for CJK/ASCII bigram lexical search (eliminates 200-row recency cliff)
+                try:
+                    await conn.execute(
+                        text(
+                            "CREATE VIRTUAL TABLE IF NOT EXISTS memory_items_fts "
+                            "USING fts5(memory_id UNINDEXED, tokens)"
+                        )
+                    )
+                except Exception as exc:
+                    logger.warning("SQLite FTS5 virtual table creation skipped: %s", exc)
 
     async def health_check(self) -> dict[str, object]:
         try:

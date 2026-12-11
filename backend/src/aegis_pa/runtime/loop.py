@@ -3,13 +3,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from aegis_pa.config import Settings
+from aegis_pa.db.models import RunExecutionRecord
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.observability import (
     METRIC_RUNS_TOTAL,
@@ -155,6 +158,51 @@ class AgentRuntime:
         """Resume the loop cleanly after all pending W2 HITL approvals for the turn are resolved."""
         return await self.run_turn(session_id=session_id, user_message=None)
 
+    async def resume_interrupted_run(self, session_id: str) -> dict[str, Any]:
+        """Resume an interrupted session cleanly from its repaired checkpoint head node."""
+        return await self.run_turn(session_id=session_id, user_message=None)
+
+    async def _checkpoint_run(
+        self,
+        *,
+        run_id: str,
+        session_id: str,
+        status: str,
+        step: int,
+        head_node_id: str | None,
+        error_text: str = "",
+        finished: bool = False,
+    ) -> None:
+        try:
+            async with self.tree_store.db.session() as sess:
+                rec = await sess.get(RunExecutionRecord, run_id)
+                now_utc = datetime.now(timezone.utc)
+                if rec is None:
+                    rec = RunExecutionRecord(
+                        run_id=run_id,
+                        session_id=session_id,
+                        status=status,
+                        step=step,
+                        head_node_id=head_node_id,
+                        pid=os.getpid(),
+                        error_text=error_text[:500],
+                        heartbeat_at=now_utc,
+                        finished_at=now_utc if finished else None,
+                    )
+                    sess.add(rec)
+                else:
+                    rec.status = status
+                    rec.step = step
+                    rec.head_node_id = head_node_id
+                    rec.heartbeat_at = now_utc
+                    if error_text:
+                        rec.error_text = error_text[:500]
+                    if finished:
+                        rec.finished_at = now_utc
+                await sess.flush()
+        except Exception as exc:
+            logger.debug("Run checkpoint write skipped: %s", exc)
+
     async def _resolve_tools_schema(self) -> list[dict[str, Any]]:
         granted_caps: dict[str, bool] | None = None
         if self.google_oauth is not None:
@@ -205,6 +253,14 @@ class AgentRuntime:
             },
         )
 
+        await self._checkpoint_run(
+            run_id=run_id,
+            session_id=session_id,
+            status="RUNNING",
+            step=0,
+            head_node_id=current_head,
+        )
+
         # Outer loop: process initial message (or None when resuming after HITL) + follow-ups
         outer_queue: list[str | None] = [initial_message]
         last_assistant_node: dict[str, Any] | None = None
@@ -251,6 +307,13 @@ class AgentRuntime:
                 tools_schema = await self._resolve_tools_schema()
 
                 for step in range(1, self.settings.harness_max_turns + 1):
+                    await self._checkpoint_run(
+                        run_id=run_id,
+                        session_id=session_id,
+                        status="RUNNING",
+                        step=step,
+                        head_node_id=current_head,
+                    )
                     if controller.cancel_event.is_set():
                         final_status = "cancelled"
                         break
@@ -812,6 +875,20 @@ class AgentRuntime:
                         {"run_id": run_id, "content": next_msg},
                     )
 
+            final_cp_status = (
+                "AWAITING_APPROVAL"
+                if final_status == "awaiting_approval"
+                else ("CANCELLED" if final_status == "cancelled" else "COMPLETED")
+            )
+            await self._checkpoint_run(
+                run_id=run_id,
+                session_id=session_id,
+                status=final_cp_status,
+                step=0,
+                head_node_id=current_head,
+                finished=True,
+            )
+
             METRIC_RUNS_TOTAL.labels(
                 status=final_status,
                 model=effective_model or self.settings.model_main_name,
@@ -839,6 +916,29 @@ class AgentRuntime:
 
         except Exception as exc:
             logger.exception("Agent run failed: %s", exc)
+            await self._checkpoint_run(
+                run_id=run_id,
+                session_id=session_id,
+                status="FAILED",
+                step=0,
+                head_node_id=current_head,
+                error_text=str(exc),
+                finished=True,
+            )
+            final_cp_status = (
+                "AWAITING_APPROVAL"
+                if final_status == "awaiting_approval"
+                else ("CANCELLED" if final_status == "cancelled" else "COMPLETED")
+            )
+            await self._checkpoint_run(
+                run_id=run_id,
+                session_id=session_id,
+                status=final_cp_status,
+                step=0,
+                head_node_id=current_head,
+                finished=True,
+            )
+
             METRIC_RUNS_TOTAL.labels(
                 status="error",
                 model=effective_model or self.settings.model_main_name,

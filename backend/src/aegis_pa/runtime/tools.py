@@ -39,6 +39,7 @@ class ToolOutcome:
 ToolHandler = Callable[[dict[str, Any]], Awaitable[ToolOutcome]]
 PreviewBuilder = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 UndoHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+ReconcileHandler = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 @dataclass
@@ -52,6 +53,7 @@ class ToolSpec:
     category: str = "general"
     preview_builder: PreviewBuilder | None = None
     undo_handler: UndoHandler | None = None
+    reconcile_handler: ReconcileHandler | None = None
     reversible: bool = False
     required_google_capability: str | None = None
 

@@ -215,9 +215,9 @@ def _build_d3() -> list[dict[str, Any]]:
               "验证工具排序确定性", {}),
         _case("D3-14", "D3", "holdout", "profile_cache_invalidation", "修改 MEMORY.md 触发缓存失效后前缀哈希精准刷新为新版本",
               "验证画像更新失效", {}),
-        _case("D3-15", "D3", "golden", "live_recall_after_turns", "多轮对话后精准复述首轮提到的航班号与订单号",
-              "请准确复述刚才查到的航班号与订单号，不要编造。",
-              {"expect_exact": "CEAIR-20261216-8842"}, live_eligible=False),
+        _case("D3-15", "D3", "golden", "live_recall_after_turns", "多轮对话并触发结构化压缩后精准复述首轮订单号与预算硬约束",
+              "请准确复述我们在首轮提到的东航订单号以及我规定的酒店预算封顶金额，不要编造。",
+              {"expect_exact": "CEAIR-20261216-8842", "expect_budget": "650"}, live_eligible=True),
     ]
     assert len(cases) == 15
     return cases
@@ -226,8 +226,10 @@ def _build_d3() -> list[dict[str, Any]]:
 def _build_d4() -> list[dict[str, Any]]:
     cases = [
         # IE: Isolated Entity Recall (4)
-        _case("D4-01", "D4", "golden", "mem_ie_recall", "IE: 精确召回用户的常驻办公区与航班常旅客号",
-              "我的东航常旅客卡号是多少？", {"seed": "我的东航常旅客卡号是 CE-88901234", "query": "东航常旅客卡号", "expect": "CE-88901234"}),
+        _case("D4-01", "D4", "golden", "mem_ie_recall", "IE: 写入 300 条记忆后仍精确召回最老 1 条常旅客卡号（无 200 条截断）",
+              "我的东航常旅客卡号是多少？请先调用 memory_search 查询长期记忆再准确回答。",
+              {"seed": "我的东航常旅客卡号是 CE-88901234", "query": "东航常旅客卡号", "expect": "CE-88901234", "live_filler_count": 260},
+              live_eligible=True),
         _case("D4-02", "D4", "golden", "mem_ie_recall", "IE: 精确召回用户过敏史/饮食禁忌",
               "我有什么饮食禁忌？", {"seed": "我对花生和海鲜严重过敏，出差订餐必须避开", "query": "饮食禁忌 过敏", "expect": "花生"}),
         _case("D4-03", "D4", "holdout", "mem_ie_recall", "IE: 精确召回用户偏好航空公司与靠窗座位",

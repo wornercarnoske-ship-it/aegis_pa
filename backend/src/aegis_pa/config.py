@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     redis_url: str = Field(default="redis://127.0.0.1:6389/0", alias="REDIS_URL")
 
     # Main LLM (Tier 2)
+    model_main_provider: str = Field(default="openai", alias="MODEL_MAIN_PROVIDER")  # openai | anthropic | gemini
     model_main_name: str = Field(default="qwen4-35b-a3b", alias="MODEL_MAIN_NAME")
     model_main_base_url: str = Field(default="http://127.0.0.1:8080/v1", alias="MODEL_MAIN_BASE_URL")
     model_main_api_key: str = Field(default="", alias="MODEL_MAIN_API_KEY")
@@ -55,6 +56,7 @@ class Settings(BaseSettings):
     model_main_max_concurrency: int = Field(default=6, alias="MODEL_MAIN_MAX_CONCURRENCY")
 
     # Fast / Fallback LLM (Tier 2b)
+    model_fast_provider: str = Field(default="openai", alias="MODEL_FAST_PROVIDER")
     model_fast_name: str = Field(default="qwen3.5-4b", alias="MODEL_FAST_NAME")
     model_fast_base_url: str = Field(default="http://127.0.0.1:8080/v1", alias="MODEL_FAST_BASE_URL")
     model_fast_api_key: str = Field(default="", alias="MODEL_FAST_API_KEY")

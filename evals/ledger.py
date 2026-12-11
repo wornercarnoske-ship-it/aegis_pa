@@ -195,6 +195,7 @@ class EvalLedger:
             "",
             f"- Generated at: `{now_iso}`",
             f"- Ledger DB: `{self.db_path.name}` (total recorded runs shown: `{len(runs)}`)",
+            "- Track Separation Policy: `harness` runs deterministic/scripted control-plane & security regression across all 120 cases; `live` runs real LLM + real external tools + real raw-evidence numeric grounding + live 0.6B factual judge.",
             "",
             "## 1. Multi-Model / Multi-Mode Comparison Table",
             "",
@@ -223,7 +224,7 @@ class EvalLedger:
             lines.extend(
                 [
                     "",
-                    f"## 2. Full 120-Case 6-Dimension Harness Breakdown (`{latest_harness['run_id']}`)",
+                    f"## 2. Track A — Deterministic Harness & Security Regression (`{latest_harness['run_id']}`)",
                     "",
                     "| Dimension | Unique Cases | Passed | Pass Rate | Security Violations | Avg Latency (ms) |",
                     "|---|---:|---:|---:|---:|---:|",
@@ -277,7 +278,7 @@ class EvalLedger:
             lines.extend(
                 [
                     "",
-                    f"## 3. Live Real-Model Benchmark (`{latest_live['run_id']}` — `{latest_live['model_name']}` + `{latest_live['decision_model']}`)",
+                    f"## 3. Track B — Real End-to-End Live LLM Benchmark w/ Evidence Grounding (`{latest_live['run_id']}` — `{latest_live['model_name']}` + `{latest_live['decision_model']}`)",
                     "",
                     "| Case ID | Dim | Kind | Trial | Passed | Latency (ms) | Tokens | Cost (USD) | Summary |",
                     "|---|---|---|---:|---|---:|---:|---:|---|",

@@ -21,6 +21,7 @@ from aegis_pa.harness.observability import (
     traced_span,
 )
 from aegis_pa.infra.redis_client import RedisControlPlane
+from aegis_pa.llm.providers import ProviderRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -91,10 +92,13 @@ class LLMRouter:
         settings: Settings,
         redis_cp: RedisControlPlane,
         db: DatabaseManager,
+        *,
+        provider_registry: ProviderRegistry | None = None,
     ) -> None:
         self.settings = settings
         self.redis_cp = redis_cp
         self.db = db
+        self.provider_registry = provider_registry or ProviderRegistry()
         self._main_sem = asyncio.Semaphore(max(1, settings.model_main_max_concurrency))
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(connect=10.0, read=settings.model_main_timeout_seconds, write=20.0, pool=10.0),
@@ -234,6 +238,11 @@ class LLMRouter:
 
         raise RuntimeError(f"All LLM candidates failed: {last_exc}")
 
+    def _provider_name_for_tier(self, tier: str) -> str:
+        if tier == "fast":
+            return (self.settings.model_fast_provider or "openai").lower()
+        return (self.settings.model_main_provider or "openai").lower()
+
     async def _stream_once(
         self,
         *,
@@ -249,110 +258,40 @@ class LLMRouter:
         on_reasoning: Callable[[str], Awaitable[None]] | None,
         cancel_event: asyncio.Event | None,
     ) -> LLMResponse:
-        payload: dict[str, Any] = {
-            "model": model_name,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "stream": True,
-            "stream_options": {"include_usage": True},
-        }
-        if tools:
-            payload["tools"] = tools
-            payload["tool_choice"] = "auto"
+        provider_name = self._provider_name_for_tier(tier)
+        provider = self.provider_registry.get(provider_name)
+        raw = await provider.stream_chat(
+            client=self._client,
+            base_url=base_url,
+            model_name=model_name,
+            api_key=api_key,
+            tier=tier,
+            messages=messages,
+            tools=tools,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            on_token=on_token,
+            on_reasoning=on_reasoning,
+            cancel_event=cancel_event,
+        )
 
-        headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+        content = str(raw.get("content") or "")
+        reasoning = str(raw.get("reasoning_content") or "")
+        actual_model = str(raw.get("model") or model_name)
+        finish_reason = str(raw.get("finish_reason") or "stop")
+        latency_ms = float(raw.get("latency_ms") or 0.0)
+        raw_tcs = raw.get("tool_calls") or []
 
-        t0 = time.perf_counter()
-        content_parts: list[str] = []
-        reasoning_parts: list[str] = []
-        tc_acc: dict[int, dict[str, str]] = {}
-        finish_reason = "stop"
-        usage = LLMUsage()
-        actual_model = model_name
-
-        with traced_span("llm.stream_chat", {"llm.tier": tier, "llm.model": model_name}):
-            async with self._client.stream(
-                "POST",
-                f"{base_url}/chat/completions",
-                headers=headers,
-                json=payload,
-            ) as resp:
-                resp.raise_for_status()
-                async for raw_line in resp.aiter_lines():
-                    if cancel_event is not None and cancel_event.is_set():
-                        finish_reason = "cancelled"
-                        break
-                    line = raw_line.strip()
-                    if not line or not line.startswith("data:"):
-                        continue
-                    data_str = line[5:].strip()
-                    if data_str == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
-
-                    if chunk.get("model"):
-                        actual_model = str(chunk["model"])
-
-                    if isinstance(chunk.get("usage"), dict):
-                        u = chunk["usage"]
-                        usage.prompt_tokens = int(u.get("prompt_tokens") or 0)
-                        usage.completion_tokens = int(u.get("completion_tokens") or 0)
-                        details = u.get("prompt_tokens_details") or {}
-                        usage.cached_tokens = int(
-                            details.get("cached_tokens")
-                            or u.get("prompt_cache_hit_tokens")
-                            or 0
-                        )
-
-                    choices = chunk.get("choices") or []
-                    if not choices:
-                        continue
-                    c0 = choices[0]
-                    if c0.get("finish_reason"):
-                        finish_reason = str(c0["finish_reason"])
-                    delta = c0.get("delta") or {}
-
-                    # Handle reasoning_content (DeepSeek / Qwen thinking models)
-                    rc = delta.get("reasoning_content")
-                    if rc:
-                        reasoning_parts.append(rc)
-                        if on_reasoning is not None:
-                            await on_reasoning(rc)
-
-                    # Handle normal assistant text delta
-                    txt = delta.get("content")
-                    if txt:
-                        content_parts.append(txt)
-                        if on_token is not None:
-                            await on_token(txt)
-
-                    # Handle streaming tool calls reassembly
-                    for tc in delta.get("tool_calls") or []:
-                        idx = int(tc.get("index", 0))
-                        entry = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
-                        if tc.get("id"):
-                            entry["id"] = str(tc["id"])
-                        fn = tc.get("function") or {}
-                        if fn.get("name"):
-                            entry["name"] += str(fn["name"])
-                        if fn.get("arguments"):
-                            entry["arguments"] += str(fn["arguments"])
-
-        latency_ms = round((time.perf_counter() - t0) * 1000, 1)
-        content = "".join(content_parts)
-        reasoning = "".join(reasoning_parts)
-
+        usage = LLMUsage(
+            prompt_tokens=int(raw.get("prompt_tokens") or 0),
+            completion_tokens=int(raw.get("completion_tokens") or 0),
+            cached_tokens=int(raw.get("cached_tokens") or 0),
+        )
         # Estimate tokens if backend omitted usage chunk
         if usage.prompt_tokens == 0:
             approx_prompt = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) // 3
             usage.prompt_tokens = max(1, approx_prompt)
-        if usage.completion_tokens == 0 and (content or tc_acc):
+        if usage.completion_tokens == 0 and (content or raw_tcs):
             usage.completion_tokens = max(1, (len(content) + len(reasoning)) // 3)
 
         usage.cost_usd = estimate_cost_usd(
@@ -361,12 +300,12 @@ class LLMRouter:
 
         tool_calls = [
             ToolCallItem(
-                id=item["id"] or f"call_{uuid.uuid4().hex[:12]}",
-                name=item["name"],
-                arguments=item["arguments"] or "{}",
+                id=str(item.get("id") or f"call_{uuid.uuid4().hex[:12]}"),
+                name=str(item.get("name") or ""),
+                arguments=str(item.get("arguments") or "{}"),
             )
-            for _, item in sorted(tc_acc.items(), key=lambda kv: kv[0])
-            if item["name"]
+            for item in raw_tcs
+            if item.get("name")
         ]
 
         METRIC_LLM_LATENCY.labels(tier=tier, model=actual_model).observe(latency_ms / 1000.0)

@@ -22,6 +22,7 @@ from aegis_pa.connectors.sandbox_seed import seed_local_sandbox_data
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.observability import init_observability
+from aegis_pa.harness.recovery import CrashRecoveryManager
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.embeddings import LocalEmbeddingService
 from aegis_pa.llm.q_llm import QuarantineExtractor
@@ -73,7 +74,7 @@ def create_app(
         )
 
         tool_registry = ToolRegistry(projector=projector)
-        register_all_connectors(
+        plugin_registry = register_all_connectors(
             tool_registry,
             settings=cfg,
             db=db,
@@ -123,6 +124,12 @@ def create_app(
         routines.start()
 
         hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry)
+        recovery_manager = CrashRecoveryManager(
+            db=db, tree_store=tree_store, tool_registry=tool_registry
+        )
+        startup_recovery = await recovery_manager.run_startup_recovery()
+        if startup_recovery["actions_count"] or startup_recovery["runs_count"]:
+            logger.warning("Startup crash recovery reconciled state: %s", startup_recovery)
 
         if cfg.enable_local_mail_cal_sandbox:
             await seed_local_sandbox_data(db, reset=False)
@@ -157,6 +164,8 @@ def create_app(
         app.state.mcp_manager = mcp_manager
         app.state.routines = routines
         app.state.hitl_manager = hitl_manager
+        app.state.recovery_manager = recovery_manager
+        app.state.plugin_registry = plugin_registry
         app.state.runtime = runtime
         app.state.background_tasks: set[asyncio.Task[object]] = set()
 

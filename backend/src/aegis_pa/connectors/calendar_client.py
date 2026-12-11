@@ -374,6 +374,41 @@ def register_calendar_tools(
             return {"deleted": True, "event_id": event_id}
         return {"deleted": False}
 
+    async def reconcile_calendar_create(action_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Crash-recovery outbox probe: check whether event_id was persisted externally before crash."""
+        event_id = f"aegis{action_id[:50]}".lower()
+        summary = str(args.get("summary") or "")
+        if await _use_real_gcal(need_write=False):
+            try:
+                resp = await google_oauth.request_google_api(
+                    "GET", f"{GCAL_BASE}/calendars/primary/events/{event_id}"
+                )
+                if resp.status_code == 200 and resp.json().get("status") != "cancelled":
+                    ev = resp.json()
+                    return {
+                        "state": "CONFIRMED_EXECUTED",
+                        "content": f"崩溃后对账确认：日程已在 Google Calendar 存在（event_id={event_id}）：{ev.get('summary') or summary}",
+                        "details": {"card_type": "calendar_created", "source": "google_calendar_api", "event_id": event_id, "reconciled": True},
+                        "undo_ref": {"backend": "google_calendar_api", "event_id": event_id},
+                    }
+                if resp.status_code in (404, 410):
+                    return {"state": "CONFIRMED_ABSENT", "reason": "google_event_not_found"}
+                return {"state": "UNKNOWN", "reason": f"http_{resp.status_code}"}
+            except Exception as exc:
+                return {"state": "UNKNOWN", "reason": str(exc)}
+        if settings.enable_local_mail_cal_sandbox:
+            async with db.session() as sess:
+                existing = await sess.get(LocalCalendarEventRecord, event_id)
+            if existing is not None and existing.status != "cancelled":
+                return {
+                    "state": "CONFIRMED_EXECUTED",
+                    "content": f"崩溃后对账确认：日程已落库存在（event_id={event_id}）：{existing.summary}",
+                    "details": {"card_type": "calendar_created", "source": "local_calendar", "event_id": event_id, "reconciled": True},
+                    "undo_ref": {"backend": "local_calendar", "event_id": event_id},
+                }
+            return {"state": "CONFIRMED_ABSENT", "reason": "local_event_not_found"}
+        return {"state": "UNKNOWN", "reason": "no_calendar_backend"}
+
     registry.register(
         ToolSpec(
             name="calendar_list",
@@ -446,5 +481,6 @@ def register_calendar_tools(
             handler=calendar_create_event,
             preview_builder=preview_calendar_create,
             undo_handler=undo_calendar_create,
+            reconcile_handler=reconcile_calendar_create,
         )
     )

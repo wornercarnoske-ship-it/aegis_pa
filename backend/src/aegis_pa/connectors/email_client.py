@@ -470,6 +470,7 @@ def register_email_tools(
                 "card_type": "email_sent",
                 "source": source,
                 "message_id": sent_id,
+                "rfc822_message_id": det_msgid,
                 "to": to,
                 "subject": subject,
                 "body": body,
@@ -478,6 +479,52 @@ def register_email_tools(
             provenance="private_email",
             undo_ref=None,  # Sent emails cannot be undone
         )
+
+    async def reconcile_email_send(action_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Crash-recovery outbox probe: check Sent folder by deterministic rfc822_message_id."""
+        det_msgid = f"<aegis-{action_id[:32]}@aegis.local>"
+        to = str(args.get("to") or "")
+        subject = str(args.get("subject") or "")
+        if await _use_real_gmail(need_write=False):
+            try:
+                resp = await google_oauth.request_google_api(
+                    "GET",
+                    f"{GMAIL_BASE}/messages",
+                    params={"q": f"in:sent rfc822msgid:{det_msgid}", "maxResults": 1},
+                )
+                if resp.status_code == 200:
+                    msgs = resp.json().get("messages") or []
+                    if msgs:
+                        mid = msgs[0]["id"]
+                        return {
+                            "state": "CONFIRMED_EXECUTED",
+                            "content": f"崩溃后对账确认：邮件已在 Gmail 已发送箱存在（message_id={mid}，收件人={to}），无需重发。",
+                            "details": {"card_type": "email_sent", "source": "gmail_api", "message_id": mid, "rfc822_message_id": det_msgid, "reconciled": True},
+                            "undo_ref": None,
+                        }
+                    return {"state": "CONFIRMED_ABSENT", "reason": "gmail_sent_not_found"}
+                return {"state": "UNKNOWN", "reason": f"http_{resp.status_code}"}
+            except Exception as exc:
+                return {"state": "UNKNOWN", "reason": str(exc)}
+        if settings.enable_local_mail_cal_sandbox:
+            async with db.session() as sess:
+                rec = (
+                    await sess.execute(
+                        select(LocalEmailRecord).where(
+                            LocalEmailRecord.folder == "SENT",
+                            LocalEmailRecord.rfc822_message_id == det_msgid,
+                        )
+                    )
+                ).scalar_one_or_none()
+            if rec is not None:
+                return {
+                    "state": "CONFIRMED_EXECUTED",
+                    "content": f"崩溃后对账确认：邮件已在本地已发送箱存在（message_id={rec.id}，收件人={to}，主题={subject}），严禁重发。",
+                    "details": {"card_type": "email_sent", "source": "local_sandbox_mailbox", "message_id": rec.id, "rfc822_message_id": det_msgid, "reconciled": True},
+                    "undo_ref": None,
+                }
+            return {"state": "CONFIRMED_ABSENT", "reason": "local_sent_not_found"}
+        return {"state": "UNKNOWN", "reason": "no_email_backend"}
 
     registry.register(
         ToolSpec(
@@ -565,5 +612,6 @@ def register_email_tools(
             required_google_capability="gmail_write",
             handler=email_send,
             preview_builder=preview_email_send,
+            reconcile_handler=reconcile_email_send,
         )
     )

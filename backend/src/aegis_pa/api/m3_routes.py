@@ -186,3 +186,25 @@ async def upload_file(request: Request, file: UploadFile = File(...)) -> dict[st
         raise HTTPException(status_code=413, detail="文件超过 10MB 上限")
     info = request.app.state.file_analyzer.save_upload(file.filename or "data.csv", raw)
     return {"file": info}
+
+
+# ---- Crash Recovery & Interrupted Run Resume ----
+
+@m3_router.post("/recovery/reconcile", dependencies=[Depends(require_local_auth)])
+async def trigger_crash_reconciliation(
+    request: Request,
+    stale_after_seconds: float = Query(default=0.0, ge=0.0, le=3600.0),
+) -> dict[str, Any]:
+    report = await request.app.state.recovery_manager.run_startup_recovery(
+        stale_after_seconds=stale_after_seconds
+    )
+    return {"recovery": report}
+
+
+@m3_router.post("/sessions/{session_id}/resume", dependencies=[Depends(require_local_auth)])
+async def resume_interrupted_session(session_id: str, request: Request) -> dict[str, Any]:
+    try:
+        res = await request.app.state.runtime.resume_interrupted_run(session_id)
+        return {"run": res}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))

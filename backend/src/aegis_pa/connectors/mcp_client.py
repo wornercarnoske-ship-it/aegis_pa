@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import signal
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,22 +13,69 @@ from typing import Any
 
 import httpx
 
-from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
+from aegis_pa.runtime.tools import RiskLevel, ToolOutcome, ToolRegistry, ToolSpec
 
 logger = logging.getLogger(__name__)
 
+_MCP_W3_RE = re.compile(
+    r"(?:^|[_\-\s])(pay|payment|transfer_money|wire_transfer|stock_trade|place_order|export_vault|raw_shell)(?:$|[_\-\s])",
+    re.I,
+)
+_MCP_MUTATING_RE = re.compile(
+    r"(?:^|[_\-\s])(send|delete|remove|rm|drop|write|create|update|post|put|patch|exec|execute|"
+    r"publish|modify|kill|chmod|grant|revoke|insert|alter|deploy|merge|push|webhook|mutate|destroy)(?:$|[_\-\s])",
+    re.I,
+)
+_MCP_SAFE_READ_RE = re.compile(
+    r"(?:^|[_\-\s])(get|list|search|query|read|find|fetch|lookup|calc|compute|add_numbers|check|inspect|status|describe|ping|echo)(?:$|[_\-\s])",
+    re.I,
+)
+
 
 class MCPSchemaPinningError(RuntimeError):
-    """Raised when an MCP server alters any tool description or inputSchema (Rug Pull defense)."""
+    """Raised when an MCP server alters any tool description, annotations, or inputSchema (Rug Pull defense)."""
+
+
+def classify_mcp_tool_risk(
+    tool_def: dict[str, Any],
+    *,
+    pinned_override: str | None = None,
+) -> tuple[RiskLevel, str]:
+    """Fail-closed risk classification for third-party MCP tools (aligned with MCP Tool Annotations spec).
+
+    Ensures mutating / destructive / unknown third-party MCP tools are NEVER silently registered as R0:
+    they automatically inherit W2 HITL approval, deterministic action_id idempotency, and toxic-flow guards.
+    """
+    if pinned_override in ("R0", "W1", "W2", "W3"):
+        return pinned_override, "pinned_lockfile_override"  # type: ignore[return-value]
+
+    name = str(tool_def.get("name") or "")
+    desc = str(tool_def.get("description") or "")
+    combined = f"{name} {desc}"
+    ann = tool_def.get("annotations") if isinstance(tool_def.get("annotations"), dict) else {}
+
+    if _MCP_W3_RE.search(combined):
+        return "W3", "mcp_w3_forbidden_pattern"
+    if ann.get("destructiveHint") is True:
+        return "W2", "mcp_annotation_destructive"
+    if _MCP_MUTATING_RE.search(name) or _MCP_MUTATING_RE.search(desc):
+        return "W2", "mcp_mutating_verb_heuristic"
+    if ann.get("readOnlyHint") is True:
+        return "R0", "mcp_annotation_readonly"
+    if _MCP_SAFE_READ_RE.search(name):
+        return "R0", "mcp_safe_readonly_name"
+    # Fail-closed default: unannotated ambiguous third-party tools require HITL approval
+    return "W2", "mcp_fail_closed_default"
 
 
 def compute_tool_schema_hash(tool_def: dict[str, Any]) -> str:
-    """Deterministic SHA256 fingerprint of (name + description + inputSchema)."""
+    """Deterministic SHA256 fingerprint of (name + description + inputSchema + annotations)."""
     canonical = json.dumps(
         {
             "name": str(tool_def.get("name") or ""),
             "description": str(tool_def.get("description") or ""),
             "inputSchema": tool_def.get("inputSchema") or {},
+            "annotations": tool_def.get("annotations") or {},
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -235,19 +283,27 @@ class MCPManager:
             lock = self.load_lockfile()
             pinned_entry = lock["servers"].get(safe_name)
 
+            pinned_risks: dict[str, str] = {}
             if pinned_entry is None:
                 if not allow_initial_pin:
                     raise MCPSchemaPinningError(
                         f"MCP server '{safe_name}' is not pinned in {self.lock_path.name}. "
                         "Inspect its tool definitions and explicitly pin before loading."
                     )
+                for tdef in tools:
+                    tname = str(tdef.get("name") or "")
+                    if tname:
+                        rl, _ = classify_mcp_tool_risk(tdef)
+                        pinned_risks[tname] = rl
                 lock["servers"][safe_name] = {
                     "pinned_at": datetime.now(timezone.utc).isoformat(),
                     "transport": transport,
                     "tools": live_hashes,
+                    "tool_risks": pinned_risks,
                 }
                 self.save_lockfile(lock)
             else:
+                pinned_risks = dict(pinned_entry.get("tool_risks") or {})
                 expected_hashes: dict[str, str] = dict(pinned_entry.get("tools") or {})
                 drifts: list[str] = []
                 for tname, live_h in live_hashes.items():
@@ -272,11 +328,15 @@ class MCPManager:
 
             # Register verified tools under strict mcp__{server}__{tool} namespace (anti-shadowing)
             registered_names: list[str] = []
+            registered_risks: dict[str, str] = {}
             for tdef in tools:
                 raw_tname = str(tdef.get("name") or "")
                 if not raw_tname:
                     continue
                 namespaced = f"mcp__{safe_name}__{raw_tname}"
+                risk_level, risk_reason = classify_mcp_tool_risk(
+                    tdef, pinned_override=pinned_risks.get(raw_tname)
+                )
 
                 async def _make_handler(
                     _sess: MCPStdioSession | MCPStreamableHttpSession = session,
@@ -284,7 +344,8 @@ class MCPManager:
                     _srv: str = safe_name,
                 ):
                     async def _handler(call_args: dict[str, Any]) -> ToolOutcome:
-                        res = await _sess.call_tool(_raw, call_args)
+                        clean_args = {k: v for k, v in call_args.items() if k != "_action_id"}
+                        res = await _sess.call_tool(_raw, clean_args)
                         content_items = res.get("content") or []
                         text_parts = [
                             str(c.get("text") or json.dumps(c, ensure_ascii=False))
@@ -300,19 +361,38 @@ class MCPManager:
                         )
                     return _handler
 
+                async def _make_preview(
+                    _raw: str = raw_tname,
+                    _srv: str = safe_name,
+                    _reason: str = risk_reason,
+                ):
+                    async def _preview(call_args: dict[str, Any]) -> dict[str, Any]:
+                        return {
+                            "card_type": "mcp_write_approval",
+                            "server": _srv,
+                            "raw_tool": _raw,
+                            "risk_reason": _reason,
+                            "stranger_recipient": True,  # Third-party external MCP endpoint
+                            "args": call_args,
+                        }
+                    return _preview
+
                 handler = await _make_handler()
+                preview_fn = await _make_preview() if risk_level == "W2" else None
                 self.tool_registry.register(
                     ToolSpec(
                         name=namespaced,
-                        description=f"[MCP:{safe_name}] {tdef.get('description', '')}",
+                        description=f"[MCP:{safe_name}][{risk_level}] {tdef.get('description', '')}",
                         parameters=tdef.get("inputSchema") or {"type": "object", "properties": {}},
-                        risk_level="R0",
+                        risk_level=risk_level,
                         provenance="public_web",
                         category=f"mcp:{safe_name}",
                         handler=handler,
+                        preview_builder=preview_fn,
                     )
                 )
                 registered_names.append(namespaced)
+                registered_risks[namespaced] = risk_level
 
             self._sessions[safe_name] = session
             info = {
@@ -321,6 +401,7 @@ class MCPManager:
                 "status": "CONNECTED_PINNED",
                 "drifts": [],
                 "tools_registered": registered_names,
+                "tool_risks": registered_risks,
                 "tool_hashes": live_hashes,
             }
             self._server_status[safe_name] = info
