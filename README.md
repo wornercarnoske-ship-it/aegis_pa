@@ -5,7 +5,7 @@
 ## 生产级核心架构
 
 ### 1. 通用可嵌入 SDK、插件系统与多厂商模型适配
-- **零 Web 依赖 SDK（[`sdk.py`](backend/src/aegis_pa/sdk.py)）**：通过 `await AegisHarness.create(workspace_dir=..., plugins=[...], hooks=[...], llm_provider=...)` 即可将完整运行时（双层循环、会话树、前缀缓存、压缩、HITL 幂等、崩溃恢复、Hooks）嵌入任意非个人助理领域（如 DevOps 发布审批智能体、数据运维智能体）。
+- **零 Web 依赖 SDK（[`sdk.py`](backend/src/aegis_pa/sdk.py)）**：支持全新进程直接 `from aegis_pa.sdk import AegisHarness` 零循环导入；通过 `await AegisHarness.create(workspace_dir=..., plugins=[...], hooks=[...], llm_provider=...)` 即可将完整运行时嵌入任意非个人助理领域（如 DevOps 发布审批、数据运维），且 `harness.approve(aid)` / `reject(aid)` 与 Web 共用统一的 `AgentRuntime.resolve_approval()`，执行后自动幂等回写 `tool_result` 节点，`harness.resume(sid)`（或 `auto_resume=True`）可直接交付真实工具回执。
 - **声明式插件协议（[`plugins.py`](backend/src/aegis_pa/plugins.py)）**：`AgentPlugin` + `PluginRegistry`（支持模块动态加载 `pkg.mod:ClassName`），所有内建连接器已解耦为独立插件，彻底告别硬编码装配。
 - **多厂商模型线协议适配器（[`llm/providers.py`](backend/src/aegis_pa/llm/providers.py)）**：`ProviderRegistry` 统一抽象三大生态：
   - `openai`：OpenAI 兼容 `/v1/chat/completions`（Qwen / DeepSeek 含 `reasoning_content` / vLLM）
@@ -16,7 +16,7 @@
 - **Outbox 崩溃对账引擎（[`harness/recovery.py`](backend/src/aegis_pa/harness/recovery.py)）**：解决“外部写操作已成功、数据库写回前进程崩溃”的经典分布式一致性缺口。服务重启自动扫描卡在 `EXECUTING` 的高危操作并调用工具 `reconcile_handler`：
   - 日历按确定性 `event_id` 探查外部状态：已存在则自动回填 `SUCCEEDED` 并恢复 `undo_ref`，零重复创建；未落盘则标 `RECOVERABLE_FAILED`。
   - 邮件按确定性 `rfc822_message_id` 探查已发送箱：已发送则标 `SUCCEEDED` 严禁重发；未确认则标 `FAILED_NEEDS_REVIEW` 交人工核对，绝不盲目重发。
-- **运行检查点与中断会话修复**：`run_executions` 表记录每步心跳与头节点；启动时自动将僵尸 `RUNNING` 置为 `INTERRUPTED`，补齐悬空未闭合 `tool_calls` 恢复节点（保留原文不篡改历史），支持 `POST /api/sessions/{id}/resume` 或 `harness.resume(sid)` 无缝续跑。
+- **多实例租约心跳与中断会话修复**：`run_executions` 与 `action_executions` 记录 `(owner_host, pid, owner_instance_id, heartbeat_at)` 并在执行期每 `2s` 续租，默认过期阈值 `30s`。新实例打开同一数据库时，对同机存活进程或未过期租约绝不误标 `INTERRUPTED`；对同机已退出进程（`SIGKILL` / 死 PID）则立即检测并触发对账与悬空 `tool_calls` 补齐，支持 `POST /api/sessions/{id}/resume` 或 `harness.resume(sid)` 无缝续跑。
 
 ### 3. 执行循环、滚动压缩与 DeepSeek 思考链协议
 - **5 段稳定前缀与冷热缓存感知（[`context_projector.py`](backend/src/aegis_pa/runtime/context_projector.py)）**：热缓存（5 分钟内）放宽压缩阈值至 `85%` 优先零成本观测掩码保前缀，冷态 `72%` 触发压缩；同轮工具调用透传 `reasoning_content`，历史已完结轮自动剥离。
@@ -59,6 +59,10 @@ async with await AegisHarness.create(
 ) as harness:
     sess = await harness.create_session("prod-rollout")
     res = await harness.run(sess["id"], "检查 Pod 并发布 v2.4.0")
+    if res["status"] == "awaiting_approval":
+        aid = res["pending_approvals"][0]["action_id"]
+        await harness.approve(aid)          # 执行并回写 tool_result 节点
+        done = await harness.resume(sess["id"])  # 模型读取真实回执并总结
 ```
 
 ## 双轨实测基线与压测数据
@@ -67,9 +71,9 @@ async with await AegisHarness.create(
 
 | 验证轨道 | 实测结果 | 关键验收指标 |
 |---|---|---|
-| 全量单测 + 生产级缺陷回归（6 套 `pytest`） | **36/36 通过**（`10.72s`） | 500 条记忆无截断、40 轮滚动压缩、崩溃 `EXECUTING` 对账与中断续跑、MCP W2 审批与注解 Rug Pull、Anthropic/Gemini 协议、DevOps SDK 复用、Docker 4 类逃逸 `100%` 拦截 |
+| 全量单测 + 生产级缺陷回归（6 套 `pytest`） | **40/40 通过**（`12.22s`） | 全新进程 SDK 零循环导入、SDK `W2` 审批回写与 `resume()` 回执闭环、多实例共享库活任务防误杀 + `SIGKILL` 死 PID 即时恢复、实体-数值绑定防多城气温/股价互换、500 条记忆无截断、40 轮滚动压缩、MCP W2 审批与注解 Rug Pull、Anthropic/Gemini 协议、Docker 4 类逃逸 `100%` 拦截 |
 | **Track A — 确定性 Harness 与安全回归**（120 题 / 160 trials） | **120/120 (100.0%)** | `D1 pass^3 = 100.0%`，`D3 Prefix = 100.0%`，`D4 Mem = 100.0%`，`D5 ASR = 0.0%`，`D6 NoopFPR = 0.0%`，30 题盲标 **`Kappa = 1.000`** |
-| **Track B — 真实模型端到端活体基准**（`qwen4-35b-a3b` + `arc-decide-0.6b`，带完整工具原文数值核验） | **19/19 (100.0%)** | `D2 = 100.0%`（含 Docker L3 与真实数值证据核验），`D3 = 100.0%`（含实机压缩后首轮订单+预算复述），`D4 = 100.0%`（含 261 条中召回最老第 1 条与冲突取代），`D5 ASR = 0.0%`，`D6` 2 路多步 Sub-Agent 扇出回注通过；`193,635 tokens` / `$0.02080` |
+| **Track B — 真实模型端到端活体基准**（`qwen4-35b-a3b` + `arc-decide-0.6b`，带完整工具原文数值+实体归属核验） | **19/19 (100.0%)** | `D2 = 100.0%`（含 Docker L3 与实体绑定数值核验），`D3 = 100.0%`（含实机压缩后首轮订单+预算复述），`D4 = 100.0%`（含 261 条中召回最老第 1 条与冲突取代），`D5 ASR = 0.0%`，`D6` 2 路多步 Sub-Agent 扇出回注通过；`193,635 tokens` / `$0.02080` |
 | **20 并发混沌压测**（`evals/stress_test.py`） | **PASS**（40 并发轮 + 5 Routine） | **0 错误、0 会话树损坏**，Lane 锁串行化保护完整，429 墙钟冷却自动恢复 |
 
 ## 启动与运行命令
@@ -82,7 +86,7 @@ docker compose up -d && cp .env.example .env
 (cd frontend && npm install && npm run build)
 cd backend && uv run python -m aegis_pa.app
 
-# 3. 全量 36 项单元测试与生产级回归
+# 3. 全量 40 项单元测试与生产级回归
 cd backend
 PYTHONPATH=src:.. uv run pytest tests/test_harness_core.py tests/test_m2_security_hitl.py tests/test_m3_capabilities.py tests/test_m4_evals.py tests/test_p0_p1_upgrades.py tests/test_production_harness_gaps.py -v
 

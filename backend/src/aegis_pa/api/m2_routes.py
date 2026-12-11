@@ -65,79 +65,35 @@ async def decide_approval(
     request: Request,
 ) -> dict[str, Any]:
     state = request.app.state
-    hitl = state.hitl_manager
-
-    existing = await hitl.get_action(action_id)
-    if existing is None:
+    try:
+        resolved = await state.runtime.resolve_approval(
+            action_id,
+            decision=body.decision,
+            edited_args=body.edited_args,
+            reason=body.reason,
+            auto_resume=False,
+        )
+    except KeyError:
         raise HTTPException(status_code=404, detail="审批单不存在")
 
-    session_id = existing["session_id"]
-    turn_id = existing["turn_id"]
-    tool_call_id = existing.get("tool_call_id") or ""
-    tool_name = existing["tool_name"]
+    updated = resolved["action"]
+    is_replay = bool(resolved["idempotent_replay"])
+    session_id = updated["session_id"]
 
-    if body.decision == "approve":
-        updated = await hitl.approve_and_execute(action_id, edited_args=body.edited_args)
-        is_replay = bool(updated.get("idempotent_replay"))
-        res_obj = updated.get("result") or {}
-        tool_text = str(res_obj.get("content") or "已执行完成。")
-        tool_details = res_obj.get("details") or {}
-    else:
-        updated = await hitl.reject_action(action_id, reason=body.reason or "用户拒绝执行")
-        is_replay = existing["status"] != "PENDING_APPROVAL"
-        tool_text = f"用户已拒绝执行操作 {tool_name}（原因：{body.reason or '用户取消'}）。请向用户确认已取消，不要再重复发起。"
-        tool_details = {"rejected": True, "reason": body.reason or "用户拒绝执行"}
-
-    # Append tool_result node to Session Tree once (skip on idempotent replay)
-    if not is_replay and tool_call_id:
-        sess_meta = await state.tree_store.get_session(session_id)
-        if sess_meta:
-            tr_node = await state.tree_store.append_node(
-                session_id=session_id,
-                parent_id=sess_meta.get("active_head_id"),
-                node_type="tool_result",
-                role="tool",
-                content=tool_text,
-                tool_call_id=tool_call_id,
-                tool_name=tool_name,
-                details=tool_details,
-                provenance="harness_hitl",
-                tainted=bool(updated.get("tainted")),
-                meta={"action_id": action_id, "hitl_decision": body.decision},
-                advance_head=True,
-            )
-            await state.redis_cp.publish_event(
-                session_id,
-                "node_created",
-                {"action_id": action_id, "node": tr_node},
-            )
-
-    await state.redis_cp.publish_event(
-        session_id,
-        "approval_resolved",
-        {"action": updated, "decision": body.decision, "idempotent_replay": is_replay},
-    )
-
-    # Check if all pending W2 approvals in this turn are now resolved -> auto resume loop
+    # Check if all pending W2 approvals in this turn are now resolved -> auto resume loop in background
     resumed = False
-    if body.auto_resume and not is_replay:
-        still_pending = [
-            a
-            for a in await hitl.list_actions(session_id=session_id, status="PENDING_APPROVAL")
-            if a["turn_id"] == turn_id
-        ]
-        if not still_pending:
-            resumed = True
+    if body.auto_resume and not is_replay and resolved["pending_remaining"] == 0:
+        resumed = True
 
-            async def _bg_resume() -> None:
-                try:
-                    await state.runtime.resume_after_approvals(session_id)
-                except Exception as exc:
-                    logger.exception("Auto-resume after approval failed: %s", exc)
+        async def _bg_resume() -> None:
+            try:
+                await state.runtime.resume_after_approvals(session_id)
+            except Exception as exc:
+                logger.exception("Auto-resume after approval failed: %s", exc)
 
-            task = asyncio.create_task(_bg_resume())
-            state.background_tasks.add(task)
-            task.add_done_callback(state.background_tasks.discard)
+        task = asyncio.create_task(_bg_resume())
+        state.background_tasks.add(task)
+        task.add_done_callback(state.background_tasks.discard)
 
     return {"action": updated, "idempotent_replay": is_replay, "resumed": resumed}
 

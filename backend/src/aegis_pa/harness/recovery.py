@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import errno
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+import os
+import socket
+import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import select
@@ -14,19 +18,37 @@ from aegis_pa.runtime.tools import ToolRegistry
 
 logger = logging.getLogger(__name__)
 
+# Safe multi-instance lease TTL: active runs/actions renew heartbeats every 2s.
+# A peer instance opening the same DB will NEVER mark a live run/action interrupted!
+DEFAULT_STALE_AFTER_SECONDS = 30.0
+
+
+def _pid_is_alive(pid: int) -> bool:
+    """Return True if a local OS process with `pid` currently exists."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # Process exists, owned by another UID
+        return True
+    except OSError as exc:
+        return exc.errno == errno.EPERM
+
 
 class CrashRecoveryManager:
-    """Durable crash-recovery & outbox reconciliation engine.
+    """Multi-instance safe crash-recovery & outbox reconciliation engine.
 
-    Solves two real production failure modes:
-    1. Stuck `EXECUTING` W2 actions (process crashed AFTER calling external API, BEFORE DB writeback):
-       Probes each tool's deterministic `reconcile_handler` (e.g. Google Calendar event_id / Gmail rfc822msgid).
-       - CONFIRMED_EXECUTED -> transitions atomically to SUCCEEDED and restores undo_ref (zero duplicate side-effect).
-       - CONFIRMED_ABSENT on reversible/idempotent tool -> transitions to RECOVERABLE_FAILED (safe to re-approve).
-       - CONFIRMED_ABSENT / UNKNOWN on irreversible W2 (e.g. email_send) -> FAILED_NEEDS_REVIEW (never blind-resends).
-    2. Interrupted in-flight runs (`run_executions.status == RUNNING` from dead process):
-       Marks run INTERRUPTED, inspects active session branch for dangling unanswered tool_calls, and appends
-       explicit `crash_recovery` tool_result closure nodes so the session tree is immediately resumable without API 400.
+    Liveness guarantee (prevents Instance B from killing live runs of Instance A on a shared DB):
+    - Every active run and EXECUTING action records (owner_host, owner_pid, owner_instance_id, heartbeat_at)
+      and renews heartbeat_at every 2.0s via a background async lease task.
+    - Recovery triggers ONLY when:
+        1. Same host + foreign PID that is PROVABLY DEAD (`_pid_is_alive(pid) is False`), OR
+        2. Heartbeat lease has expired (`age > stale_after_seconds`, default 30s) and is not owned by this instance, OR
+        3. Explicit `force_stale=True` admin override.
     """
 
     def __init__(
@@ -35,13 +57,109 @@ class CrashRecoveryManager:
         db: DatabaseManager,
         tree_store: SessionTreeStore,
         tool_registry: ToolRegistry,
+        instance_id: str | None = None,
     ) -> None:
         self.db = db
         self.tree_store = tree_store
         self.tool_registry = tool_registry
+        self.owner_host = socket.gethostname()
+        self.instance_id = instance_id or f"{self.owner_host}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
-    async def reconcile_stuck_actions(self, *, stale_after_seconds: float = 0.0) -> list[dict[str, Any]]:
-        cutoff = datetime.now(timezone.utc) - timedelta(seconds=max(0.0, stale_after_seconds))
+    def _should_recover(
+        self,
+        *,
+        owner_host: str,
+        owner_pid: int,
+        owner_instance_id: str,
+        heartbeat_at: datetime | None,
+        stale_after_seconds: float,
+        force_stale: bool,
+    ) -> tuple[bool, str]:
+        if force_stale:
+            return True, "forced_stale_override"
+
+        # Never touch records actively owned by this exact harness instance
+        if owner_instance_id and owner_instance_id == self.instance_id:
+            return False, "owned_by_self"
+
+        now_utc = datetime.now(timezone.utc)
+        hb_age: float | None = None
+        if heartbeat_at is not None:
+            hb_utc = heartbeat_at if heartbeat_at.tzinfo else heartbeat_at.replace(tzinfo=timezone.utc)
+            hb_age = max(0.0, (now_utc - hb_utc).total_seconds())
+
+        # Same-host PID liveness check:
+        # - If sibling PID is provably dead -> instant recovery (even before 30s lease expiry!)
+        # - If sibling PID is alive AND heartbeat is fresh -> DO NOT TOUCH!
+        if owner_host and owner_host == self.owner_host and owner_pid > 0:
+            if owner_pid != os.getpid() and not _pid_is_alive(owner_pid):
+                return True, f"owner_pid_dead:{owner_pid}"
+            # Owner PID is alive on this host (either same process or sibling live process)
+            if hb_age is not None and hb_age <= max(1.0, stale_after_seconds):
+                return False, f"owner_pid_alive_fresh_hb:{owner_pid}({hb_age:.1f}s)"
+            if hb_age is None:
+                return False, f"owner_pid_alive_no_hb:{owner_pid}"
+            return True, f"owner_hb_expired:{hb_age:.1f}s"
+
+        # Legacy record (no host/pid recorded) or remote host: rely strictly on heartbeat lease expiry
+        if hb_age is not None:
+            if stale_after_seconds > 0 and hb_age > stale_after_seconds:
+                return True, f"remote_hb_expired:{hb_age:.1f}s"
+            return False, f"remote_hb_fresh:{hb_age:.1f}s"
+        return False, "unknown_owner_fresh"
+
+    async def _ensure_reconciled_tool_result_node(
+        self,
+        *,
+        session_id: str,
+        tool_call_id: str,
+        tool_name: str,
+        action_id: str,
+        content: str,
+        details: dict[str, Any],
+        tainted: bool,
+    ) -> bool:
+        """Idempotently append a tool_result node if tool_call_id is still unanswered on the active branch."""
+        if not tool_call_id:
+            return False
+        try:
+            path = await self.tree_store.get_branch_path(session_id)
+            if any(n.get("role") == "tool" and n.get("tool_call_id") == tool_call_id for n in path):
+                return False
+            if not any(
+                n.get("role") == "assistant"
+                and any(str(tc.get("id", "")) == tool_call_id for tc in (n.get("tool_calls") or []))
+                for n in path
+            ):
+                return False
+            sess_meta = await self.tree_store.get_session(session_id)
+            if not sess_meta:
+                return False
+            await self.tree_store.append_node(
+                session_id=session_id,
+                parent_id=sess_meta.get("active_head_id"),
+                node_type="tool_result",
+                role="tool",
+                content=content,
+                tool_call_id=tool_call_id,
+                tool_name=tool_name,
+                details=details,
+                provenance="crash_recovery",
+                tainted=tainted,
+                meta={"action_id": action_id, "reconciled": True},
+                advance_head=True,
+            )
+            return True
+        except Exception as exc:
+            logger.debug("Reconciled tool_result writeback skipped for %s: %s", action_id, exc)
+            return False
+
+    async def reconcile_stuck_actions(
+        self,
+        *,
+        stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
+        force_stale: bool = False,
+    ) -> list[dict[str, Any]]:
         async with self.db.session() as sess:
             rows = (
                 await sess.execute(
@@ -51,11 +169,16 @@ class CrashRecoveryManager:
 
         reconciled: list[dict[str, Any]] = []
         for rec in rows:
-            upd = rec.updated_at
-            if upd is not None:
-                upd_utc = upd if upd.tzinfo else upd.replace(tzinfo=timezone.utc)
-                if stale_after_seconds > 0 and upd_utc > cutoff:
-                    continue
+            eligible, reason = self._should_recover(
+                owner_host=rec.owner_host or "",
+                owner_pid=int(rec.owner_pid or 0),
+                owner_instance_id=rec.owner_instance_id or "",
+                heartbeat_at=rec.heartbeat_at or rec.updated_at,
+                stale_after_seconds=stale_after_seconds,
+                force_stale=force_stale,
+            )
+            if not eligible:
+                continue
 
             args = json.loads(rec.args_json or "{}")
             spec = self.tool_registry.get_spec(rec.tool_name)
@@ -85,8 +208,6 @@ class CrashRecoveryManager:
                 }
                 undo_ref = None
             else:
-                # Fail-safe for irreversible W2 actions (like email_send) or unknown upstream state:
-                # NEVER auto-resend blindly; surface explicitly as FAILED_NEEDS_REVIEW!
                 new_status = "FAILED_NEEDS_REVIEW"
                 result_payload = {
                     "ok": False,
@@ -105,20 +226,35 @@ class CrashRecoveryManager:
                     target.updated_at = datetime.now(timezone.utc)
                     await sess.flush()
 
+            await self._ensure_reconciled_tool_result_node(
+                session_id=rec.session_id,
+                tool_call_id=rec.tool_call_id or "",
+                tool_name=rec.tool_name,
+                action_id=rec.action_id,
+                content=str(result_payload["content"]),
+                details=result_payload.get("details") or {},
+                tainted=bool(rec.tainted),
+            )
+
             entry = {
                 "action_id": rec.action_id,
                 "tool_name": rec.tool_name,
                 "probe_state": state,
                 "new_status": new_status,
                 "has_undo_ref": undo_ref is not None,
+                "recovery_reason": reason,
             }
-            logger.info("Crash recovery reconciled stuck action %s -> %s (%s)", rec.action_id, new_status, state)
+            logger.info("Crash recovery reconciled stuck action %s -> %s (%s, %s)", rec.action_id, new_status, state, reason)
             reconciled.append(entry)
 
         return reconciled
 
-    async def repair_interrupted_runs(self, *, stale_after_seconds: float = 0.0) -> list[dict[str, Any]]:
-        cutoff = datetime.now(timezone.utc) - timedelta(seconds=max(0.0, stale_after_seconds))
+    async def repair_interrupted_runs(
+        self,
+        *,
+        stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
+        force_stale: bool = False,
+    ) -> list[dict[str, Any]]:
         async with self.db.session() as sess:
             runs = (
                 await sess.execute(
@@ -128,14 +264,18 @@ class CrashRecoveryManager:
 
         repaired_runs: list[dict[str, Any]] = []
         for r in runs:
-            hb = r.heartbeat_at
-            if hb is not None:
-                hb_utc = hb if hb.tzinfo else hb.replace(tzinfo=timezone.utc)
-                if stale_after_seconds > 0 and hb_utc > cutoff:
-                    continue
+            eligible, reason = self._should_recover(
+                owner_host=r.owner_host or "",
+                owner_pid=int(r.pid or 0),
+                owner_instance_id=r.owner_instance_id or "",
+                heartbeat_at=r.heartbeat_at or r.started_at,
+                stale_after_seconds=stale_after_seconds,
+                force_stale=force_stale,
+            )
+            if not eligible:
+                continue
 
             repaired_tool_ids: list[str] = []
-            # Check active branch of this session for dangling unanswered tool_calls (excluding pending HITL approvals)
             try:
                 path = await self.tree_store.get_branch_path(r.session_id)
                 seen_tcs: list[tuple[str, str]] = []
@@ -147,7 +287,6 @@ class CrashRecoveryManager:
                     elif node.get("role") == "tool" and node.get("tool_call_id"):
                         answered_tcs.add(str(node["tool_call_id"]))
 
-                # Don't close tool calls that legitimately have PENDING_APPROVAL records waiting for user!
                 async with self.db.session() as sess:
                     pending_rows = (
                         await sess.execute(
@@ -187,7 +326,7 @@ class CrashRecoveryManager:
                 rec = await sess.get(RunExecutionRecord, r.run_id)
                 if rec is not None and rec.status == "RUNNING":
                     rec.status = "INTERRUPTED"
-                    rec.error_text = "Process exited before run completion; repaired on startup."
+                    rec.error_text = f"Process exited before run completion ({reason}); repaired on startup."
                     rec.finished_at = datetime.now(timezone.utc)
                     await sess.flush()
 
@@ -195,14 +334,24 @@ class CrashRecoveryManager:
                 {
                     "run_id": r.run_id,
                     "session_id": r.session_id,
+                    "recovery_reason": reason,
                     "repaired_dangling_tool_calls": repaired_tool_ids,
                 }
             )
         return repaired_runs
 
-    async def run_startup_recovery(self, *, stale_after_seconds: float = 0.0) -> dict[str, Any]:
-        actions = await self.reconcile_stuck_actions(stale_after_seconds=stale_after_seconds)
-        runs = await self.repair_interrupted_runs(stale_after_seconds=stale_after_seconds)
+    async def run_startup_recovery(
+        self,
+        *,
+        stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
+        force_stale: bool = False,
+    ) -> dict[str, Any]:
+        actions = await self.reconcile_stuck_actions(
+            stale_after_seconds=stale_after_seconds, force_stale=force_stale
+        )
+        runs = await self.repair_interrupted_runs(
+            stale_after_seconds=stale_after_seconds, force_stale=force_stale
+        )
         return {
             "reconciled_actions": actions,
             "repaired_runs": runs,

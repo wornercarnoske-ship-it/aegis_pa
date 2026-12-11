@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import os
+import socket
+import uuid
 from pathlib import Path
 from typing import Any
 
 from aegis_pa.config import Settings
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.harness.hitl import HITLApprovalManager
-from aegis_pa.harness.recovery import CrashRecoveryManager
+from aegis_pa.harness.recovery import DEFAULT_STALE_AFTER_SECONDS, CrashRecoveryManager
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.providers import BaseLLMProvider, ProviderRegistry
 from aegis_pa.llm.router import LLMRouter
@@ -75,6 +78,8 @@ class AegisHarness:
         hooks: list[HarnessHook] | None = None,
         custom_providers: list[BaseLLMProvider] | None = None,
         run_recovery_on_start: bool = True,
+        stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
+        instance_id: str | None = None,
         plugin_extras: dict[str, Any] | None = None,
     ) -> AegisHarness:
         ws = workspace_dir.resolve()
@@ -127,8 +132,11 @@ class AegisHarness:
             plugin_registry.register(p)
         plugin_registry.apply_all(ctx)
 
-        hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry)
-        recovery_manager = CrashRecoveryManager(db=db, tree_store=tree_store, tool_registry=tool_registry)
+        inst_id = instance_id or f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry, instance_id=inst_id)
+        recovery_manager = CrashRecoveryManager(
+            db=db, tree_store=tree_store, tool_registry=tool_registry, instance_id=inst_id
+        )
         compactor = StructuredCompactor(tree_store=tree_store, llm_router=llm_router)
         runtime = AgentRuntime(
             settings=cfg,
@@ -140,6 +148,7 @@ class AegisHarness:
             hitl_manager=hitl_manager,
             hooks=hook_registry,
             compactor=compactor,
+            instance_id=inst_id,
         )
 
         inst = cls(
@@ -158,7 +167,7 @@ class AegisHarness:
             runtime=runtime,
         )
         if run_recovery_on_start:
-            await recovery_manager.run_startup_recovery()
+            await recovery_manager.run_startup_recovery(stale_after_seconds=stale_after_seconds)
         return inst
 
     def register_tool(self, spec: ToolSpec) -> None:
@@ -173,20 +182,66 @@ class AegisHarness:
     async def run(self, session_id: str, user_message: str, **kwargs: Any) -> dict[str, Any]:
         return await self.runtime.run_turn(session_id=session_id, user_message=user_message, **kwargs)
 
-    async def approve(self, action_id: str, *, edited_args: dict[str, Any] | None = None) -> dict[str, Any]:
-        return await self.hitl_manager.approve_and_execute(action_id, edited_args=edited_args)
+    async def approve(
+        self,
+        action_id: str,
+        *,
+        edited_args: dict[str, Any] | None = None,
+        auto_resume: bool = False,
+    ) -> dict[str, Any]:
+        """Approve a pending W2 action, execute it idempotently, and write its tool_result into SessionTreeStore."""
+        res = await self.runtime.resolve_approval(
+            action_id,
+            decision="approve",
+            edited_args=edited_args,
+            auto_resume=auto_resume,
+        )
+        out = dict(res["action"])
+        out["idempotent_replay"] = res["idempotent_replay"]
+        out["tool_result_node"] = res["tool_result_node"]
+        out["pending_remaining"] = res["pending_remaining"]
+        if res["resumed_run"] is not None:
+            out["resumed_run"] = res["resumed_run"]
+        return out
 
-    async def reject(self, action_id: str, reason: str = "Rejected") -> dict[str, Any]:
-        return await self.hitl_manager.reject_action(action_id, reason=reason)
+    async def reject(
+        self,
+        action_id: str,
+        reason: str = "Rejected",
+        *,
+        auto_resume: bool = False,
+    ) -> dict[str, Any]:
+        """Reject a pending W2 action and write the rejection tool_result into SessionTreeStore."""
+        res = await self.runtime.resolve_approval(
+            action_id,
+            decision="reject",
+            reason=reason,
+            auto_resume=auto_resume,
+        )
+        out = dict(res["action"])
+        out["idempotent_replay"] = res["idempotent_replay"]
+        out["tool_result_node"] = res["tool_result_node"]
+        out["pending_remaining"] = res["pending_remaining"]
+        if res["resumed_run"] is not None:
+            out["resumed_run"] = res["resumed_run"]
+        return out
 
     async def undo(self, action_id: str) -> dict[str, Any]:
         return await self.hitl_manager.undo_action(action_id)
 
     async def resume(self, session_id: str) -> dict[str, Any]:
-        return await self.runtime.resume_interrupted_run(session_id)
+        return await self.runtime.resume_after_approvals(session_id)
 
-    async def reconcile(self, *, stale_after_seconds: float = 0.0) -> dict[str, Any]:
-        return await self.recovery_manager.run_startup_recovery(stale_after_seconds=stale_after_seconds)
+    async def reconcile(
+        self,
+        *,
+        stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
+        force_stale: bool = False,
+    ) -> dict[str, Any]:
+        return await self.recovery_manager.run_startup_recovery(
+            stale_after_seconds=stale_after_seconds,
+            force_stale=force_stale,
+        )
 
     async def close(self) -> None:
         if self._owns_router:

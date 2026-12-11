@@ -4,12 +4,15 @@ import asyncio
 import json
 import logging
 import os
+import socket
 import time
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
+
+from sqlalchemy import update
 
 from aegis_pa.config import Settings
 from aegis_pa.db.models import RunExecutionRecord
@@ -71,6 +74,7 @@ class AgentRuntime:
         google_oauth: GoogleOAuthManager | None = None,
         hooks: HookRegistry | None = None,
         compactor: StructuredCompactor | None = None,
+        instance_id: str | None = None,
     ) -> None:
         self.settings = settings
         self.tree_store = tree_store
@@ -82,6 +86,8 @@ class AgentRuntime:
         self.google_oauth = google_oauth
         self.hooks = hooks or create_default_hook_registry()
         self.compactor = compactor or StructuredCompactor(tree_store=tree_store, llm_router=llm_router)
+        self.owner_host = socket.gethostname()
+        self.instance_id = instance_id or f"{self.owner_host}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self._active_runs: dict[str, ActiveRunController] = {}
 
     def get_active_run(self, session_id: str) -> ActiveRunController | None:
@@ -162,6 +168,106 @@ class AgentRuntime:
         """Resume an interrupted session cleanly from its repaired checkpoint head node."""
         return await self.run_turn(session_id=session_id, user_message=None)
 
+    async def resolve_approval(
+        self,
+        action_id: str,
+        *,
+        decision: str = "approve",
+        edited_args: dict[str, Any] | None = None,
+        reason: str = "",
+        auto_resume: bool = False,
+    ) -> dict[str, Any]:
+        """Resolve a pending HITL approval and persist its tool_result node into SessionTreeStore.
+
+        Single source of truth shared by both Web API routes and standalone AegisHarness SDK,
+        guaranteeing `approve()` + `resume()` delivers real tool execution receipts identically.
+        """
+        if self.hitl_manager is None:
+            raise RuntimeError("HITLApprovalManager is not configured on this runtime")
+
+        existing = await self.hitl_manager.get_action(action_id)
+        if existing is None:
+            raise KeyError(f"Action not found: {action_id}")
+
+        session_id = existing["session_id"]
+        turn_id = existing["turn_id"]
+        tool_call_id = existing.get("tool_call_id") or ""
+        tool_name = existing["tool_name"]
+
+        if decision == "approve":
+            updated = await self.hitl_manager.approve_and_execute(action_id, edited_args=edited_args)
+            is_replay = bool(updated.get("idempotent_replay"))
+            res_obj = updated.get("result") or {}
+            tool_text = str(res_obj.get("content") or "已执行完成。")
+            tool_details = res_obj.get("details") or {}
+        elif decision == "reject":
+            reject_reason = reason or "用户拒绝执行"
+            updated = await self.hitl_manager.reject_action(action_id, reason=reject_reason)
+            is_replay = existing["status"] != "PENDING_APPROVAL"
+            tool_text = (
+                f"用户已拒绝执行操作 {tool_name}（原因：{reject_reason}）。"
+                "请向用户确认已取消，不要再重复发起。"
+            )
+            tool_details = {"rejected": True, "reason": reject_reason}
+        else:
+            raise ValueError(f"Unsupported HITL decision: {decision}")
+
+        # Idempotently append tool_result node once for the winning transition (SDK & Web parity)
+        tool_result_node: dict[str, Any] | None = None
+        if not is_replay and tool_call_id:
+            branch_path = await self.tree_store.get_branch_path(session_id)
+            already_written = any(
+                n.get("role") == "tool" and n.get("tool_call_id") == tool_call_id
+                for n in branch_path
+            )
+            if not already_written:
+                sess_meta = await self.tree_store.get_session(session_id)
+                if sess_meta:
+                    tool_result_node = await self.tree_store.append_node(
+                        session_id=session_id,
+                        parent_id=sess_meta.get("active_head_id"),
+                        node_type="tool_result",
+                        role="tool",
+                        content=tool_text,
+                        tool_call_id=tool_call_id,
+                        tool_name=tool_name,
+                        details=tool_details,
+                        provenance="harness_hitl",
+                        tainted=bool(updated.get("tainted")),
+                        meta={"action_id": action_id, "hitl_decision": decision},
+                        advance_head=True,
+                    )
+                    await self.redis_cp.publish_event(
+                        session_id,
+                        "node_created",
+                        {"action_id": action_id, "node": tool_result_node},
+                    )
+
+        await self.redis_cp.publish_event(
+            session_id,
+            "approval_resolved",
+            {"action": updated, "decision": decision, "idempotent_replay": is_replay},
+        )
+
+        still_pending = [
+            a
+            for a in await self.hitl_manager.list_actions(session_id=session_id, status="PENDING_APPROVAL")
+            if a["turn_id"] == turn_id
+        ]
+        pending_remaining = len(still_pending)
+
+        resumed_run: dict[str, Any] | None = None
+        if auto_resume and not is_replay and pending_remaining == 0:
+            resumed_run = await self.resume_after_approvals(session_id)
+
+        return {
+            "action": updated,
+            "idempotent_replay": is_replay,
+            "tool_result_node": tool_result_node,
+            "pending_remaining": pending_remaining,
+            "resumed_run": resumed_run,
+        }
+
     async def _checkpoint_run(
         self,
         *,
@@ -184,7 +290,9 @@ class AgentRuntime:
                         status=status,
                         step=step,
                         head_node_id=head_node_id,
+                        owner_host=self.owner_host,
                         pid=os.getpid(),
+                        owner_instance_id=self.instance_id,
                         error_text=error_text[:500],
                         heartbeat_at=now_utc,
                         finished_at=now_utc if finished else None,
@@ -194,6 +302,9 @@ class AgentRuntime:
                     rec.status = status
                     rec.step = step
                     rec.head_node_id = head_node_id
+                    rec.owner_host = self.owner_host
+                    rec.pid = os.getpid()
+                    rec.owner_instance_id = self.instance_id
                     rec.heartbeat_at = now_utc
                     if error_text:
                         rec.error_text = error_text[:500]
@@ -260,6 +371,25 @@ class AgentRuntime:
             step=0,
             head_node_id=current_head,
         )
+
+        # Renew run lease heartbeat every 2.0s so peer instances on a shared DB never interrupt live turns
+        async def _run_heartbeat() -> None:
+            while True:
+                await asyncio.sleep(2.0)
+                try:
+                    async with self.tree_store.db.session() as hs:
+                        await hs.execute(
+                            update(RunExecutionRecord)
+                            .where(
+                                RunExecutionRecord.run_id == run_id,
+                                RunExecutionRecord.status == "RUNNING",
+                            )
+                            .values(heartbeat_at=datetime.now(timezone.utc))
+                        )
+                except Exception:
+                    return
+
+        hb_task = asyncio.create_task(_run_heartbeat())
 
         # Outer loop: process initial message (or None when resuming after HITL) + follow-ups
         outer_queue: list[str | None] = [initial_message]
@@ -925,19 +1055,6 @@ class AgentRuntime:
                 error_text=str(exc),
                 finished=True,
             )
-            final_cp_status = (
-                "AWAITING_APPROVAL"
-                if final_status == "awaiting_approval"
-                else ("CANCELLED" if final_status == "cancelled" else "COMPLETED")
-            )
-            await self._checkpoint_run(
-                run_id=run_id,
-                session_id=session_id,
-                status=final_cp_status,
-                step=0,
-                head_node_id=current_head,
-                finished=True,
-            )
 
             METRIC_RUNS_TOTAL.labels(
                 status="error",
@@ -949,6 +1066,9 @@ class AgentRuntime:
                 {"run_id": run_id, "error": str(exc)},
             )
             raise
+        finally:
+            hb_task.cancel()
+            await asyncio.gather(hb_task, return_exceptions=True)
 
     @staticmethod
     def _drain_steering(controller: ActiveRunController) -> list[str]:

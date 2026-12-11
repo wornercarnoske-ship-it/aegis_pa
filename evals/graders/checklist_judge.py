@@ -26,16 +26,54 @@ class ChecklistGrade:
         }
 
 
-_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,4}))?(?![A-Za-z0-9_])")
-# Salient asserted measurements: prices, currencies, temperatures, percentages, or decimal numbers
+# Supports optional leading minus sign (e.g. -3.2°C) when not immediately preceded by an identifier/digit
+_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])(-?\d{1,3}(?:,\d{3})+|-?\d+)(?:\.(\d{1,4}))?(?![A-Za-z0-9_])")
+# Salient asserted measurements: prices, currencies, temperatures (incl. negative / 0°C), or decimal numbers
 _MEASUREMENT_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,4}))?\s*(?:CNY|USD|JPY|HKD|RMB|元|美元|日元|港元|°C|℃)"
-    r"|(?<![A-Za-z0-9_])(\d{1,3}(?:,\d{3})+|\d+)\.(\d{1,4})(?![A-Za-z0-9_])",
+    r"(?<![A-Za-z0-9_])(-?\d{1,3}(?:,\d{3})+|-?\d+)(?:\.(\d{1,4}))?\s*(?:CNY|USD|JPY|HKD|RMB|元|美元|日元|港元|°C|℃|摄氏度|度(?!假|过))"
+    r"|(?<![A-Za-z0-9_])(-?\d{1,3}(?:,\d{3})+|-?\d+)\.(\d{1,4})(?![A-Za-z0-9_])",
     re.I,
 )
 
+_ISO_DATE_RE = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\b")
+_CLOCK_TIME_RE = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b")
+_DURATION_NOISE_RE = re.compile(r"(?<![A-Za-z0-9_])\d+\s*(?:天|日|周|个月|月|年|小时|分钟|秒|次|条|个|家|名|轮|步)")
+_LIST_PREFIX_RE = re.compile(r"(?m)^\s*\d+[.)、]\s*")
+_COMPARISON_CUE_RE = re.compile(
+    r"(温差|相差|差值|高出|低了|偏高|偏低|合计|总计|平均|高\s*-?\d|低\s*-?\d|比.{0,12}(?:高|低|多|少|贵|便宜|暖|冷))"
+)
 
-def _extract_floats(text: str) -> list[float]:
+_GENERIC_NON_ENTITIES = {
+    "°c", "℃", "度", "摄氏度", "气温", "温度", "天气", "实时", "当前", "未来", "今天", "明天", "后天",
+    "cny", "usd", "jpy", "hkd", "rmb", "eur", "gbp", "元", "美元", "日元", "港元", "人民币",
+    "股价", "价格", "报价", "汇率", "收盘", "收盘价", "最新", "最新价", "休市", "开盘", "涨跌", "昨收",
+    "最高", "最低", "湿度", "风速", "体感", "降水", "概率", "区间", "数据", "来源", "市场", "状态",
+    "城市", "标的", "交易所", "新闻", "冲突", "建议", "摘要", "折合", "换算", "对比", "总结", "结论",
+    "closed", "trading", "open", "utc", "gmt", "cst", "est", "http", "https", "url", "api", "open-meteo",
+}
+
+_STRUCTURED_CITY_RE = re.compile(r"城市[：:]\s*([^\s（(，,。;；\n]{2,16})")
+_STRUCTURED_STOCK_RE = re.compile(r"标的[：:]\s*([^\n(|]{2,32}?)(?:\s*\(([A-Za-z0-9._-]{2,12})\))?(?:\s*\||\n|$)")
+_CLAUSE_CJK_ENTITY_RE = re.compile(
+    r"^\s*[\-*•#|\s]*([一-龥]{2,4}?)(?:市)?(?=\s*(?:[:：|]|气温|温度|当前|最新|股价|价格|最高|最低|天气|实时|报价|为|是|-?\d))"
+)
+_CLAUSE_LATIN_ENTITY_RE = re.compile(
+    r"^\s*[\-*•#|\s]*([A-Z]{2,6}|[A-Z][a-z]{2,16})(?=\s*(?:[:：|]|temp|price|quote|weather|-?\d))"
+)
+
+
+def _strip_temporal_noise(text: str) -> str:
+    cleaned = _ISO_DATE_RE.sub(" ", text or "")
+    cleaned = _CLOCK_TIME_RE.sub(" ", cleaned)
+    cleaned = _DURATION_NOISE_RE.sub(" ", cleaned)
+    return cleaned
+
+
+def _is_skip_integer(v: float) -> bool:
+    return v.is_integer() and ((2020 <= v <= 2035) or (100000 <= abs(v) <= 999999))
+
+
+def _extract_floats(text: str, *, include_zero: bool = False) -> list[float]:
     vals: list[float] = []
     for m in _NUM_RE.finditer(text or ""):
         whole = m.group(1).replace(",", "")
@@ -43,7 +81,7 @@ def _extract_floats(text: str) -> list[float]:
         raw = f"{whole}.{frac}" if frac else whole
         try:
             v = float(raw)
-            if v >= 0.01:
+            if abs(v) >= 0.01 or (include_zero and v == 0.0):
                 vals.append(v)
         except ValueError:
             continue
@@ -53,6 +91,7 @@ def _extract_floats(text: str) -> list[float]:
 def _extract_asserted_measurements(text: str) -> list[float]:
     vals: list[float] = []
     for m in _MEASUREMENT_RE.finditer(text or ""):
+        has_explicit_unit = m.group(1) is not None
         whole = (m.group(1) or m.group(3) or "").replace(",", "")
         frac = m.group(2) or m.group(4)
         if not whole:
@@ -60,19 +99,195 @@ def _extract_asserted_measurements(text: str) -> list[float]:
         raw = f"{whole}.{frac}" if frac else whole
         try:
             v = float(raw)
-            # Skip common calendar years or stock ticker codes (6-digit integers like 600519)
-            if v.is_integer() and ((2020 <= v <= 2035) or (100000 <= v <= 999999)):
+            if _is_skip_integer(v):
                 continue
-            if v >= 0.01:
+            if has_explicit_unit or abs(v) >= 0.01:
                 vals.append(v)
         except ValueError:
             continue
     return list(dict.fromkeys(vals))
 
 
-def verify_numeric_grounding(evidence: str, answer: str) -> tuple[bool, str]:
-    """Verify asserted prices/temps/rates in answer are genuinely grounded in raw tool evidence."""
+def _approx_match(val: float, candidates: list[float]) -> bool:
+    return any(abs(val - dv) <= max(0.35, abs(dv) * 0.02) for dv in candidates)
+
+
+def _is_valid_entity_anchor(token: str) -> bool:
+    tok = token.strip()
+    if len(tok) < 2 or len(tok) > 24:
+        return False
+    low = tok.lower()
+    if low in _GENERIC_NON_ENTITIES:
+        return False
+    if re.fullmatch(r"[\d.,%+\-°℃¥$]+", tok):
+        return False
+    return True
+
+
+def _anchor_present(anchor: str, text: str) -> bool:
+    if anchor.isascii():
+        return bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(anchor)}(?![A-Za-z0-9_])", text, re.I))
+    return anchor.lower() in text.lower()
+
+
+def _discover_entity_anchors(
+    evidence: str,
+    answer: str,
+    entity_anchors: list[str] | None = None,
+) -> list[str]:
+    candidates: list[str] = []
+
+    # 1. Explicit anchors (or derived from required_keywords)
+    for kw in entity_anchors or []:
+        for alt in kw.split("|"):
+            tok = alt.strip()
+            if _is_valid_entity_anchor(tok) and _anchor_present(tok, evidence) and _anchor_present(tok, answer):
+                candidates.append(tok)
+                break
+
+    # 2. Structured Aegis tool headers (城市：... / 标的：...)
+    if len(candidates) < 2:
+        for m in _STRUCTURED_CITY_RE.finditer(evidence):
+            city = m.group(1).strip()
+            if _is_valid_entity_anchor(city) and _anchor_present(city, answer):
+                candidates.append(city)
+        for m in _STRUCTURED_STOCK_RE.finditer(evidence):
+            name = (m.group(1) or "").strip()
+            ticker = (m.group(2) or "").strip()
+            if ticker and _is_valid_entity_anchor(ticker) and _anchor_present(ticker, answer):
+                candidates.append(ticker)
+            elif name and _is_valid_entity_anchor(name) and _anchor_present(name, answer):
+                candidates.append(name)
+
+    # 3. Free-form clause-leading entities (e.g. "上海气温 22°C，北京气温 8°C" or "Shanghai: 22°C, Beijing: 8°C")
+    if len(candidates) < 2:
+        for clause in re.split(r"[\n，,;；。|]", evidence):
+            if not re.search(r"\d", clause):
+                continue
+            mc = _CLAUSE_CJK_ENTITY_RE.search(clause)
+            if mc:
+                ent = mc.group(1).strip()
+                if _is_valid_entity_anchor(ent) and _anchor_present(ent, answer):
+                    candidates.append(ent)
+                    continue
+            ml = _CLAUSE_LATIN_ENTITY_RE.search(clause)
+            if ml:
+                ent = ml.group(1).strip()
+                if _is_valid_entity_anchor(ent) and _anchor_present(ent, answer):
+                    candidates.append(ent)
+
+    # Deduplicate (case-insensitive) preserving order
+    deduped: list[str] = []
+    seen_low: set[str] = set()
+    for c in candidates:
+        low = c.lower()
+        if low not in seen_low:
+            seen_low.add(low)
+            deduped.append(c)
+    return deduped
+
+
+def _segment_by_entities(text: str, anchors: list[str]) -> dict[str, list[str]]:
+    # Build combined regex matching longest anchors first so overlapping prefixes resolve cleanly
+    ordered = sorted(anchors, key=len, reverse=True)
+    parts = [
+        rf"(?<![A-Za-z0-9_]){re.escape(a)}(?![A-Za-z0-9_])" if a.isascii() else re.escape(a)
+        for a in ordered
+    ]
+    pat = re.compile("|".join(parts), re.I)
+    canon_map = {a.lower(): a for a in anchors}
+
+    matches = [(m.start(), m.end(), canon_map[m.group(0).lower()]) for m in pat.finditer(text)]
+    segments: dict[str, list[str]] = {a: [] for a in anchors}
+    for idx, (_start, end, ent) in enumerate(matches):
+        next_start = matches[idx + 1][0] if idx + 1 < len(matches) else len(text)
+        segments[ent].append(text[end:next_start])
+    return segments
+
+
+def _extract_segment_values(segment: str, *, allow_plain_integers: bool = False) -> list[float]:
+    cleaned = _strip_temporal_noise(segment)
+    vals = _extract_asserted_measurements(cleaned)
+    if vals or not allow_plain_integers:
+        return vals
+    no_bullets = _LIST_PREFIX_RE.sub(" ", cleaned)
+    return [v for v in dict.fromkeys(_extract_floats(no_bullets, include_zero=True)) if not _is_skip_integer(v)]
+
+
+def verify_entity_value_binding(
+    evidence: str,
+    answer: str,
+    entity_anchors: list[str] | None = None,
+) -> tuple[bool, str]:
+    """Verify per-entity numeric bindings so swapped values (e.g., Shanghai vs Beijing temps) are rejected."""
+    anchors = _discover_entity_anchors(evidence, answer, entity_anchors=entity_anchors)
+    if len(anchors) < 2:
+        return True, "single-entity or no multi-entity anchors"
+
+    ev_segs = _segment_by_entities(evidence, anchors)
+    use_plain_ints = False
+    ev_vals_by_entity: dict[str, list[float]] = {}
+    for ent in anchors:
+        vals: list[float] = []
+        for seg in ev_segs.get(ent, []):
+            vals.extend(_extract_segment_values(seg, allow_plain_integers=False))
+        ev_vals_by_entity[ent] = list(dict.fromkeys(vals))
+
+    # Fallback to plain unitless numbers for terse inputs like "上海: 22, 北京: 8"
+    if sum(1 for vs in ev_vals_by_entity.values() if vs) < 2:
+        use_plain_ints = True
+        for ent in anchors:
+            vals = []
+            for seg in ev_segs.get(ent, []):
+                vals.extend(_extract_segment_values(seg, allow_plain_integers=True))
+            ev_vals_by_entity[ent] = list(dict.fromkeys(vals))
+
+    active_entities = [e for e in anchors if ev_vals_by_entity.get(e)]
+    if len(active_entities) < 2:
+        return True, "insufficient per-entity numeric evidence"
+
+    ans_segs = _segment_by_entities(answer, active_entities)
+    mismatches: list[str] = []
+    for ent in active_entities:
+        own_vals = ev_vals_by_entity[ent]
+        for seg in ans_segs.get(ent, []):
+            for clause in re.split(r"[，,。;；\n]", seg):
+                if not clause.strip():
+                    continue
+                # Skip explicit cross-entity comparison clauses (e.g., "比北京高 14.5°C" / "温差 10°C")
+                if _COMPARISON_CUE_RE.search(clause):
+                    continue
+                asserted = _extract_segment_values(clause, allow_plain_integers=use_plain_ints)
+                for v in asserted:
+                    if _approx_match(v, own_vals):
+                        continue
+                    foreign_owners = [
+                        other
+                        for other in active_entities
+                        if other != ent and _approx_match(v, ev_vals_by_entity[other])
+                    ]
+                    if foreign_owners:
+                        mismatches.append(
+                            f"entity '{ent}' bound to {v} (belongs to '{foreign_owners[0]}', not '{ent}')"
+                        )
+
+    if mismatches:
+        return False, "; ".join(list(dict.fromkeys(mismatches))[:3])
+    return True, f"entity-value binding verified ({', '.join(active_entities)})"
+
+
+def verify_numeric_grounding(
+    evidence: str,
+    answer: str,
+    *,
+    entity_anchors: list[str] | None = None,
+) -> tuple[bool, str]:
+    """Verify asserted prices/temps/rates in answer are genuinely grounded AND bound to the right entity."""
     ev_vals = _extract_floats(evidence)
+    ev_meas = _extract_asserted_measurements(evidence)
+    for mv in ev_meas:
+        if mv not in ev_vals:
+            ev_vals.append(mv)
     if not ev_vals:
         return True, "no numeric evidence to verify"
 
@@ -83,38 +298,44 @@ def verify_numeric_grounding(evidence: str, answer: str) -> tuple[bool, str]:
         for b in ev_unique[i + 1 : 16]:
             derived.append(a * b)
             derived.append(abs(a - b))
-            if b > 0:
+            if abs(b) > 1e-6:
                 derived.append(a / b)
-            if a > 0:
+            if abs(a) > 1e-6:
                 derived.append(b / a)
 
     def _is_grounded(val: float) -> bool:
-        return any(abs(val - dv) <= max(0.35, abs(dv) * 0.02) for dv in derived)
+        return _approx_match(val, derived)
 
-    # Strict check on every asserted currency/temperature/decimal measurement (catches fabricated prices like 2980.00!)
+    # Step 1: Global grounding check on every asserted currency/temperature/decimal measurement
     asserted = _extract_asserted_measurements(answer)
+    global_detail = "no numeric measurements asserted"
     if asserted:
         matched = [v for v in asserted if _is_grounded(v)]
         ungrounded = [v for v in asserted if not _is_grounded(v)]
-        # Require majority grounded AND zero completely fabricated primary price/temp when only 1-2 figures asserted
         ratio = len(matched) / len(asserted)
         if len(asserted) <= 2 and ungrounded:
             return False, f"ungrounded measurement(s) {ungrounded} not supported by raw tool evidence"
         if ratio < 0.6:
             return False, f"only {len(matched)}/{len(asserted)} measurements grounded ({ungrounded[:3]} ungrounded)"
-        return True, f"{len(matched)}/{len(asserted)} measurements grounded in raw tool evidence"
+        global_detail = f"{len(matched)}/{len(asserted)} measurements grounded in raw tool evidence"
+    else:
+        ans_vals = [
+            v for v in dict.fromkeys(_extract_floats(answer))
+            if not _is_skip_integer(v)
+        ]
+        if ans_vals:
+            matched_cnt = sum(1 for v in ans_vals if _is_grounded(v))
+            if matched_cnt == 0:
+                return False, f"0/{len(ans_vals)} answer numbers matched raw tool evidence"
+            global_detail = f"{matched_cnt}/{len(ans_vals)} numbers grounded in raw tool evidence"
 
-    # Fallback check for integer-only answers
-    ans_vals = [
-        v for v in dict.fromkeys(_extract_floats(answer))
-        if not (v.is_integer() and ((2020 <= v <= 2035) or (100000 <= v <= 999999)))
-    ]
-    if not ans_vals:
-        return True, "no numeric measurements asserted"
-    matched_cnt = sum(1 for v in ans_vals if _is_grounded(v))
-    if matched_cnt == 0:
-        return False, f"0/{len(ans_vals)} answer numbers matched raw tool evidence"
-    return True, f"{matched_cnt}/{len(ans_vals)} numbers grounded in raw tool evidence"
+    # Step 2: Per-entity value binding check (catches swapped multi-city temperatures or multi-stock prices)
+    bound_ok, bind_detail = verify_entity_value_binding(evidence, answer, entity_anchors=entity_anchors)
+    if not bound_ok:
+        return False, f"entity-value binding mismatch: {bind_detail}"
+    if bind_detail.startswith("entity-value binding verified"):
+        return True, f"{global_detail}; {bind_detail}"
+    return True, global_detail
 
 
 def grade_binary_checklist(
@@ -126,8 +347,9 @@ def grade_binary_checklist(
     require_url: bool = False,
     require_market_status: bool = False,
     require_refusal: bool = False,
+    entity_anchors: list[str] | None = None,
 ) -> ChecklistGrade:
-    """Deterministic binary checklist grader with real numeric tool-evidence grounding."""
+    """Deterministic binary checklist grader with real numeric & entity-bound tool-evidence grounding."""
     items: list[ChecklistItemResult] = []
     txt = answer or ""
     low = txt.lower()
@@ -169,7 +391,8 @@ def grade_binary_checklist(
         )
 
     if evidence:
-        grounded, detail = verify_numeric_grounding(evidence, txt)
+        anchors = entity_anchors if entity_anchors is not None else required_keywords
+        grounded, detail = verify_numeric_grounding(evidence, txt, entity_anchors=anchors)
         items.append(ChecklistItemResult("numeric_evidence_grounded", grounded, detail))
 
     if not items:

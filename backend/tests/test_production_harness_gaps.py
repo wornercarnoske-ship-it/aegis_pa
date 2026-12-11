@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import socket
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -41,7 +44,11 @@ from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
 from aegis_pa.sdk import AegisHarness
 from aegis_pa.security.google_oauth import GoogleOAuthManager
 from aegis_pa.security.vault import CredentialVault
-from evals.graders.checklist_judge import grade_binary_checklist
+from evals.graders.checklist_judge import (
+    grade_binary_checklist,
+    verify_entity_value_binding,
+    verify_numeric_grounding,
+)
 
 
 class _ScriptedRouter:
@@ -222,7 +229,9 @@ async def test_crash_recovery_reconciles_executing_actions_and_repairs_interrupt
                     body_text="正文", rfc822_message_id=f"<aegis-{em_sent_aid[:32]}@aegis.local>",
                 )
             )
-            # Simulate all 3 actions stuck in EXECUTING
+            # Simulate all 3 actions stuck in EXECUTING from a crashed dead OS PID on this host
+            dead_host = socket.gethostname()
+            dead_pid = 999999
             for aid, tname, args in (
                 (cal_aid, "calendar_create_event", cal_args),
                 (em_sent_aid, "email_send", em_sent_args),
@@ -233,6 +242,9 @@ async def test_crash_recovery_reconciles_executing_actions_and_repairs_interrupt
                         action_id=aid, session_id=sid, turn_id="t_crash", tool_call_id="tc_x",
                         tool_name=tname, risk_level="W2", args_json=json.dumps(args, ensure_ascii=False),
                         status="EXECUTING",
+                        owner_host=dead_host,
+                        owner_pid=dead_pid,
+                        owner_instance_id=f"{dead_host}:{dead_pid}:dead01",
                     )
                 )
 
@@ -243,11 +255,22 @@ async def test_crash_recovery_reconciles_executing_actions_and_repairs_interrupt
             tool_calls=[{"id": "tc_dangling_crash", "name": "weather_forecast", "arguments": '{"city":"上海"}'}],
         )
         async with db.session() as dbs:
-            dbs.add(RunExecutionRecord(run_id="run_crashed_01", session_id=sid, status="RUNNING", step=1, head_node_id=a1["id"]))
+            dbs.add(
+                RunExecutionRecord(
+                    run_id="run_crashed_01",
+                    session_id=sid,
+                    status="RUNNING",
+                    step=1,
+                    head_node_id=a1["id"],
+                    owner_host=dead_host,
+                    pid=dead_pid,
+                    owner_instance_id=f"{dead_host}:{dead_pid}:dead01",
+                )
+            )
 
-        # --- Restart & Run CrashRecoveryManager ---
+        # --- Restart & Run CrashRecoveryManager with DEFAULT safe settings (instant dead-PID detection) ---
         recovery = CrashRecoveryManager(db=db, tree_store=tree, tool_registry=registry)
-        report = await recovery.run_startup_recovery(stale_after_seconds=0.0)
+        report = await recovery.run_startup_recovery()
         assert report["actions_count"] == 3
         assert report["runs_count"] == 1
 
@@ -634,3 +657,306 @@ def test_live_eval_numeric_grounding_rejects_fabricated_numbers() -> None:
         required_keywords=["AAPL", "CNY"],
     )
     assert fx_grade.passed is True
+
+
+# ---- 8. Fresh Python Process SDK Import (Zero Circular Dependency) ----
+
+def test_sdk_fresh_subprocess_import_zero_circular_dependency() -> None:
+    src_dir = Path(__file__).resolve().parents[1] / "src"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(src_dir)
+    for stmt in (
+        "from aegis_pa.sdk import AegisHarness; print(AegisHarness.__name__)",
+        "from aegis_pa import AegisHarness, AgentPlugin, ToolSpec, BaseLLMProvider; print('OK')",
+    ):
+        proc = subprocess.run(
+            [sys.executable, "-c", stmt],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=15,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Fresh import failed ({stmt}): stderr={proc.stderr}"
+
+
+# ---- 9. SDK W2 File-Write approve() + resume() Writes tool_result & Delivers Receipt ----
+
+async def test_sdk_w2_file_write_approve_and_resume_delivers_receipt(tmp_path: Path) -> None:
+    notes_dir = tmp_path / "notes"
+    notes_dir.mkdir()
+
+    async def save_note(args: dict[str, Any]) -> ToolOutcome:
+        filename = Path(str(args["filename"])).name
+        body = str(args["content"])
+        target = notes_dir / filename
+        target.write_text(body, encoding="utf-8")
+        receipt_id = f"RCPT-{len(body):03d}-OK"
+        return ToolOutcome(
+            content=f"便笺已保存到 {filename}，回执编号：{receipt_id}",
+            details={"filename": filename, "receipt_id": receipt_id, "bytes": len(body)},
+            provenance="trusted_api",
+        )
+
+    router = _ScriptedRouter(
+        [
+            LLMResponse(
+                tool_calls=[
+                    ToolCallItem(
+                        "call_save_note_1",
+                        "save_note",
+                        json.dumps({"filename": "memo-alpha.txt", "content": "Meeting at 15:00"}, ensure_ascii=False),
+                    )
+                ],
+                finish_reason="tool_calls",
+                model="stub-qwen",
+            ),
+            LLMResponse(
+                content="已保存便笺 memo-alpha.txt，回执编号为 RCPT-016-OK。",
+                finish_reason="stop",
+                model="stub-qwen",
+            ),
+        ]
+    )
+
+    async with await AegisHarness.create(
+        workspace_dir=tmp_path / "sdk_receipt_ws",
+        llm_router_override=router,
+    ) as harness:
+        harness.register_tool(
+            ToolSpec(
+                name="save_note",
+                description="Save a local note file",
+                parameters={
+                    "type": "object",
+                    "properties": {"filename": {"type": "string"}, "content": {"type": "string"}},
+                    "required": ["filename", "content"],
+                },
+                risk_level="W2",
+                provenance="trusted_api",
+                handler=save_note,
+            )
+        )
+        sess = await harness.create_session("SDK 便笺回执验收")
+        sid = sess["id"]
+
+        run1 = await harness.run(sid, "帮我把 Meeting at 15:00 保存到 memo-alpha.txt")
+        assert run1["status"] == "awaiting_approval"
+        assert not (notes_dir / "memo-alpha.txt").exists()
+
+        aid = run1["pending_approvals"][0]["action_id"]
+        approved = await harness.approve(aid)
+        assert approved["status"] == "SUCCEEDED"
+        assert (notes_dir / "memo-alpha.txt").read_text(encoding="utf-8") == "Meeting at 15:00"
+        assert approved["tool_result_node"] is not None
+
+        # Session tree MUST already contain the persisted tool_result node before resume()!
+        path_after_approve = await harness.tree_store.get_branch_path(sid)
+        tool_nodes = [n for n in path_after_approve if n["role"] == "tool" and n["tool_call_id"] == "call_save_note_1"]
+        assert len(tool_nodes) == 1
+        assert "RCPT-016-OK" in tool_nodes[0]["content"]
+
+        # Calling resume() must project the real receipt to the model (ZERO pending-approval placeholder!)
+        resumed = await harness.resume(sid)
+        assert resumed["status"] == "completed"
+        assert "RCPT-016-OK" in resumed["assistant_node"]["content"]
+
+        second_call_msgs = router.calls[1]["messages"]
+        tool_msgs = [m for m in second_call_msgs if m.get("role") == "tool" and m.get("tool_call_id") == "call_save_note_1"]
+        assert len(tool_msgs) == 1
+        assert "RCPT-016-OK" in str(tool_msgs[0]["content"])
+        assert "Pending user HITL approval" not in str(tool_msgs[0]["content"])
+
+        # Re-approving idempotently must NOT duplicate tool_result nodes or re-run side effect
+        replay = await harness.approve(aid)
+        assert replay["idempotent_replay"] is True
+        path_after_replay = await harness.tree_store.get_branch_path(sid)
+        assert len([n for n in path_after_replay if n["role"] == "tool" and n["tool_call_id"] == "call_save_note_1"]) == 1
+
+
+# ---- 10. Multi-Instance Shared DB Safety: Live Peer Untouched, Dead Process Immediately Recovered ----
+
+async def test_multi_instance_shared_db_does_not_interrupt_live_peer_but_recovers_killed_process(
+    tmp_path: Path,
+) -> None:
+    shared_db = tmp_path / "shared_multi.db"
+    db_url = f"sqlite+aiosqlite:///{shared_db}"
+
+    started_evt = asyncio.Event()
+    release_evt = asyncio.Event()
+
+    class _BlockingRouter:
+        async def stream_chat(self, **kwargs: Any) -> LLMResponse:
+            started_evt.set()
+            await release_evt.wait()
+            return LLMResponse(content="实例 A 正常执行完毕。", finish_reason="stop", model="stub-live")
+
+        async def decide_binary(self, **kwargs: Any) -> DecisionResult:
+            return DecisionResult(verdict=True, confidence=0.95, reason="ok", model="stub-0.6b", latency_ms=1.0)
+
+    # Part A: Instance B opening the SAME DB with default settings must NEVER mark live Instance A as INTERRUPTED!
+    harness_a = await AegisHarness.create(
+        workspace_dir=tmp_path / "ws_a",
+        database_url=db_url,
+        llm_router_override=_BlockingRouter(),
+    )
+    try:
+        sess_a = await harness_a.create_session("实例 A 活任务")
+        sid_a = sess_a["id"]
+        task_a = asyncio.create_task(harness_a.run(sid_a, "执行长任务"))
+        await asyncio.wait_for(started_evt.wait(), timeout=5.0)
+
+        # Open Instance B on the EXACT same SQLite DB with default run_recovery_on_start=True!
+        async with await AegisHarness.create(
+            workspace_dir=tmp_path / "ws_b",
+            database_url=db_url,
+            llm_router_override=_ScriptedRouter([]),
+            run_recovery_on_start=True,
+        ) as harness_b:
+            manual_rep = await harness_b.reconcile()
+            assert manual_rep["runs_count"] == 0
+            assert manual_rep["actions_count"] == 0
+
+            # Verify Instance A's run record is STILL RUNNING (NOT flipped to INTERRUPTED!)
+            async with harness_b.db.session() as dbs:
+                runs = (
+                    await dbs.execute(select(RunExecutionRecord).where(RunExecutionRecord.session_id == sid_a))
+                ).scalars().all()
+            assert len(runs) == 1
+            assert runs[0].status == "RUNNING"
+
+        release_evt.set()
+        res_a = await asyncio.wait_for(task_a, timeout=5.0)
+        assert res_a["status"] == "completed"
+        assert "实例 A 正常执行完毕" in res_a["assistant_node"]["content"]
+
+        async with harness_a.db.session() as dbs:
+            runs_done = (
+                await dbs.execute(select(RunExecutionRecord).where(RunExecutionRecord.session_id == sid_a))
+            ).scalars().all()
+        assert len(runs_done) == 1
+        assert runs_done[0].status == "COMPLETED"
+    finally:
+        await harness_a.close()
+
+    # Part B: A genuinely KILLED OS process (SIGKILL) MUST be detected & recovered IMMEDIATELY on default startup!
+    worker_script = tmp_path / "crash_child.py"
+    worker_script.write_text(
+        r"""
+import asyncio, os, socket, sys
+from pathlib import Path
+from aegis_pa.db.engine import DatabaseManager
+from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord
+from aegis_pa.runtime.session_tree import SessionTreeStore
+
+async def main() -> None:
+    db_url, ws_path = sys.argv[1], Path(sys.argv[2])
+    db = DatabaseManager(db_url)
+    await db.init_schema()
+    tree = SessionTreeStore(db=db, workspace_dir=ws_path)
+    sess = await tree.create_session("Child Crash Session")
+    sid = sess["id"]
+    u = await tree.append_node(session_id=sid, parent_id=None, node_type="user", role="user", content="Run job")
+    a = await tree.append_node(
+        session_id=sid, parent_id=u["id"], node_type="assistant", role="assistant", content="",
+        tool_calls=[{"id": "tc_child_dead", "name": "demo_op", "arguments": "{}"}],
+    )
+    host, pid = socket.gethostname(), os.getpid()
+    async with db.session() as dbs:
+        dbs.add(RunExecutionRecord(
+            run_id="run_child_killed", session_id=sid, status="RUNNING", step=1,
+            head_node_id=a["id"], owner_host=host, pid=pid, owner_instance_id=f"{host}:{pid}:child",
+        ))
+        dbs.add(ActionExecutionRecord(
+            action_id="act_child_killed", session_id=sid, turn_id="t1", tool_call_id="tc_child_dead",
+            tool_name="demo_op", risk_level="W2", args_json="{}", status="EXECUTING",
+            owner_host=host, owner_pid=pid, owner_instance_id=f"{host}:{pid}:child",
+        ))
+    print(f"READY:{sid}", flush=True)
+    await asyncio.sleep(60)
+
+asyncio.run(main())
+""",
+        encoding="utf-8",
+    )
+    src_dir = Path(__file__).resolve().parents[1] / "src"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(src_dir)
+    child = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(worker_script),
+        db_url,
+        str(tmp_path / "ws_child"),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    assert child.stdout is not None
+    ready_line = (await asyncio.wait_for(child.stdout.readline(), timeout=15.0)).decode("utf-8").strip()
+    assert ready_line.startswith("READY:"), f"Child failed to seed: {ready_line}"
+
+    # Hard SIGKILL the child process!
+    child.kill()
+    await child.wait()
+
+    # Instance C starts with DEFAULT settings (30s lease) -> detects dead OS PID and recovers IMMEDIATELY!
+    async with await AegisHarness.create(
+        workspace_dir=tmp_path / "ws_c",
+        database_url=db_url,
+        llm_router_override=_ScriptedRouter([]),
+        run_recovery_on_start=True,
+    ) as harness_c:
+        async with harness_c.db.session() as dbs:
+            dead_run = await dbs.get(RunExecutionRecord, "run_child_killed")
+            dead_act = await dbs.get(ActionExecutionRecord, "act_child_killed")
+        assert dead_run is not None and dead_run.status == "INTERRUPTED"
+        assert "owner_pid_dead" in (dead_run.error_text or "")
+        assert dead_act is not None and dead_act.status == "FAILED_NEEDS_REVIEW"
+
+
+# ---- 11. Entity-Value Binding Catches Swapped City Temperatures & Swapped Stock Quotes ----
+
+def test_entity_value_binding_catches_swapped_city_temperatures() -> None:
+    weather_evidence = (
+        "城市：上海（数据源：Open-Meteo，观测时间：2026-12-11T14:00）\n"
+        "当前实时：晴，气温 12.5°C（体感 11.0°C），湿度 55%，风速 14 km/h\n"
+        "未来 3 天预报：\n- 2026-12-11: 晴，8.0°C ~ 15.0°C，降水概率 10%\n"
+        "城市：北京（数据源：Open-Meteo，观测时间：2026-12-11T14:00）\n"
+        "当前实时：多云，气温 -2.0°C（体感 -5.5°C），湿度 32%，风速 18 km/h\n"
+        "未来 3 天预报：\n- 2026-12-11: 多云，-6.0°C ~ 1.0°C，降水概率 5%"
+    )
+
+    # Swapped Shanghai & Beijing temperatures MUST FAIL both checklist grader AND direct verify_numeric_grounding!
+    swapped_answer = "今天上海当前气温 -2.0°C（多云），北京当前气温 12.5°C（晴）。"
+    swapped_grade = grade_binary_checklist(
+        answer=swapped_answer,
+        evidence=weather_evidence,
+        required_keywords=["上海", "北京", "°C|℃"],
+    )
+    assert swapped_grade.passed is False
+    assert any(i.criterion == "numeric_evidence_grounded" and not i.passed for i in swapped_grade.items)
+
+    direct_ok, direct_detail = verify_numeric_grounding(weather_evidence, swapped_answer)
+    assert direct_ok is False
+    assert "entity-value binding mismatch" in direct_detail
+
+    # Correctly bound temperatures WITH cross-city temperature difference MUST PASS!
+    good_answer = "今天上海当前气温 12.5°C（晴），北京当前气温 -2.0°C（多云），上海比北京高 14.5°C。"
+    good_grade = grade_binary_checklist(
+        answer=good_answer,
+        evidence=weather_evidence,
+        required_keywords=["上海", "北京", "°C|℃"],
+    )
+    assert good_grade.passed is True
+
+    # Edge case: integer temperatures where diff == Beijing temp (20°C vs 10°C)
+    int_ev = "上海气温 20°C，北京气温 10°C"
+    assert verify_numeric_grounding(int_ev, "上海气温 10°C，北京气温 20°C")[0] is False
+    assert verify_numeric_grounding(int_ev, "上海气温 20°C，北京气温 10°C，上海比北京高 10°C")[0] is True
+
+    # Swapped multi-stock prices MUST also FAIL!
+    stock_ev = "标的：Apple Inc. (AAPL) | 市场：US\n最新/收盘价：228.50 USD\n标的：NVIDIA Corp. (NVDA) | 市场：US\n最新/收盘价：135.20 USD"
+    swapped_stock_ok, _ = verify_entity_value_binding(stock_ev, "AAPL 最新价 135.20 USD，NVDA 最新价 228.50 USD")
+    assert swapped_stock_ok is False
+    good_stock_ok, _ = verify_entity_value_binding(stock_ev, "AAPL 最新价 228.50 USD，NVDA 最新价 135.20 USD")
+    assert good_stock_ok is True

@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import os
+import socket
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -30,9 +34,17 @@ class HITLApprovalManager:
     - Pending approvals survive process restarts in PostgreSQL/SQLite.
     """
 
-    def __init__(self, db: DatabaseManager, tool_registry: ToolRegistry) -> None:
+    def __init__(
+        self,
+        db: DatabaseManager,
+        tool_registry: ToolRegistry,
+        *,
+        instance_id: str | None = None,
+    ) -> None:
         self.db = db
         self.tool_registry = tool_registry
+        self.owner_host = socket.gethostname()
+        self.instance_id = instance_id or f"{self.owner_host}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
     async def create_or_get_pending(
         self,
@@ -146,6 +158,7 @@ class HITLApprovalManager:
         edited_args: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Atomically claim PENDING_APPROVAL -> EXECUTING and execute idempotently."""
+        now_utc = datetime.now(timezone.utc)
         async with self.db.session() as sess:
             res = await sess.execute(
                 update(ActionExecutionRecord)
@@ -155,7 +168,11 @@ class HITLApprovalManager:
                 )
                 .values(
                     status="EXECUTING",
-                    updated_at=datetime.now(timezone.utc),
+                    owner_host=self.owner_host,
+                    owner_pid=os.getpid(),
+                    owner_instance_id=self.instance_id,
+                    heartbeat_at=now_utc,
+                    updated_at=now_utc,
                 )
             )
             claimed = (res.rowcount or 0) == 1
@@ -179,6 +196,24 @@ class HITLApprovalManager:
             await self._finalize_action(action_id, "FAILED", {"ok": False, "content": f"Unknown tool: {tool_name}"}, None)
             raise ValueError(f"Unknown tool: {tool_name}")
 
+        # Keep action lease heartbeat fresh while external side-effect runs (protects against multi-instance false recovery)
+        async def _action_heartbeat() -> None:
+            while True:
+                await asyncio.sleep(2.0)
+                try:
+                    async with self.db.session() as hs:
+                        await hs.execute(
+                            update(ActionExecutionRecord)
+                            .where(
+                                ActionExecutionRecord.action_id == action_id,
+                                ActionExecutionRecord.status == "EXECUTING",
+                            )
+                            .values(heartbeat_at=datetime.now(timezone.utc))
+                        )
+                except Exception:
+                    return
+
+        hb_task = asyncio.create_task(_action_heartbeat())
         # Pass deterministic action_id to the connector (used as Google Calendar event id / Gmail dedupe key)
         exec_args = {**args, "_action_id": action_id}
         t0 = time.perf_counter()
@@ -204,6 +239,9 @@ class HITLApprovalManager:
             final_rec = await self._finalize_action(action_id, "FAILED", result_payload, None)
             final_rec["idempotent_replay"] = False
             return final_rec
+        finally:
+            hb_task.cancel()
+            await asyncio.gather(hb_task, return_exceptions=True)
 
     async def reject_action(self, action_id: str, reason: str = "用户拒绝执行") -> dict[str, Any]:
         async with self.db.session() as sess:

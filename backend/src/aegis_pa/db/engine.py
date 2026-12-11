@@ -34,18 +34,30 @@ class DatabaseManager:
                 except Exception as exc:  # pragma: no cover
                     logger.warning("pgvector extension check skipped: %s", exc)
             await conn.run_sync(Base.metadata.create_all)
-            # Idempotent additive column migrations for existing M1 databases
+            # Idempotent additive column migrations for existing databases
             add_cols = [
                 ("tool_call_id", "VARCHAR(128) DEFAULT ''"),
                 ("preview_json", "TEXT"),
                 ("undo_ref_json", "TEXT"),
                 ("toxic_flow", "BOOLEAN DEFAULT FALSE"),
                 ("taint_trace_json", "TEXT"),
+                ("owner_host", "VARCHAR(128) DEFAULT ''"),
+                ("owner_pid", "INTEGER DEFAULT 0"),
+                ("owner_instance_id", "VARCHAR(96) DEFAULT ''"),
+                ("heartbeat_at", "TIMESTAMP"),
+            ]
+            run_add_cols = [
+                ("owner_host", "VARCHAR(128) DEFAULT ''"),
+                ("owner_instance_id", "VARCHAR(96) DEFAULT ''"),
             ]
             if self.is_postgres:
                 for col, ddl in add_cols:
                     await conn.execute(
                         text(f"ALTER TABLE action_executions ADD COLUMN IF NOT EXISTS {col} {ddl}")
+                    )
+                for col, ddl in run_add_cols:
+                    await conn.execute(
+                        text(f"ALTER TABLE run_executions ADD COLUMN IF NOT EXISTS {col} {ddl}")
                     )
                 # Ensure native pgvector 768-dim column + HNSW index on memory_items when extension exists
                 try:
@@ -66,6 +78,11 @@ class DatabaseManager:
                 for col, ddl in add_cols:
                     if col not in existing:
                         await conn.execute(text(f"ALTER TABLE action_executions ADD COLUMN {col} {ddl}"))
+                res_r = await conn.execute(text("PRAGMA table_info(run_executions)"))
+                existing_r = {row[1] for row in res_r.fetchall()}
+                for col, ddl in run_add_cols:
+                    if col not in existing_r:
+                        await conn.execute(text(f"ALTER TABLE run_executions ADD COLUMN {col} {ddl}"))
                 # Full-corpus SQLite FTS5 index for CJK/ASCII bigram lexical search (eliminates 200-row recency cliff)
                 try:
                     await conn.execute(

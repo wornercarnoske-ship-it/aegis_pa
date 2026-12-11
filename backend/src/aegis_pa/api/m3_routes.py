@@ -193,10 +193,12 @@ async def upload_file(request: Request, file: UploadFile = File(...)) -> dict[st
 @m3_router.post("/recovery/reconcile", dependencies=[Depends(require_local_auth)])
 async def trigger_crash_reconciliation(
     request: Request,
-    stale_after_seconds: float = Query(default=0.0, ge=0.0, le=3600.0),
+    stale_after_seconds: float = Query(default=30.0, ge=0.0, le=3600.0),
+    force_stale: bool = Query(default=False),
 ) -> dict[str, Any]:
     report = await request.app.state.recovery_manager.run_startup_recovery(
-        stale_after_seconds=stale_after_seconds
+        stale_after_seconds=stale_after_seconds,
+        force_stale=force_stale,
     )
     return {"recovery": report}
 

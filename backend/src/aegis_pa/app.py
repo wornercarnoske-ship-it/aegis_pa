@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import socket
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
@@ -123,9 +126,10 @@ def create_app(
         await routines.ensure_default_routines()
         routines.start()
 
-        hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry)
+        instance_id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry, instance_id=instance_id)
         recovery_manager = CrashRecoveryManager(
-            db=db, tree_store=tree_store, tool_registry=tool_registry
+            db=db, tree_store=tree_store, tool_registry=tool_registry, instance_id=instance_id
         )
         startup_recovery = await recovery_manager.run_startup_recovery()
         if startup_recovery["actions_count"] or startup_recovery["runs_count"]:
@@ -143,6 +147,7 @@ def create_app(
             redis_cp=redis_cp,
             hitl_manager=hitl_manager,
             google_oauth=google_oauth,
+            instance_id=instance_id,
         )
 
         app.state.settings = cfg
