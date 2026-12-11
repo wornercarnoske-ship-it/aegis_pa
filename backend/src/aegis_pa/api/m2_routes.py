@@ -159,6 +159,14 @@ async def google_oauth_callback(
     try:
         status = await request.app.state.google_oauth.handle_callback(code=code, state=state)
         acct = urllib.parse.quote(status.account_email or "connected")
+        # Auto-resume any tasks suspended waiting for newly granted Google OAuth capabilities
+        orchestrator = getattr(request.app.state, "orchestrator", None)
+        if orchestrator is not None and status.connected:
+            granted = [k for k, v in (status.capabilities or {}).items() if v]
+            if granted:
+                bg = asyncio.create_task(orchestrator.resume_suspended_by_auth(granted))
+                request.app.state.background_tasks.add(bg)
+                bg.add_done_callback(request.app.state.background_tasks.discard)
         return RedirectResponse(url=f"/?google_oauth=connected&account={acct}")
     except Exception as exc:
         logger.exception("Google OAuth callback error: %s", exc)

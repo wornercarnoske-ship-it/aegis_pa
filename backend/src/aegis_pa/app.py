@@ -23,6 +23,8 @@ from aegis_pa.connectors import register_all_connectors
 from aegis_pa.connectors.mcp_client import MCPManager
 from aegis_pa.connectors.sandbox_seed import seed_local_sandbox_data
 from aegis_pa.db.engine import DatabaseManager
+from aegis_pa.harness.delivery import DeliveryOutboxManager, TurnIdempotencyManager
+from aegis_pa.harness.handoff import CapabilityGapLedger, TaskSuspensionManager
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.observability import init_observability
 from aegis_pa.harness.recovery import CrashRecoveryManager
@@ -35,10 +37,14 @@ from aegis_pa.llm.router import LLMRouter
 from aegis_pa.memory.dreaming import DreamingEngine
 from aegis_pa.memory.store import MemoryStore, register_memory_tools
 from aegis_pa.proactive.routines import RoutineScheduler
+from aegis_pa.runtime.capabilities import CapabilityRegistry
 from aegis_pa.runtime.context_projector import ContextProjector
+from aegis_pa.runtime.history_tools import HistoryRecallService, register_history_recall_tools
 from aegis_pa.runtime.loop import AgentRuntime
+from aegis_pa.runtime.preflight import PreflightPlanner
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.subagent import SubAgentDispatcher, register_subagent_tool
+from aegis_pa.runtime.task_sessions import ResidentSessionOrchestrator
 from aegis_pa.runtime.tools import ToolRegistry
 from aegis_pa.sandbox.code_container import IsolatedFileAnalyzer, register_file_analysis_tools
 from aegis_pa.sandbox.codemode import MontyScriptSandbox, register_codemode_tool
@@ -154,6 +160,19 @@ def create_app(
         )
         register_subagent_tool(tool_registry, subagent_dispatcher)
 
+        history_recall = HistoryRecallService(db=db)
+        register_history_recall_tools(tool_registry, history_recall)
+
+        capability_registry = CapabilityRegistry(tool_registry=tool_registry)
+        preflight_planner = PreflightPlanner(
+            capability_registry=capability_registry,
+            llm_router=llm_router,
+        )
+        turn_idempotency = TurnIdempotencyManager(db=db)
+        delivery_outbox = DeliveryOutboxManager(db=db, redis_cp=redis_cp)
+        suspension_manager = TaskSuspensionManager(db=db)
+        gap_ledger = CapabilityGapLedger(db=db)
+
         mcp_manager = MCPManager(
             lock_path=cfg.mcp_lock_path,
             tool_registry=tool_registry,
@@ -197,7 +216,18 @@ def create_app(
             redis_cp=redis_cp,
             hitl_manager=hitl_manager,
             google_oauth=google_oauth,
+            capability_registry=capability_registry,
             instance_id=instance_id,
+        )
+        orchestrator = ResidentSessionOrchestrator(
+            runtime=runtime,
+            tree_store=tree_store,
+            capability_registry=capability_registry,
+            preflight=preflight_planner,
+            turn_idempotency=turn_idempotency,
+            delivery_outbox=delivery_outbox,
+            suspension_manager=suspension_manager,
+            gap_ledger=gap_ledger,
         )
 
         app.state.settings = cfg
@@ -223,6 +253,14 @@ def create_app(
         app.state.hitl_manager = hitl_manager
         app.state.recovery_manager = recovery_manager
         app.state.plugin_registry = plugin_registry
+        app.state.history_recall = history_recall
+        app.state.capability_registry = capability_registry
+        app.state.preflight_planner = preflight_planner
+        app.state.turn_idempotency = turn_idempotency
+        app.state.delivery_outbox = delivery_outbox
+        app.state.suspension_manager = suspension_manager
+        app.state.gap_ledger = gap_ledger
+        app.state.orchestrator = orchestrator
         app.state.runtime = runtime
         app.state.background_tasks: set[asyncio.Task[object]] = set()
 
@@ -234,6 +272,7 @@ def create_app(
         try:
             yield
         finally:
+            await orchestrator.close()
             await routines.stop()
             await subagent_dispatcher.close()
             await mcp_manager.close_all()

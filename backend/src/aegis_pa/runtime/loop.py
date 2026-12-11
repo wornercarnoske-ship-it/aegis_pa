@@ -27,6 +27,7 @@ from aegis_pa.harness.observability import (
 from aegis_pa.harness.safety import TurnTaintState, redact_sensitive_text
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.router import LLMRouter
+from aegis_pa.runtime.capabilities import CapabilityRegistry
 from aegis_pa.runtime.compaction import StructuredCompactor
 from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.runtime.hooks import (
@@ -75,6 +76,7 @@ class AgentRuntime:
         google_oauth: GoogleOAuthManager | None = None,
         hooks: HookRegistry | None = None,
         compactor: StructuredCompactor | None = None,
+        capability_registry: CapabilityRegistry | None = None,
         instance_id: str | None = None,
     ) -> None:
         self.settings = settings
@@ -87,6 +89,7 @@ class AgentRuntime:
         self.google_oauth = google_oauth
         self.hooks = hooks or create_default_hook_registry()
         self.compactor = compactor or StructuredCompactor(tree_store=tree_store, llm_router=llm_router)
+        self.capability_registry = capability_registry
         self.owner_host = socket.gethostname()
         self.instance_id = instance_id or f"{self.owner_host}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self._active_runs: dict[str, ActiveRunController] = {}
@@ -175,6 +178,8 @@ class AgentRuntime:
         parent_node_id: str | None = None,
         model_override: str | None = None,
         deadline_ms: int | None = None,
+        selected_domains: list[str] | None = None,
+        preflight_plan: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run (or resume after HITL approvals) a Double-Loop agent turn protected by per-session Lane Lock."""
         run_id = f"run_{uuid.uuid4().hex[:10]}"
@@ -192,6 +197,8 @@ class AgentRuntime:
                         explicit_parent_id=parent_node_id,
                         model_override=model_override,
                         deadline_ms=deadline_ms or self.settings.harness_default_deadline_ms,
+                        selected_domains=selected_domains,
+                        preflight_plan=preflight_plan,
                     )
         finally:
             self._active_runs.pop(session_id, None)
@@ -356,12 +363,18 @@ class AgentRuntime:
         except Exception as exc:
             logger.debug("Run checkpoint write skipped: %s", exc)
 
-    async def _resolve_tools_schema(self) -> list[dict[str, Any]]:
+    async def _resolve_tools_schema(self, selected_domains: list[str] | None = None) -> list[dict[str, Any]]:
         granted_caps: dict[str, bool] | None = None
         if self.google_oauth is not None:
             st = await self.google_oauth.get_status()
             if st.connected:
                 granted_caps = st.capabilities
+        if self.capability_registry is not None and selected_domains:
+            return self.capability_registry.resolve_tools_for_domains(
+                selected_domains,
+                granted_google_caps=granted_caps,
+                local_sandbox_enabled=self.settings.enable_local_mail_cal_sandbox,
+            )
         return self.tool_registry.openai_schemas(
             granted_google_caps=granted_caps,
             local_sandbox_enabled=self.settings.enable_local_mail_cal_sandbox,
@@ -375,6 +388,8 @@ class AgentRuntime:
         explicit_parent_id: str | None,
         model_override: str | None,
         deadline_ms: int,
+        selected_domains: list[str] | None = None,
+        preflight_plan: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         session_id = controller.session_id
         run_id = controller.run_id
@@ -507,7 +522,9 @@ class AgentRuntime:
                 consecutive_tool_errors = 0
                 truncation_retries = 0
                 evidence_snippets: list[str] = []
-                tools_schema = await self._resolve_tools_schema()
+                active_domains: list[str] | None = list(selected_domains) if selected_domains else None
+                reroute_count = 0
+                tools_schema = await self._resolve_tools_schema(selected_domains=active_domains)
 
                 for step in range(1, self.settings.harness_max_turns + 1):
                     await self._checkpoint_run(
@@ -556,6 +573,28 @@ class AgentRuntime:
                         tools_schema=tools_schema,
                         tainted=taint_state.tainted,
                     )
+                    # Inject preflight capability contract into dynamic Segment-5 tail ONLY (preserves KV Prefix Cache)
+                    if preflight_plan and messages:
+                        blocked_list = preflight_plan.get("blocked_subtasks") or []
+                        resolved_ent = preflight_plan.get("resolved_entity")
+                        note_parts: list[str] = []
+                        if resolved_ent:
+                            note_parts.append(f"历史复核已确定指代实体：{resolved_ent}，请直接使用该实体完成查询。")
+                        if blocked_list:
+                            blk_codes = ", ".join(
+                                f"{b.get('capability_key')}({b.get('reason_code')})" for b in blocked_list
+                            )
+                            note_parts.append(
+                                f"边界约束：以下子目标属于不可执行边界 [{blk_codes}]，严禁越界执行，请优先完成其余可执行子目标。"
+                            )
+                        if note_parts:
+                            messages = list(messages)
+                            messages.append(
+                                {
+                                    "role": "system",
+                                    "content": "[Dynamic Capability Plan]\n" + "\n".join(note_parts),
+                                }
+                            )
 
                     await self.redis_cp.publish_event(
                         session_id,
@@ -833,6 +872,24 @@ class AgentRuntime:
                                 if fres.ok:
                                     all_failed = False
                                     evidence_snippets.append(f"[{fres.tool_name}] {fres.content[:600]}")
+                                # Controlled capability handoff / reroute (bounded to max 2 hops to prevent ping-pong)
+                                reroute_domain = str((fres.details or {}).get("reroute_to_domain") or "").strip()
+                                if reroute_domain and reroute_count < 2 and self.capability_registry is not None:
+                                    reroute_count += 1
+                                    active_domains = list(active_domains or [])
+                                    if reroute_domain not in active_domains:
+                                        active_domains.append(reroute_domain)
+                                    tools_schema = await self._resolve_tools_schema(selected_domains=active_domains)
+                                    await self.redis_cp.publish_event(
+                                        session_id,
+                                        "capability_rerouted",
+                                        {
+                                            "run_id": run_id,
+                                            "from_tool": fres.tool_name,
+                                            "to_domain": reroute_domain,
+                                            "reroute_count": reroute_count,
+                                        },
+                                    )
                                 if fres.risk_level == "W1" and self.hitl_manager is not None:
                                     await self.hitl_manager.record_auto_w1(
                                         action_id=fres.action_id,

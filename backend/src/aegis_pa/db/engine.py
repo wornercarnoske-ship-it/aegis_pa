@@ -30,6 +30,10 @@ TENANT_SCOPED_TABLES: tuple[str, ...] = (
     "connector_grants",
     "run_executions",
     "tenant_documents",
+    "turn_idempotency",
+    "delivery_outbox",
+    "task_suspensions",
+    "capability_gaps",
 )
 
 
@@ -79,6 +83,15 @@ class DatabaseManager:
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("device_id", "VARCHAR(64) DEFAULT ''"),
+                    ("session_kind", "VARCHAR(24) DEFAULT 'main'"),
+                    ("root_session_id", "VARCHAR(64)"),
+                    ("parent_session_id", "VARCHAR(64)"),
+                    ("fork_node_id", "VARCHAR(64)"),
+                    ("task_status", "VARCHAR(32) DEFAULT 'IDLE'"),
+                    ("task_goal", "TEXT DEFAULT ''"),
+                    ("result_summary", "TEXT DEFAULT ''"),
+                    ("artifact_refs_json", "TEXT DEFAULT '[]'"),
+                    ("pending_question_json", "TEXT"),
                 ],
                 "session_nodes": [
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
@@ -158,8 +171,13 @@ class DatabaseManager:
                 # Composite tenant indexes
                 for idx_sql in (
                     "CREATE INDEX IF NOT EXISTS ix_sessions_tenant_user_updated ON sessions (tenant_id, user_id, updated_at)",
+                    "CREATE INDEX IF NOT EXISTS ix_sessions_tenant_kind_status ON sessions (tenant_id, user_id, session_kind, task_status)",
                     "CREATE INDEX IF NOT EXISTS ix_action_exec_tenant_status ON action_executions (tenant_id, user_id, status, created_at)",
                     "CREATE INDEX IF NOT EXISTS ix_memory_items_tenant_status_updated ON memory_items (tenant_id, user_id, status, updated_at)",
+                    "CREATE INDEX IF NOT EXISTS ix_turn_idemp_tenant_msg ON turn_idempotency (tenant_id, user_id, message_id)",
+                    "CREATE INDEX IF NOT EXISTS ix_delivery_tenant_status ON delivery_outbox (tenant_id, user_id, status, created_at)",
+                    "CREATE INDEX IF NOT EXISTS ix_suspensions_tenant_status ON task_suspensions (tenant_id, user_id, status, created_at)",
+                    "CREATE INDEX IF NOT EXISTS ix_cap_gaps_tenant_key_status ON capability_gaps (tenant_id, capability_key, status)",
                 ):
                     await conn.execute(text(idx_sql))
 
@@ -190,6 +208,12 @@ class DatabaseManager:
                         text(
                             "CREATE VIRTUAL TABLE IF NOT EXISTS memory_items_fts "
                             "USING fts5(memory_id UNINDEXED, tokens)"
+                        )
+                    )
+                    await conn.execute(
+                        text(
+                            "CREATE VIRTUAL TABLE IF NOT EXISTS session_nodes_fts "
+                            "USING fts5(node_id UNINDEXED, session_id UNINDEXED, tokens)"
                         )
                     )
                 except Exception as exc:

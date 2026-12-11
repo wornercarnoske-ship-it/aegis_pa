@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +12,21 @@ from sqlalchemy import desc, select, text, update
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import SessionNodeRecord, SessionRecord
 from aegis_pa.tenancy import TenantContext, get_tenant_context
+
+
+def _tokenize_history(text_val: str) -> str:
+    """Produce space-separated ASCII words + CJK unigrams/bigrams for SQLite FTS5 history_search."""
+    norm = text_val.lower()
+    tokens: list[str] = []
+    for chunk in re.findall(r"[a-z0-9_.\-]+|[\u4e00-\u9fff]+", norm):
+        if re.match(r"^[a-z0-9_.\-]+$", chunk):
+            tokens.append(chunk)
+        else:
+            for i in range(len(chunk)):
+                tokens.append(chunk[i])
+                if i + 1 < len(chunk):
+                    tokens.append(chunk[i : i + 2])
+    return " ".join(tokens)
 
 
 def _iso(dt: datetime | None) -> str:
@@ -43,34 +59,107 @@ class SessionTreeStore:
         title: str = "新对话",
         model_override: str | None = None,
         *,
+        session_kind: str = "main",
+        root_session_id: str | None = None,
+        parent_session_id: str | None = None,
+        fork_node_id: str | None = None,
+        task_goal: str = "",
+        task_status: str = "IDLE",
         tenant: TenantContext | None = None,
     ) -> dict[str, Any]:
         ctx = tenant or get_tenant_context()
-        sid = f"sess_{uuid.uuid4().hex[:12]}"
+        prefix = "task" if session_kind == "task" else ("br" if session_kind == "branch" else "sess")
+        sid = f"{prefix}_{uuid.uuid4().hex[:12]}"
+        eff_root = root_session_id or (parent_session_id or sid)
         rec = SessionRecord(
             id=sid,
             tenant_id=ctx.tenant_id,
             user_id=ctx.user_id,
             device_id=ctx.device_id,
-            title=title,
+            session_kind=session_kind,
+            root_session_id=eff_root,
+            parent_session_id=parent_session_id,
+            fork_node_id=fork_node_id,
+            task_status=task_status,
+            task_goal=task_goal,
+            title=title[:200],
             model_override=model_override,
         )
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             sess.add(rec)
         return self._session_dict(rec)
 
-    async def list_sessions(self, limit: int = 50, *, tenant: TenantContext | None = None) -> list[dict[str, Any]]:
+    async def get_or_create_main_session(
+        self,
+        *,
+        title: str = "常驻主会话",
+        tenant: TenantContext | None = None,
+    ) -> dict[str, Any]:
+        """Return the user's single resident Main Session, creating it once if absent."""
         ctx = tenant or get_tenant_context()
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            res = await sess.execute(
-                select(SessionRecord)
-                .where(
-                    SessionRecord.tenant_id == ctx.tenant_id,
-                    SessionRecord.user_id == ctx.user_id,
+            existing = (
+                await sess.execute(
+                    select(SessionRecord)
+                    .where(
+                        SessionRecord.tenant_id == ctx.tenant_id,
+                        SessionRecord.user_id == ctx.user_id,
+                        SessionRecord.session_kind == "main",
+                    )
+                    .order_by(SessionRecord.created_at.asc())
+                    .limit(1)
                 )
-                .order_by(desc(SessionRecord.updated_at))
-                .limit(limit)
+            ).scalar_one_or_none()
+            if existing is not None:
+                return self._session_dict(existing)
+        return await self.create_session(title=title, session_kind="main", tenant=ctx)
+
+    async def fork_branch_session(
+        self,
+        *,
+        parent_session_id: str,
+        fork_node_id: str | None = None,
+        title: str = "分支追问",
+        tenant: TenantContext | None = None,
+    ) -> dict[str, Any]:
+        """Create a zero-copy branch session rooted at parent_session_id + fork_node_id."""
+        ctx = tenant or get_tenant_context()
+        parent = await self.get_session(parent_session_id, tenant=ctx)
+        if parent is None:
+            raise KeyError(f"Parent session not found: {parent_session_id}")
+        eff_fork = fork_node_id or parent.get("active_head_id")
+        return await self.create_session(
+            title=title,
+            session_kind="branch",
+            root_session_id=parent.get("root_session_id") or parent["id"],
+            parent_session_id=parent["id"],
+            fork_node_id=eff_fork,
+            model_override=parent.get("model_override"),
+            tenant=ctx,
+        )
+
+    async def list_sessions(
+        self,
+        limit: int = 50,
+        *,
+        session_kind: str | None = None,
+        parent_session_id: str | None = None,
+        task_status: str | None = None,
+        tenant: TenantContext | None = None,
+    ) -> list[dict[str, Any]]:
+        ctx = tenant or get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            stmt = select(SessionRecord).where(
+                SessionRecord.tenant_id == ctx.tenant_id,
+                SessionRecord.user_id == ctx.user_id,
             )
+            if session_kind:
+                stmt = stmt.where(SessionRecord.session_kind == session_kind)
+            if parent_session_id:
+                stmt = stmt.where(SessionRecord.parent_session_id == parent_session_id)
+            if task_status:
+                stmt = stmt.where(SessionRecord.task_status == task_status)
+            res = await sess.execute(stmt.order_by(desc(SessionRecord.updated_at)).limit(limit))
             rows = res.scalars().all()
             return [self._session_dict(r) for r in rows]
 
@@ -96,6 +185,11 @@ class SessionTreeStore:
         active_head_id: str | None = None,
         model_override: str | None = None,
         clear_model_override: bool = False,
+        task_status: str | None = None,
+        result_summary: str | None = None,
+        artifact_refs: list[dict[str, Any]] | None = None,
+        pending_question: dict[str, Any] | None = None,
+        clear_pending_question: bool = False,
         tenant: TenantContext | None = None,
     ) -> dict[str, Any] | None:
         ctx = tenant or get_tenant_context()
@@ -119,6 +213,16 @@ class SessionTreeStore:
                 rec.model_override = None
             elif model_override is not None:
                 rec.model_override = model_override
+            if task_status is not None:
+                rec.task_status = task_status
+            if result_summary is not None:
+                rec.result_summary = result_summary
+            if artifact_refs is not None:
+                rec.artifact_refs_json = json.dumps(artifact_refs, ensure_ascii=False, default=str)
+            if clear_pending_question:
+                rec.pending_question_json = None
+            elif pending_question is not None:
+                rec.pending_question_json = json.dumps(pending_question, ensure_ascii=False, default=str)
             rec.updated_at = datetime.now(timezone.utc)
             await sess.flush()
             return self._session_dict(rec)
@@ -174,6 +278,19 @@ class SessionTreeStore:
                     )
                     .values(active_head_id=nid, updated_at=datetime.now(timezone.utc))
                 )
+            if not self.db.is_postgres and role in ("user", "assistant") and content.strip():
+                toks = _tokenize_history(content)
+                if toks:
+                    try:
+                        await sess.execute(
+                            text(
+                                "INSERT INTO session_nodes_fts(node_id, session_id, tokens) "
+                                "VALUES (:nid, :sid, :toks)"
+                            ),
+                            {"nid": nid, "sid": session_id, "toks": toks},
+                        )
+                    except Exception:
+                        pass
         node_dict = self._node_dict(rec)
         if not self.stateless_mode:
             self._append_jsonl(node_dict)
@@ -186,23 +303,28 @@ class SessionTreeStore:
         *,
         tenant: TenantContext | None = None,
     ) -> list[dict[str, Any]]:
-        """Reconstruct ordered root -> head ancestor chain via a single SQL WITH RECURSIVE CTE."""
+        """Reconstruct ordered root -> head ancestor chain via SQL WITH RECURSIVE CTE.
+
+        For zero-copy `branch` sessions rooted at `(parent_session_id, fork_node_id)`,
+        automatically prepends the parent's ancestor path up to `fork_node_id` without duplicating nodes.
+        """
         ctx = tenant or get_tenant_context()
+        smeta = await self.get_session(session_id, tenant=ctx)
+        if smeta is None:
+            return []
+
+        parent_prefix: list[dict[str, Any]] = []
+        if smeta.get("session_kind") == "branch" and smeta.get("parent_session_id") and smeta.get("fork_node_id"):
+            parent_prefix = await self.get_branch_path(
+                str(smeta["parent_session_id"]),
+                str(smeta["fork_node_id"]),
+                tenant=ctx,
+            )
+
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            target_head = head_id
-            if target_head is None:
-                srec = (
-                    await sess.execute(
-                        select(SessionRecord).where(
-                            SessionRecord.id == session_id,
-                            SessionRecord.tenant_id == ctx.tenant_id,
-                            SessionRecord.user_id == ctx.user_id,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if srec is None or not srec.active_head_id:
-                    return []
-                target_head = srec.active_head_id
+            target_head = head_id if head_id is not None else smeta.get("active_head_id")
+            if not target_head:
+                return parent_prefix
 
             cte_sql = text(
                 """
@@ -235,7 +357,7 @@ class SessionTreeStore:
             )
             ordered_ids = [row[0] for row in res.fetchall()]
             if not ordered_ids:
-                return []
+                return parent_prefix
 
             nodes_res = await sess.execute(
                 select(SessionNodeRecord).where(
@@ -245,7 +367,11 @@ class SessionTreeStore:
                 )
             )
             node_map = {n.id: self._node_dict(n) for n in nodes_res.scalars().all()}
-            return [node_map[nid] for nid in ordered_ids if nid in node_map]
+            own_path = [node_map[nid] for nid in ordered_ids if nid in node_map]
+            if not parent_prefix:
+                return own_path
+            seen = {n["id"] for n in parent_prefix}
+            return parent_prefix + [n for n in own_path if n["id"] not in seen]
 
     async def get_full_tree(
         self,
@@ -379,6 +505,15 @@ class SessionTreeStore:
             "tenant_id": rec.tenant_id,
             "user_id": rec.user_id,
             "device_id": rec.device_id,
+            "session_kind": rec.session_kind or "main",
+            "root_session_id": rec.root_session_id or rec.id,
+            "parent_session_id": rec.parent_session_id,
+            "fork_node_id": rec.fork_node_id,
+            "task_status": rec.task_status or "IDLE",
+            "task_goal": rec.task_goal or "",
+            "result_summary": rec.result_summary or "",
+            "artifact_refs": json.loads(rec.artifact_refs_json) if rec.artifact_refs_json else [],
+            "pending_question": json.loads(rec.pending_question_json) if rec.pending_question_json else None,
             "title": rec.title,
             "active_head_id": rec.active_head_id,
             "model_override": rec.model_override,

@@ -22,6 +22,16 @@ class SessionRecord(Base):
     tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     device_id: Mapped[str] = mapped_column(String(64), default="")
+    session_kind: Mapped[str] = mapped_column(String(24), default="main", index=True)  # main | task | branch
+    root_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    parent_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    fork_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    task_status: Mapped[str] = mapped_column(String(32), default="IDLE", index=True)
+    # task_status: IDLE | RUNNING | WAITING_USER | WAITING_AUTH | WAITING_APPROVAL | SUCCEEDED | FAILED | CANCELLED | TIMED_OUT
+    task_goal: Mapped[str] = mapped_column(Text, default="")
+    result_summary: Mapped[str] = mapped_column(Text, default="")
+    artifact_refs_json: Mapped[str] = mapped_column(Text, default="[]")
+    pending_question_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     title: Mapped[str] = mapped_column(String(200), default="新对话")
     active_head_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     model_override: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -31,6 +41,7 @@ class SessionRecord(Base):
 
     __table_args__ = (
         Index("ix_sessions_tenant_user_updated", "tenant_id", "user_id", "updated_at"),
+        Index("ix_sessions_tenant_kind_status", "tenant_id", "user_id", "session_kind", "task_status"),
     )
 
 
@@ -322,6 +333,110 @@ class TenantDocumentRecord(Base):
 
     __table_args__ = (
         Index("ix_tenant_docs_lookup", "tenant_id", "user_id", "doc_key"),
+    )
+
+
+class TurnIdempotencyRecord(Base):
+    """Turn-level message_id deduplication table preventing duplicate task spawns or replies on retries."""
+
+    __tablename__ = "turn_idempotency"
+
+    id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    message_id: Mapped[str] = mapped_column(String(128), index=True)
+    status: Mapped[str] = mapped_column(String(24), default="IN_PROGRESS", index=True)  # IN_PROGRESS | COMPLETED | FAILED
+    run_id: Mapped[str] = mapped_column(String(64), default="")
+    task_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    response_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        Index("ix_turn_idemp_tenant_msg", "tenant_id", "user_id", "message_id"),
+    )
+
+
+class DeliveryOutboxRecord(Base):
+    """Reliable multi-channel result delivery outbox (primary -> offline secondary fallback -> reconnect replay)."""
+
+    __tablename__ = "delivery_outbox"
+
+    delivery_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    source_session_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    kind: Mapped[str] = mapped_column(String(32), default="task_result", index=True)
+    # kind: task_result | task_question | approval_needed | boundary_handoff | notification
+    title: Mapped[str] = mapped_column(String(200), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    payload_json: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String(32), default="PENDING", index=True)
+    # status: PENDING | DELIVERED_PRIMARY | FALLBACK_SECONDARY | ACKED
+    primary_channel: Mapped[str] = mapped_column(String(32), default="primary")
+    delivered_channel: Mapped[str] = mapped_column(String(32), default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    acked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_delivery_tenant_status", "tenant_id", "user_id", "status", "created_at"),
+    )
+
+
+class TaskSuspensionRecord(Base):
+    """Unified suspension checkpoints for missing OAuth auth, clarification slots, or pending approvals."""
+
+    __tablename__ = "task_suspensions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    task_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    reason: Mapped[str] = mapped_column(String(32), default="WAITING_AUTH", index=True)
+    # reason: WAITING_AUTH | WAITING_CLARIFICATION | WAITING_APPROVAL
+    status: Mapped[str] = mapped_column(String(24), default="SUSPENDED", index=True)
+    # status: SUSPENDED | RESUMED | CANCELLED | EXPIRED
+    required_capability: Mapped[str] = mapped_column(String(96), default="", index=True)
+    prompt_to_user: Mapped[str] = mapped_column(Text, default="")
+    options_json: Mapped[str] = mapped_column(Text, default="[]")
+    resume_payload_json: Mapped[str] = mapped_column(Text, default="{}")
+    resolution_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_suspensions_tenant_status", "tenant_id", "user_id", "status", "created_at"),
+    )
+
+
+class CapabilityGapRecord(Base):
+    """Sanitized telemetry ledger of out-of-scope or blocked user intents driving capability evolution."""
+
+    __tablename__ = "capability_gaps"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    session_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    gap_type: Mapped[str] = mapped_column(String(32), default="NO_CHANNEL", index=True)
+    # gap_type: NO_CHANNEL | POLICY_W3 | MISSING_TOOL | MISSING_AUTH
+    capability_key: Mapped[str] = mapped_column(String(96), index=True)
+    domain: Mapped[str] = mapped_column(String(64), default="general", index=True)
+    sanitized_intent: Mapped[str] = mapped_column(Text, default="")
+    fallback_provided: Mapped[str] = mapped_column(String(96), default="")
+    occurrence_count: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(24), default="OPEN", index=True)  # OPEN | RESOLVED
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        Index("ix_cap_gaps_tenant_key_status", "tenant_id", "capability_key", "status"),
     )
 
 

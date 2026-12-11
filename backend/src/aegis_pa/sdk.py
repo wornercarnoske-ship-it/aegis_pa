@@ -8,6 +8,8 @@ from typing import Any
 
 from aegis_pa.config import Settings
 from aegis_pa.db.engine import DatabaseManager
+from aegis_pa.harness.delivery import DeliveryOutboxManager, TurnIdempotencyManager
+from aegis_pa.harness.handoff import CapabilityGapLedger, TaskSuspensionManager
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.recovery import DEFAULT_STALE_AFTER_SECONDS, CrashRecoveryManager
 from aegis_pa.infra.artifact_store import ArtifactStore, DatabaseArtifactStore
@@ -16,11 +18,15 @@ from aegis_pa.infra.worker_pool import DistributedTaskBroker
 from aegis_pa.llm.providers import BaseLLMProvider, ProviderRegistry
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.plugins import AgentPlugin, PluginContext, PluginRegistry
+from aegis_pa.runtime.capabilities import CapabilityRegistry
 from aegis_pa.runtime.compaction import StructuredCompactor
 from aegis_pa.runtime.context_projector import ContextProjector
+from aegis_pa.runtime.history_tools import HistoryRecallService, register_history_recall_tools
 from aegis_pa.runtime.hooks import HarnessHook, HookRegistry, create_default_hook_registry
 from aegis_pa.runtime.loop import AgentRuntime
+from aegis_pa.runtime.preflight import PreflightPlanner
 from aegis_pa.runtime.session_tree import SessionTreeStore
+from aegis_pa.runtime.task_sessions import ResidentSessionOrchestrator
 from aegis_pa.runtime.tools import ToolRegistry, ToolSpec
 from aegis_pa.tenancy import TenantContext, tenant_scope
 
@@ -76,6 +82,30 @@ class TenantHarnessView:
         with tenant_scope(self.ctx):
             return await self._harness.resume(session_id)
 
+    async def send_main(self, user_message: str, **kwargs: Any) -> dict[str, Any]:
+        with tenant_scope(self.ctx):
+            return await self._harness.send_main(user_message, **kwargs)
+
+    async def list_tasks(self, main_session_id: str | None = None) -> list[dict[str, Any]]:
+        with tenant_scope(self.ctx):
+            return await self._harness.orchestrator.list_all_tasks(main_session_id=main_session_id)
+
+    async def cancel_task(self, task_session_id: str) -> dict[str, Any]:
+        with tenant_scope(self.ctx):
+            return await self._harness.orchestrator.cancel_task_session(task_session_id)
+
+    async def list_gaps(self) -> list[dict[str, Any]]:
+        with tenant_scope(self.ctx):
+            return await self._harness.gap_ledger.list_gaps()
+
+    async def replay_deliveries(self, session_id: str) -> list[dict[str, Any]]:
+        with tenant_scope(self.ctx):
+            return await self._harness.delivery_outbox.replay_unacked_on_reconnect(session_id)
+
+    async def ack_delivery(self, delivery_id: str) -> dict[str, Any] | None:
+        with tenant_scope(self.ctx):
+            return await self._harness.delivery_outbox.ack_delivery(delivery_id)
+
 
 class AegisHarness:
     """Standalone, zero-FastAPI embeddable Agent Harness SDK (single-tenant & enterprise multi-tenant).
@@ -101,6 +131,14 @@ class AegisHarness:
         recovery_manager: CrashRecoveryManager,
         plugin_registry: PluginRegistry,
         runtime: AgentRuntime,
+        history_recall: HistoryRecallService,
+        capability_registry: CapabilityRegistry,
+        preflight_planner: PreflightPlanner,
+        turn_idempotency: TurnIdempotencyManager,
+        delivery_outbox: DeliveryOutboxManager,
+        suspension_manager: TaskSuspensionManager,
+        gap_ledger: CapabilityGapLedger,
+        orchestrator: ResidentSessionOrchestrator,
         artifact_store: ArtifactStore | None = None,
         task_broker: DistributedTaskBroker | None = None,
     ) -> None:
@@ -117,6 +155,14 @@ class AegisHarness:
         self.recovery_manager = recovery_manager
         self.plugin_registry = plugin_registry
         self.runtime = runtime
+        self.history_recall = history_recall
+        self.capability_registry = capability_registry
+        self.preflight_planner = preflight_planner
+        self.turn_idempotency = turn_idempotency
+        self.delivery_outbox = delivery_outbox
+        self.suspension_manager = suspension_manager
+        self.gap_ledger = gap_ledger
+        self.orchestrator = orchestrator
         self.artifact_store = artifact_store
         self.task_broker = task_broker
         self._owns_router = isinstance(llm_router, LLMRouter)
@@ -211,6 +257,18 @@ class AegisHarness:
         plugin_registry.apply_all(ctx)
 
         inst_id = instance_id or f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        history_recall = HistoryRecallService(db=db)
+        register_history_recall_tools(tool_registry, history_recall)
+        capability_registry = CapabilityRegistry(tool_registry=tool_registry)
+        preflight_planner = PreflightPlanner(
+            capability_registry=capability_registry,
+            llm_router=llm_router,
+        )
+        turn_idempotency = TurnIdempotencyManager(db=db)
+        delivery_outbox = DeliveryOutboxManager(db=db, redis_cp=redis_cp)
+        suspension_manager = TaskSuspensionManager(db=db)
+        gap_ledger = CapabilityGapLedger(db=db)
+
         hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry, instance_id=inst_id)
         recovery_manager = CrashRecoveryManager(
             db=db, tree_store=tree_store, tool_registry=tool_registry, instance_id=inst_id
@@ -226,7 +284,18 @@ class AegisHarness:
             hitl_manager=hitl_manager,
             hooks=hook_registry,
             compactor=compactor,
+            capability_registry=capability_registry,
             instance_id=inst_id,
+        )
+        orchestrator = ResidentSessionOrchestrator(
+            runtime=runtime,
+            tree_store=tree_store,
+            capability_registry=capability_registry,
+            preflight=preflight_planner,
+            turn_idempotency=turn_idempotency,
+            delivery_outbox=delivery_outbox,
+            suspension_manager=suspension_manager,
+            gap_ledger=gap_ledger,
         )
         task_broker = DistributedTaskBroker(
             redis_cp=redis_cp,
@@ -247,6 +316,14 @@ class AegisHarness:
             recovery_manager=recovery_manager,
             plugin_registry=plugin_registry,
             runtime=runtime,
+            history_recall=history_recall,
+            capability_registry=capability_registry,
+            preflight_planner=preflight_planner,
+            turn_idempotency=turn_idempotency,
+            delivery_outbox=delivery_outbox,
+            suspension_manager=suspension_manager,
+            gap_ledger=gap_ledger,
+            orchestrator=orchestrator,
             artifact_store=artifact_store,
             task_broker=task_broker,
         )
@@ -279,6 +356,13 @@ class AegisHarness:
 
     async def run(self, session_id: str, user_message: str, **kwargs: Any) -> dict[str, Any]:
         return await self.runtime.run_turn(session_id=session_id, user_message=user_message, **kwargs)
+
+    async def send_main(self, user_message: str, **kwargs: Any) -> dict[str, Any]:
+        """Closed-loop Resident Main Session entry (message_id dedup + task spawning + capability handoff)."""
+        return await self.orchestrator.handle_main_turn(user_message=user_message, **kwargs)
+
+    async def resume_auth(self, granted_capabilities: list[str]) -> list[dict[str, Any]]:
+        return await self.orchestrator.resume_suspended_by_auth(granted_capabilities)
 
     async def approve(
         self,
@@ -342,6 +426,7 @@ class AegisHarness:
         )
 
     async def close(self) -> None:
+        await self.orchestrator.close()
         if self._owns_router:
             await self.llm_router.close()
         await self.redis_cp.close()

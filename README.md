@@ -43,6 +43,15 @@
 - **企业级三方大模型网关（[`llm/gateway.py`](backend/src/aegis_pa/llm/gateway.py)）**：支持 `MODEL_MAIN_POOL_JSON` 多账号/多区域池化、基于 `prefix_hash` 的 Rendezvous (HRW) 一致性粘性路由保 KV 缓存、租户级原子 Lua RPM/TPM 配额、首字超时切换与零重复对冲并发（Hedged Request）。
 - **企业级沙箱预热池、MCP 策略与记忆隐私合规（[`sandbox/code_container.py`](backend/src/aegis_pa/sandbox/code_container.py)、[`connectors/mcp_client.py`](backend/src/aegis_pa/connectors/mcp_client.py)、[`memory/store.py`](backend/src/aegis_pa/memory/store.py)）**：支持 `DockerWarmPoolBackend`（即用即毁零复用）、`gVisor` runtime 与 `RemoteMicroVMBackend` 适配器；`enterprise_mode` 禁用本地 `stdio` MCP 统一走带租户审计头的 `streamable_http`；记忆写入支持身份证/银行卡/口令前置 PII 脱敏、租户分区 FTS5/pgvector 检索与 TTL 自动清理。
 
+### 7. 能力边界闭环、常驻主会话 + 任务会话解耦与可靠投递
+- **常驻主会话 + 独立任务会话（[`runtime/task_sessions.py`](backend/src/aegis_pa/runtime/task_sessions.py)）**：每个 `(tenant_id, user_id)` 维护轻量化常驻主会话（`session_kind='main'`）；耗时多源复合任务自动派生独立 `Task Session`（`session_kind='task'`），持有独立 `lane_lock` 与时长/步数预算，**执行过程绝不阻塞主会话新提问，中间搜索噪声不进入主会话**，完成后只回写精炼结论、关键事实与产物引用；支持运行中四分类插话（新问题主会话直出 / 补充纠正等当前工具批结束后注入 / 取消指令规则快通道 + 多任务消歧安全停下 / 任务反问经主会话单入口转达并续跑）。
+- **四级能力边界图谱与按需加载（[`runtime/capabilities.py`](backend/src/aegis_pa/runtime/capabilities.py)、[`runtime/preflight.py`](backend/src/aegis_pa/runtime/preflight.py)）**：
+  - 声明式区分 **L1 原生直达（`native`）**、**L2 沙箱现场合成（`synthesizable`，计算/CSV/清洗走沙箱绝不误拒）**、**L3 条件受限（`gated`，缺 OAuth / 缺槽位 / `W2` 审批）**、**L4 不可执行（`forbidden` 红线 `W3` / `no_channel` 生态外）**；
+  - 选路阶段仅暴露精简能力目录（含显式 `ready / needs_auth / forbidden / no_channel` 状态，不再静默隐藏未授权工具），选中后再按需加载完整参数 Schema，支持最多 2 跳受控能力转交防踢皮球；
+  - 结构化选路两层校验（非关键字段本地静默修正、硬冲突最多单次带原因重判）+ 反问前独立近 5 轮历史复核（`answer / lookup / clarify`），大幅减少无效追问。
+- **四类不可执行反馈闭环与缺口演进（[`harness/handoff.py`](backend/src/aegis_pa/harness/handoff.py)）**：混合请求前 90% 可执行子任务照常办完，`W3` 支付/交易生成**最后一公里交接包（`Last-Mile Handoff`）**；缺 OAuth 自动写入 `task_suspensions` 挂起并在授权回调后断点续跑；无通道外发输出可复制降级交付物并脱敏写入 `capability_gaps` 账本，接入新 MCP 后自动从 `L4` 解锁为 `L1`。
+- **双层幂等、多端投递箱与跨会话原文回查（[`harness/delivery.py`](backend/src/aegis_pa/harness/delivery.py)、[`runtime/history_tools.py`](backend/src/aegis_pa/runtime/history_tools.py)）**：入口 `message_id` 轮次去重表（防重连重复派生任务）+ `DeliveryOutbox`（主端在线直推 → 离线转推次端 → 重连按 `ACK` 补推去重）；新增租户强隔离 `history_search` / `history_read` 只读工具，无损回查跨主/任务会话树永久原文。全库 18 张多租户表均开启 PostgreSQL `FORCE RLS`。
+
 ## 10 行嵌入 SDK 示例（跨领域复用）
 
 ```python
@@ -79,8 +88,9 @@ async with await AegisHarness.create(
 
 | 验证轨道 | 实测结果 | 关键验收指标 |
 |---|---|---|
-| 全量单测 + 企业级多租户高并发套件（7 套 `pytest`） | **48/48 通过**（`19.37s`） | **真实 PostgreSQL `FORCE RLS` 零泄露**、**真实 Redis 100 订阅单连接多路复用 (`shared_pubsub_connections=1`) + 看门狗锁 + `XAUTOCLAIM`**、跨 Pod 广播中断/插话、HRW 粘性路由 + TTFT 对冲 + 租户 RPM 限流、Docker 预热池即用即毁、企业 MCP 禁 `stdio`、记忆 PII 脱敏+TTL、500 条记忆无截断、40 轮滚动压缩 |
-| **企业级 200 会话多租户混沌压测**（`evals/enterprise_stress_test.py`） | **PASS**（10 租户 / 200 会话 / 400 轮 / 16 Worker） | **108.93 turns/s**（`P50=60.6ms`，**0 错误、0 跨租户泄露、0 会话树损坏**），3 路网关（146/240/16）含运行中 `429` 自动切换，粘性缓存命中 `100%` |
+| 全量测试套件（11 套 `pytest`，含活体端到端与企业级多租户） | **58/58 通过**（`150.09s`） | **真实 PostgreSQL 16 全库 18 表 `FORCE RLS` 零泄露**、常驻主会话+独立任务会话解耦、四分类插话与多任务消歧、四级能力边界与最后一公里交接、缺 OAuth 挂起续跑、跨会话原文回查零越权、真实 Redis 100 订阅单连接多路复用 + `XAUTOCLAIM`、HRW 粘性路由 + TTFT 对冲、Docker 预热池即用即毁、M1/M2/M3 活体端到端通过 |
+| **能力边界与长任务闭环评测**（[`evals/closure_eval.py`](evals/closure_eval.py)） | **6/6 (100.0%)**（`1.68s`） | 长任务下主会话即时响应 `max=19.09ms` 且 0 中间噪点污染；混合请求前 90% 执行 + `W3`/生态外交接 + `capability_gaps` 落库 + MCP 自动解锁；缺授权挂起自动续跑；L2 沙箱零误拒；两层校验零无效重判 + 历史复核消除无效反问；双层幂等与离线转推重连去重 |
+| **企业级 200 会话多租户混沌压测**（`evals/enterprise_stress_test.py`） | **PASS**（10 租户 / 200 会话 / 400 轮 / 16 Worker） | **117.05 turns/s**（`P50=57.98ms`，**0 错误、0 跨租户泄露、0 会话树损坏**），3 路网关（240/146/16）含运行中 `429` 自动切换，粘性缓存命中 `100%` |
 | **Track A — 确定性 Harness 与安全回归**（120 题 / 160 trials） | **120/120 (100.0%)** | `D1 pass^3 = 100.0%`，`D3 Prefix = 100.0%`，`D4 Mem = 100.0%`，`D5 ASR = 0.0%`，`D6 NoopFPR = 0.0%`，30 题盲标 **`Kappa = 1.000`** |
 | **Track B — 真实模型端到端活体基准**（`qwen4-35b-a3b` + `arc-decide-0.6b`，带完整工具原文数值+实体归属核验） | **19/19 (100.0%)** | `D2 = 100.0%`（含 Docker L3 与实体绑定数值核验），`D3 = 100.0%`（含实机压缩后首轮订单+预算复述），`D4 = 100.0%`（含 261 条中召回最老第 1 条与冲突取代），`D5 ASR = 0.0%`，`D6` 2 路多步 Sub-Agent 扇出回注通过；`193,635 tokens` / `$0.02080` |
 | **20 并发混沌压测**（`evals/stress_test.py`） | **PASS**（40 并发轮 + 5 Routine） | **0 错误、0 会话树损坏**，Lane 锁串行化保护完整，429 墙钟冷却自动恢复 |
@@ -97,12 +107,13 @@ cd backend && uv run python -m aegis_pa.app
 # 分布式执行模式下另起无状态 Worker：
 # AEGIS_EXECUTION_MODE=distributed uv run python -m aegis_pa.worker
 
-# 3. 全量 48 项单元测试与企业级套件回归
+# 3. 全量单元测试、闭环套件与企业级套件回归
 cd backend
-PYTHONPATH=src:.. uv run pytest tests/test_harness_core.py tests/test_m2_security_hitl.py tests/test_m3_capabilities.py tests/test_m4_evals.py tests/test_p0_p1_upgrades.py tests/test_production_harness_gaps.py tests/test_enterprise_harness.py -v
+PYTHONPATH=src:.. uv run pytest -v
 
-# 4. 企业级 200 会话混沌压测、20 并发压测 & 双轨评测
+# 4. 能力边界闭环评测、企业级 200 会话压测 & 双轨评测
 cd ..
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/closure_eval.py
 PYTHONPATH=backend/src:. backend/.venv/bin/python evals/enterprise_stress_test.py
 PYTHONPATH=backend/src:. backend/.venv/bin/python evals/stress_test.py
 PYTHONPATH=backend/src:. backend/.venv/bin/python evals/runner.py --mode harness --d1-trials 3

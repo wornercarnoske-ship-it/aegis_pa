@@ -24,6 +24,14 @@ __all__ = [
     "EndpointPool",
     "DistributedTaskBroker",
     "HarnessWorker",
+    "CapabilityRegistry",
+    "PreflightPlanner",
+    "ResidentSessionOrchestrator",
+    "DeliveryOutboxManager",
+    "TurnIdempotencyManager",
+    "TaskSuspensionManager",
+    "CapabilityGapLedger",
+    "HistoryRecallService",
 ]
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
@@ -43,6 +51,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "EndpointPool": ("aegis_pa.llm.gateway", "EndpointPool"),
     "DistributedTaskBroker": ("aegis_pa.infra.worker_pool", "DistributedTaskBroker"),
     "HarnessWorker": ("aegis_pa.infra.worker_pool", "HarnessWorker"),
+    "CapabilityRegistry": ("aegis_pa.runtime.capabilities", "CapabilityRegistry"),
+    "PreflightPlanner": ("aegis_pa.runtime.preflight", "PreflightPlanner"),
+    "ResidentSessionOrchestrator": ("aegis_pa.runtime.task_sessions", "ResidentSessionOrchestrator"),
+    "DeliveryOutboxManager": ("aegis_pa.harness.delivery", "DeliveryOutboxManager"),
+    "TurnIdempotencyManager": ("aegis_pa.harness.delivery", "TurnIdempotencyManager"),
+    "TaskSuspensionManager": ("aegis_pa.harness.handoff", "TaskSuspensionManager"),
+    "CapabilityGapLedger": ("aegis_pa.harness.handoff", "CapabilityGapLedger"),
+    "HistoryRecallService": ("aegis_pa.runtime.history_tools", "HistoryRecallService"),
 }
 
 

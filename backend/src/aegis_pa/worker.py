@@ -22,7 +22,9 @@ from aegis_pa.llm.q_llm import QuarantineExtractor
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.memory.store import MemoryStore, register_memory_tools
 from aegis_pa.proactive.routines import RoutineScheduler
+from aegis_pa.runtime.capabilities import CapabilityRegistry
 from aegis_pa.runtime.context_projector import ContextProjector
+from aegis_pa.runtime.history_tools import HistoryRecallService, register_history_recall_tools
 from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.subagent import SubAgentDispatcher, register_subagent_tool
@@ -121,6 +123,9 @@ async def run_worker(cfg: Settings | None = None) -> None:
         tree_store=tree_store,
     )
     register_subagent_tool(tool_registry, subagent)
+    history_recall = HistoryRecallService(db=db)
+    register_history_recall_tools(tool_registry, history_recall)
+    capability_registry = CapabilityRegistry(tool_registry=tool_registry)
 
     instance_id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
     hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry, instance_id=instance_id)
@@ -138,6 +143,7 @@ async def run_worker(cfg: Settings | None = None) -> None:
         redis_cp=redis_cp,
         hitl_manager=hitl_manager,
         google_oauth=google_oauth,
+        capability_registry=capability_registry,
         instance_id=instance_id,
     )
     broker = DistributedTaskBroker(

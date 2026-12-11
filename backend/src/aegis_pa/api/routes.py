@@ -53,10 +53,43 @@ class SendMessageRequest(BaseModel):
     mode: Literal["send", "steer", "followup"] = "send"
     parent_node_id: str | None = None
     model_override: str | None = None
+    message_id: str | None = None
+
+
+class MainMessageRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=32_000)
+    main_session_id: str | None = None
+    message_id: str | None = None
+    model_override: str | None = None
+    allow_task_spawn: bool = True
+    force_spawn_task: bool = False
+    task_timeout_seconds: float | None = Field(default=None, ge=1.0, le=600.0)
+
+
+class ForkSessionRequest(BaseModel):
+    fork_node_id: str | None = None
+    title: str = "分支追问"
+
+
+class ResolveSuspensionRequest(BaseModel):
+    resolution: dict[str, Any] = Field(default_factory=dict)
+    auto_resume: bool = True
 
 
 class UpdateMemoryRequest(BaseModel):
     content: str = Field(max_length=40_000)
+
+
+def _parse_deadline_header(raw: str | None) -> int | None:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        val = int(raw.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid X-Deadline-Ms header: {raw}") from exc
+    if val < 100 or val > 600_000:
+        raise HTTPException(status_code=400, detail="X-Deadline-Ms out of range (100..600000)")
+    return val
 
 
 # ---- Auth & Health ----
@@ -368,3 +401,154 @@ async def update_workspace_memory(body: UpdateMemoryRequest, request: Request) -
     mem_path.write_text(body.content, encoding="utf-8")
     state.projector.invalidate_profile_cache()
     return {"saved": True, "chars": len(body.content)}
+
+
+# ---- Capability Boundary, Resident Main / Task Sessions, Suspensions & Delivery Outbox ----
+
+
+@router.get("/capabilities", dependencies=[Depends(require_local_auth)])
+async def list_capabilities(request: Request) -> dict[str, Any]:
+    state = request.app.state
+    oauth_st = await state.google_oauth.get_status()
+    granted = oauth_st.capabilities if oauth_st.connected else {}
+    directory = state.capability_registry.compact_directory(
+        granted_google_caps=granted,
+        local_sandbox_enabled=state.settings.enable_local_mail_cal_sandbox,
+    )
+    return {"capabilities": directory}
+
+
+@router.get("/capabilities/gaps", dependencies=[Depends(require_local_auth)])
+async def list_capability_gaps(
+    request: Request,
+    status: str | None = Query(default="OPEN"),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict[str, Any]:
+    gaps = await request.app.state.gap_ledger.list_gaps(status=status, limit=limit)
+    return {"gaps": gaps}
+
+
+@router.post("/main/message", dependencies=[Depends(require_local_auth)])
+async def send_main_message(
+    body: MainMessageRequest,
+    request: Request,
+    x_deadline_ms: str | None = Header(default=None, alias="X-Deadline-Ms"),
+) -> dict[str, Any]:
+    deadline_ms = _parse_deadline_header(x_deadline_ms)
+    try:
+        return await request.app.state.orchestrator.handle_main_turn(
+            user_message=body.content,
+            main_session_id=body.main_session_id,
+            message_id=body.message_id,
+            deadline_ms=deadline_ms,
+            model_override=body.model_override,
+            allow_task_spawn=body.allow_task_spawn,
+            force_spawn_task=body.force_spawn_task,
+            task_timeout_seconds=body.task_timeout_seconds,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get("/tasks", dependencies=[Depends(require_local_auth)])
+async def list_task_sessions(
+    request: Request,
+    main_session_id: str | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+) -> dict[str, Any]:
+    tasks = await request.app.state.orchestrator.list_all_tasks(
+        main_session_id=main_session_id,
+        limit=limit,
+    )
+    return {"tasks": tasks}
+
+
+@router.post("/tasks/{task_session_id}/cancel", dependencies=[Depends(require_local_auth)])
+async def cancel_task_session(task_session_id: str, request: Request) -> dict[str, Any]:
+    try:
+        return await request.app.state.orchestrator.cancel_task_session(task_session_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/sessions/{session_id}/fork", dependencies=[Depends(require_local_auth)])
+async def fork_session_branch(
+    session_id: str,
+    body: ForkSessionRequest,
+    request: Request,
+) -> dict[str, Any]:
+    try:
+        branch = await request.app.state.tree_store.fork_branch_session(
+            parent_session_id=session_id,
+            fork_node_id=body.fork_node_id,
+            title=body.title,
+        )
+        return {"session": branch}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get("/suspensions", dependencies=[Depends(require_local_auth)])
+async def list_suspensions(
+    request: Request,
+    session_id: str | None = Query(default=None),
+    status: str | None = Query(default="SUSPENDED"),
+) -> dict[str, Any]:
+    items = await request.app.state.suspension_manager.list_suspensions(
+        session_id=session_id,
+        status=status,
+    )
+    return {"suspensions": items}
+
+
+@router.post("/suspensions/{suspension_id}/resolve", dependencies=[Depends(require_local_auth)])
+async def resolve_suspension(
+    suspension_id: str,
+    body: ResolveSuspensionRequest,
+    request: Request,
+) -> dict[str, Any]:
+    state = request.app.state
+    susp = await state.suspension_manager.resolve_suspension(
+        suspension_id,
+        resolution=body.resolution,
+    )
+    if susp is None:
+        raise HTTPException(status_code=404, detail="Suspension not found")
+    resumed_run = None
+    if body.auto_resume:
+        payload = susp.get("resume_payload") or {}
+        orig = str(payload.get("original_message") or "")
+        sid = str(payload.get("main_session_id") or susp["session_id"])
+        if orig:
+            resumed_run = await state.runtime.run_turn(
+                session_id=sid,
+                user_message=f"[挂起条件已补齐：{json.dumps(body.resolution, ensure_ascii=False)}] {orig}",
+            )
+    return {"suspension": susp, "resumed_run": resumed_run}
+
+
+@router.get("/deliveries", dependencies=[Depends(require_local_auth)])
+async def list_deliveries(
+    request: Request,
+    session_id: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+) -> dict[str, Any]:
+    items = await request.app.state.delivery_outbox.list_deliveries(
+        session_id=session_id,
+        status=status,
+    )
+    return {"deliveries": items}
+
+
+@router.post("/deliveries/{delivery_id}/ack", dependencies=[Depends(require_local_auth)])
+async def ack_delivery(delivery_id: str, request: Request) -> dict[str, Any]:
+    item = await request.app.state.delivery_outbox.ack_delivery(delivery_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Delivery not found")
+    return {"delivery": item}
+
+
+@router.post("/deliveries/reconnect/{session_id}", dependencies=[Depends(require_local_auth)])
+async def replay_deliveries_on_reconnect(session_id: str, request: Request) -> dict[str, Any]:
+    replayed = await request.app.state.delivery_outbox.replay_unacked_on_reconnect(session_id)
+    return {"replayed": replayed, "count": len(replayed)}
