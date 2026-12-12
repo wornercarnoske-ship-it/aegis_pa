@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 import httpx
 from sqlalchemy import select
@@ -255,12 +256,17 @@ class MCPManager:
         self.db = db
         self._owners: dict[str, str] = {}
         self._versions: dict[str, datetime] = {}
-        self._changes = asyncio.Lock()
+        # A slow connection must not hold up other tenants admitted by the same worker.
+        self._tenant_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self.tool_registry = tool_registry
         self.enterprise_mode = enterprise_mode
         self.allow_stdio = allow_stdio
         self._sessions: dict[str, MCPStdioSession | MCPStreamableHttpSession] = {}
         self._server_status: dict[str, dict[str, Any]] = {}
+
+    @property
+    def _changes(self) -> asyncio.Lock:
+        return self._tenant_locks.setdefault(get_tenant_context().namespace, asyncio.Lock())
 
     @property
     def lock_path(self) -> Path:
@@ -487,7 +493,7 @@ class MCPManager:
             }
             self._server_status[key] = info
             return info
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             await session.close()
             raise
 

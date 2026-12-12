@@ -6,10 +6,10 @@ import logging
 import os
 import socket
 import uuid
-from datetime import datetime, timezone
+from contextlib import AsyncExitStack
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from aegis_pa.config import Settings
 from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord
@@ -32,6 +32,7 @@ from aegis_pa.runtime.capabilities import CapabilityRegistry
 from aegis_pa.runtime.compaction import StructuredCompactor
 from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.runtime.continuations import ContinuationDispatcher, stage_continuation
+from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.runtime.hooks import (
     HookRegistry,
     create_default_hook_registry,
@@ -39,12 +40,12 @@ from aegis_pa.runtime.hooks import (
 from aegis_pa.runtime.model_step import ModelStep, dynamic_guidance
 from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.run_lifecycle import RunLifecycle
+from aegis_pa.runtime.run_results import close_reservation
 from aegis_pa.runtime.run_state import ActiveRunController, RunState, TurnState
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tool_step import ToolStep
 from aegis_pa.runtime.tools import ToolRegistry
 from aegis_pa.security.google_oauth import GoogleOAuthManager
-from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -183,10 +184,15 @@ class AgentRuntime:
         parent_node_id: str | None = None,
         model_override: str | None = None,
         deadline_ms: int | None = None,
+        deadline: Deadline | None = None,
+        queue_class: str = "interactive",
         plan: ExecutionPlan | None = None,
         run_id: str | None = None,
         suspension_ids: list[str] | None = None,
     ) -> dict[str, Any]:
+        clock = deadline or Deadline.start(
+            deadline_ms if deadline_ms is not None else self.settings.harness_default_deadline_ms
+        )
         payload = {
             "user_message": user_message,
             "parent_node_id": parent_node_id,
@@ -196,18 +202,24 @@ class AgentRuntime:
             "suspension_ids": suspension_ids or [],
         }
         if self.task_broker is None:
-            return await self.run_turn(session_id=session_id, run_id=run_id, **payload)
+            return await self.run_turn(
+                session_id=session_id, run_id=run_id, deadline=clock, **payload
+            )
         # Task spawns and continuations already have a durable reservation.
         # Direct queued turns also need a row for owner-scoped backlog and expiry.
-        payload["deadline_ms"] = deadline_ms or self.settings.harness_default_deadline_ms
+        payload["deadline_ms"] = clock.remaining_ms
+        payload["deadline_at"] = clock.expires_at
         direct = run_id is None
         if direct:
-            run_id = await self.continuations.reserve_turn(session_id, deadline_ms)
+            run_id = await self.continuations.reserve_turn(session_id, clock)
+        if not clock.remaining_ms:
+            return await self.expire_run(session_id, run_id)
         try:
             job = await self.task_broker.enqueue(
                 job_type="resume_approvals" if user_message is None else "run_turn",
                 session_id=session_id,
                 job_id=run_id,
+                queue_class=queue_class,
                 payload=payload,
             )
         except Exception:
@@ -229,6 +241,7 @@ class AgentRuntime:
         parent_node_id: str | None = None,
         model_override: str | None = None,
         deadline_ms: int | None = None,
+        deadline: Deadline | None = None,
         selected_domains: list[str] | None = None,
         preflight_plan: ExecutionPlan | dict[str, Any] | None = None,
         run_id: str | None = None,
@@ -240,11 +253,24 @@ class AgentRuntime:
         tok_run = ctx_run_id.set(run_id)
         controller = ActiveRunController(run_id=run_id, session_id=session_id)
 
-        limit_ms = (
+        clock = deadline or Deadline.start(
             deadline_ms if deadline_ms is not None else self.settings.harness_default_deadline_ms
         )
         try:
-            async with self.redis_cp.lane_lock(session_id):
+            async with AsyncExitStack() as resources:
+                if not clock.remaining_ms:
+                    return await self.expire_run(session_id, run_id)
+                try:
+                    async with clock.timeout():
+                        await resources.enter_async_context(
+                            self.redis_cp.lane_lock(
+                                session_id, acquire_timeout=clock.remaining_ms / 1000
+                            )
+                        )
+                except TimeoutError:
+                    return await self.expire_run(session_id, run_id)
+                if not clock.remaining_ms:
+                    return await self.expire_run(session_id, run_id)
                 self._active_runs[session_id] = controller
                 with traced_span("agent.run_turn", {"session.id": session_id, "run.id": run_id}):
                     return await self._execute_double_loop(
@@ -252,7 +278,7 @@ class AgentRuntime:
                         initial_message=user_message,
                         explicit_parent_id=parent_node_id,
                         model_override=model_override,
-                        deadline_ms=limit_ms,
+                        deadline=clock,
                         selected_domains=selected_domains,
                         preflight_plan=preflight_plan,
                         suspension_ids=suspension_ids or [],
@@ -380,28 +406,38 @@ class AgentRuntime:
             "resume_run_id": resume_id,
         }
 
-    async def fail_reservation(self, session_id: str, run_id: str, status: str) -> None:
-        ctx = get_tenant_context()
-        async with self.tree_store.db.session() as sess:
-            result = await sess.execute(
-                update(RunExecutionRecord)
-                .where(
-                    RunExecutionRecord.run_id == run_id,
-                    RunExecutionRecord.session_id == session_id,
-                    RunExecutionRecord.tenant_id == ctx.tenant_id,
-                    RunExecutionRecord.user_id == ctx.user_id,
-                    RunExecutionRecord.status.in_(("PREPARING", "QUEUED")),
-                )
-                .values(status=status.upper(), finished_at=datetime.now(timezone.utc))
-            )
-        if result.rowcount:
+    async def expire_run(
+        self, session_id: str, run_id: str, *, queued: bool = False
+    ) -> dict[str, Any]:
+        return await self.fail_reservation(
+            session_id,
+            run_id,
+            "timed_out" if queued else "deadline_exceeded",
+            create_missing=True,
+        )
+
+    async def fail_reservation(
+        self,
+        session_id: str,
+        run_id: str,
+        status: str,
+        *,
+        create_missing: bool = False,
+    ) -> dict[str, Any]:
+        result, changed = await close_reservation(
+            self.tree_store.db,
+            session_id,
+            run_id,
+            status,
+            create_missing=create_missing,
+        )
+        if changed:
             task = await self.tree_store.get_session(session_id)
             if task and task["session_kind"] == "task":
-                await self.delivery_outbox.finish_task(
-                    self.tree_store,
-                    task,
-                    {"status": status, "run_id": run_id},
-                )
+                await self.delivery_outbox.finish_task(self.tree_store, task, result)
+            if result["run_status"] == "TIMED_OUT":
+                await self.redis_cp.publish_event(session_id, "run_done", result)
+        return result
 
     async def _resolve_tools_schema(
         self, selected_domains: list[str] | None = None
@@ -432,7 +468,7 @@ class AgentRuntime:
         explicit_parent_id: str | None,
         suspension_ids: list[str],
         model_override: str | None,
-        deadline_ms: int,
+        deadline: Deadline,
         selected_domains: list[str] | None = None,
         preflight_plan: ExecutionPlan | dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -468,7 +504,8 @@ class AgentRuntime:
             redis=self.redis_cp,
             session=session_meta,
             model=model_override or session_meta.get("model_override"),
-            limit_ms=deadline_ms,
+            limit_ms=deadline.remaining_ms,
+            clock=deadline,
             head=explicit_parent_id
             if explicit_parent_id is not None
             else session_meta.get("active_head_id"),
@@ -484,12 +521,7 @@ class AgentRuntime:
             self.delivery_outbox,
         )
         if prior := await lifecycle.claim(preflight_plan):
-            return {
-                "session_id": session_id,
-                "run_id": run.run_id,
-                "status": prior,
-                "idempotent_replay": True,
-            }
+            return prior
         return await self._drive_run(lifecycle, initial_message, dynamic_guidance(preflight_plan))
 
     async def _drive_run(
@@ -510,11 +542,14 @@ class AgentRuntime:
             self._resolve_tools_schema if self.capability_registry else None,
         )
         turn = TurnState(message, run.domains, [])
-        budget = run.controller.budget = asyncio.timeout(max(0, run.limit_ms) / 1000)
+        budget = run.controller.budget = run.clock.timeout()
         try:
-            async with lifecycle.active(message):
+            if not run.clock.remaining_ms:
+                return await lifecycle.finish("deadline_exceeded", turn)
+            async with AsyncExitStack() as resources:
                 try:
                     async with budget:
+                        await resources.enter_async_context(lifecycle.active(message))
                         while True:
                             status = await self._run_turn_steps(
                                 lifecycle, turn, model, tools, guidance

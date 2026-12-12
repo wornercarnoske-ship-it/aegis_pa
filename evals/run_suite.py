@@ -65,6 +65,7 @@ NON_LIVE_PYTEST_FILES = [
     "tests/test_capability_task_closure.py",
     "tests/test_pa_reliability.py",
     "tests/test_execution_workbench.py",
+    "tests/test_worker_scheduling.py",
 ]
 
 

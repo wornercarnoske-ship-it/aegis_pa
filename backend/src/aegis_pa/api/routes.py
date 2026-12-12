@@ -21,6 +21,7 @@ from aegis_pa.api.auth import (
 )
 from aegis_pa.db.models import UsageEntryRecord
 from aegis_pa.infra.worker_pool import BackpressureError
+from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.tenancy import get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
@@ -262,6 +263,9 @@ async def post_message(
     x_deadline_ms: int | None = Header(default=None, alias="X-Deadline-Ms"),
 ) -> dict[str, Any]:
     state = request.app.state
+    limit = _parse_deadline_header(str(x_deadline_ms) if x_deadline_ms is not None else None)
+    clock = Deadline.start(limit if limit is not None else state.settings.harness_default_deadline_ms)
+    request.state.turn_deadline = clock
     sess = await state.tree_store.get_session(session_id)
     if sess is None:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -288,7 +292,7 @@ async def post_message(
         ), request, str(x_deadline_ms) if x_deadline_ms is not None else None)
         return {
             **result, "session_id": session_id, "action": result["status"],
-            "accepted": result["status"] not in ("failed", "interrupted", "deadline_exceeded"),
+            "accepted": result.get("run_status") not in ("FAILED","TIMED_OUT","CANCELLED","INTERRUPTED") and result["status"] not in ("failed", "interrupted", "deadline_exceeded","timed_out","cancelled"),
         }
 
     # If user hits Enter while running in "send" mode, seamlessly steer the active run
@@ -302,9 +306,9 @@ async def post_message(
         try:
             queued = await state.runtime.dispatch_turn(
                 session_id=session_id, user_message=body.content, parent_node_id=body.parent_node_id,
-                model_override=body.model_override, deadline_ms=x_deadline_ms,
+                model_override=body.model_override, deadline=clock,
             )
-            return {**queued, "accepted": True, "action": "run_queued"}
+            return {**queued, "accepted": queued["status"] == "run_queued", "action": queued["status"]}
         except BackpressureError as exc:
             raise HTTPException(
                 status_code=429,
@@ -321,7 +325,7 @@ async def post_message(
                     user_message=body.content,
                     parent_node_id=body.parent_node_id,
                     model_override=body.model_override,
-                    deadline_ms=x_deadline_ms,
+                    deadline=clock,
                 )
             except Exception as exc:
                 logger.exception("Background run_turn error: %s", exc)
@@ -503,14 +507,21 @@ async def send_main_message(
     x_deadline_ms: str | None = Header(default=None, alias="X-Deadline-Ms"),
 ) -> dict[str, Any]:
     deadline_ms = _parse_deadline_header(x_deadline_ms)
-    await request.app.state.mcp_manager.sync_current_tenant()
+    clock = getattr(request.state, "turn_deadline", None) or Deadline.start(
+        deadline_ms if deadline_ms is not None else request.app.state.settings.harness_default_deadline_ms
+    )
+    try:
+        async with clock.timeout():
+            await request.app.state.mcp_manager.sync_current_tenant()
+    except TimeoutError:
+        return {"status":"deadline_exceeded","message_id":body.message_id,"main_session_id":body.main_session_id}
     try:
         return await request.app.state.orchestrator.handle_main_turn(
             user_message=body.content,
             main_session_id=body.main_session_id,
             parent_node_id=body.parent_node_id,
             message_id=body.message_id,
-            deadline_ms=deadline_ms,
+            deadline=clock,
             model_override=body.model_override,
             allow_task_spawn=body.allow_task_spawn,
             force_spawn_task=body.force_spawn_task,

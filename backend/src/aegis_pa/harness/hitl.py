@@ -71,6 +71,12 @@ class HITLApprovalManager:
                 return True
             if task.task_status not in ("RUNNING", "QUEUED", "NEEDS_ATTENTION", "WAITING_USER", "WAITING_AUTH", "WAITING_APPROVAL"):
                 return False
+            if task.task_run_id and task.task_status in ("RUNNING", "QUEUED"):
+                # The terminal checkpoint can commit just before the outbox transaction.
+                # In that window cancellation must not rewrite a finished run.
+                current = await sess.get(RunExecutionRecord, task.task_run_id, with_for_update=True)
+                if current and current.status in ("COMPLETED", "FAILED", "TIMED_OUT", "INTERRUPTED"):
+                    return False
             actions = (await sess.scalars(select(ActionExecutionRecord).where(
                 ActionExecutionRecord.tenant_id == ctx.tenant_id, ActionExecutionRecord.user_id == ctx.user_id,
                 ActionExecutionRecord.session_id == session_id,
@@ -90,7 +96,7 @@ class HITLApprovalManager:
             await sess.execute(update(RunExecutionRecord).where(
                 RunExecutionRecord.session_id == session_id,
                 RunExecutionRecord.tenant_id == ctx.tenant_id, RunExecutionRecord.user_id == ctx.user_id,
-                RunExecutionRecord.status.in_(("RESUME_PENDING", "DISPATCHING", "NEEDS_ATTENTION", "QUEUED", "PREPARING")),
+                RunExecutionRecord.status.in_(("RESUME_PENDING", "DISPATCHING", "NEEDS_ATTENTION", "QUEUED", "PREPARING", "RUNNING")),
             ).values(status="CANCELLED", resume_json=None, next_dispatch_at=None, finished_at=datetime.now(timezone.utc)))
             task.task_status = "CANCELLED"
             task.result_summary = summary

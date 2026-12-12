@@ -158,16 +158,19 @@ async def run_worker(cfg: Settings | None = None) -> None:
     mcp_manager = MCPManager(
         lock_path=settings.mcp_lock_path, tool_registry=tool_registry, enterprise_mode=True, allow_stdio=False, db=db,
     )
-    worker = HarnessWorker(
-        broker=broker, runtime=runtime, worker_id=instance_id, recovery=recovery_manager, mcp_manager=mcp_manager,
-    )
     scheduler = RoutineScheduler(
+        broker=broker,
         db=db,
         redis_cp=redis_cp,
         tool_registry=tool_registry,
         llm_router=llm_router,
         poll_seconds=settings.routines_poll_interval_seconds,
         instance_id=instance_id,
+    )
+    worker = HarnessWorker(
+        broker=broker, runtime=runtime, worker_id=instance_id, recovery=recovery_manager,
+        mcp_manager=mcp_manager, scheduler=scheduler, max_concurrency=settings.worker_concurrency,
+        interactive_reserved=settings.worker_interactive_reserved,
     )
     scheduler.start()
 

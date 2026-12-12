@@ -17,6 +17,7 @@ from aegis_pa.db.models import (
 )
 from aegis_pa.harness.delivery import DeliveryOutboxManager
 from aegis_pa.runtime.preflight import ExecutionPlan
+from aegis_pa.runtime.run_results import close_reservation
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import ToolRegistry
 from aegis_pa.tenancy import TenantContext, tenant_scope
@@ -342,10 +343,14 @@ class CrashRecoveryManager:
                 # A queued task belongs to the broker, not the gateway which enqueued it.
                 if r.queue_deadline.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc):
                     continue
-                async with self._scan() as sess:
-                    await sess.execute(update(RunExecutionRecord).where(
-                        RunExecutionRecord.run_id == r.run_id, RunExecutionRecord.status == "QUEUED",
-                    ).values(status="TIMED_OUT", finished_at=datetime.now(timezone.utc)))
+                with tenant_scope(tenant_id=r.tenant_id, user_id=r.user_id):
+                    try:
+                        result, changed = await close_reservation(self.db, r.session_id, r.run_id, "timed_out")
+                    except KeyError:
+                        # A session removed after the scan has no recipient.
+                        continue
+                    if changed and self.delivery_outbox:
+                        await self.delivery_outbox.redis_cp.publish_event(r.session_id, "run_done", result)
                 continue
             eligible, reason = self._should_recover(
                 owner_host=r.owner_host or "",

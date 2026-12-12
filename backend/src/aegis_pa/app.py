@@ -193,7 +193,7 @@ def create_app(
             instance_id=instance_id,
         )
         await routines.ensure_default_routines()
-        if cfg.aegis_enable_inline_scheduler:
+        if cfg.aegis_enable_inline_scheduler and cfg.aegis_execution_mode != "distributed":
             routines.start()
 
         hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry, instance_id=instance_id)

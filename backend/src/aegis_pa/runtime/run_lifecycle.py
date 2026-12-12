@@ -15,6 +15,7 @@ from sqlalchemy import update
 from aegis_pa.db.models import RunExecutionRecord
 from aegis_pa.harness.delivery import DeliveryOutboxManager
 from aegis_pa.harness.observability import METRIC_RUNS_TOTAL
+from aegis_pa.runtime.run_results import RESERVATIONS, run_status, snapshot
 from aegis_pa.runtime.run_state import RunState, TurnState, usage_dict
 from aegis_pa.tenancy import get_tenant_context
 
@@ -29,7 +30,7 @@ class RunLifecycle:
     model: str
     delivery: DeliveryOutboxManager
 
-    async def claim(self, plan: dict[str, Any] | None) -> str | None:
+    async def claim(self, plan: dict[str, Any] | None) -> dict[str, Any] | None:
         """Consume each reservation once even after a lost Redis ACK."""
         session_id, run_id, head_id = self.run.session_id, self.run.run_id, self.run.head
         ctx = get_tenant_context()
@@ -45,13 +46,19 @@ class RunLifecycle:
                     or rec.user_id != ctx.user_id
                 ):
                     raise ValueError("Conflicting run identity")
-                if rec.status not in ("PREPARING", "QUEUED", "DISPATCHING", "RESUME_PENDING"):
-                    return rec.status.lower()
+                if rec.status not in RESERVATIONS:
+                    return await snapshot(sess, rec)
             if session.task_status == "CANCELLED":
                 if rec:
                     rec.status = "CANCELLED"
                     rec.finished_at = datetime.now(timezone.utc)
-                return "cancelled"
+                return {
+                    "session_id": session_id,
+                    "run_id": run_id,
+                    "status": "cancelled",
+                    "run_status": "CANCELLED",
+                    "idempotent_replay": True,
+                }
             if rec is None:
                 rec = RunExecutionRecord(
                     run_id=run_id,
@@ -74,7 +81,9 @@ class RunLifecycle:
                 session.task_run_id = run_id
         return None
 
-    async def checkpoint(self, status: str = "RUNNING", error: str = "") -> bool:
+    async def checkpoint(
+        self, status: str = "RUNNING", error: str = "", *, outcome: str | None = None
+    ) -> bool:
         run = self.run
         now = datetime.now(timezone.utc)
         async with run.tree.db.session() as sess:
@@ -88,6 +97,7 @@ class RunLifecycle:
                 )
                 .values(
                     status=status,
+                    outcome=outcome,
                     step=run.step,
                     head_node_id=run.head,
                     heartbeat_at=now,
@@ -188,23 +198,21 @@ class RunLifecycle:
         run = self.run
         if status == "completed" and not (run.answer or {}).get("content", "").strip():
             status = "empty_response"
-        terminal = {
-            "completed": "COMPLETED",
-            "awaiting_approval": "AWAITING_APPROVAL",
-            "cancelled": "CANCELLED",
-            "deadline_exceeded": "TIMED_OUT",
-            "timed_out": "TIMED_OUT",
-        }.get(status, "FAILED")
+        terminal = run_status(status)
         if not await self.checkpoint(
-            terminal, status if terminal in ("FAILED", "TIMED_OUT") else ""
+            terminal, status if terminal in ("FAILED", "TIMED_OUT") else "", outcome=status
         ):
-            return {"session_id": run.session_id, "run_id": run.run_id, "status": "interrupted"}
+            current = await run.persisted_result()
+            if current["run_status"] == "CANCELLED":
+                await run.redis.publish_event(run.session_id, "run_done", current)
+            return current
         METRIC_RUNS_TOTAL.labels(status=status, model=self.model).inc()
         result = {
             "run_id": run.run_id,
             "session_id": run.session_id,
             "trace_id": run.trace_id,
             "status": status,
+            "run_status": terminal,
             "head_node_id": run.head,
             "assistant_node": run.answer,
             "handoff": run.handoff,

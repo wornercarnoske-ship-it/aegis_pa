@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from contextlib import AsyncExitStack
 from typing import Any
 
 from aegis_pa.harness.delivery import DeliveryOutboxManager, TurnIdempotencyManager
@@ -15,9 +14,11 @@ from aegis_pa.harness.handoff import (
 )
 from aegis_pa.infra.worker_pool import BackpressureError
 from aegis_pa.runtime.capabilities import CapabilityRegistry
+from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.runtime.interruptions import classify_interruption, match_choice
 from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.preflight import ExecutionPlan, PreflightPlanner
+from aegis_pa.runtime.run_results import read_run
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.tenancy import TenantContext, get_tenant_context, tenant_scope
 
@@ -142,6 +143,7 @@ class ResidentSessionOrchestrator:
         user_message: str,
         plan: ExecutionPlan,
         deadline_ms: int | None = None,
+        deadline: Deadline | None = None,
         task_timeout_seconds: float | None = None,
         model_override: str | None = None,
         tenant: TenantContext | None = None,
@@ -150,7 +152,8 @@ class ResidentSessionOrchestrator:
         ctx = tenant or get_tenant_context()
         title = f"任务: {user_message.strip().replace(chr(10), ' ')[:28]}"
         timeout_s = float(task_timeout_seconds or self.default_task_timeout_seconds)
-        budget_ms = max(1, int(min(timeout_s * 1000, deadline_ms if deadline_ms is not None else timeout_s * 1000)))
+        task_ms = max(1, int(timeout_s * 1000))
+        clock = (deadline or Deadline.start(deadline_ms if deadline_ms is not None else task_ms)).capped(task_ms)
         run_id = f"run_{uuid.uuid4().hex[:16]}"
         distributed = self.runtime.task_broker is not None
         task_sess = await self.tree_store.create_session(
@@ -162,7 +165,7 @@ class ResidentSessionOrchestrator:
             task_goal=user_message.strip(),
             task_status="QUEUED" if distributed else "RUNNING",
             task_run_id=run_id,
-            queue_deadline=datetime.now(timezone.utc) + timedelta(milliseconds=budget_ms) if distributed else None,
+            queue_deadline=clock.timestamp if distributed else None,
             plan=plan.to_dict(),
             tenant=ctx,
         )
@@ -182,13 +185,15 @@ class ResidentSessionOrchestrator:
         async def dispatch() -> dict[str, Any]:
             return await self.runtime.dispatch_turn(
                 session_id=task_sid, user_message=user_message, model_override=model_override,
-                deadline_ms=budget_ms, plan=plan, run_id=run_id,
+                deadline=clock, plan=plan, run_id=run_id, queue_class="background",
             )
 
         if distributed:
             with tenant_scope(ctx):
                 try:
                     queued = await dispatch()
+                    if queued["status"] != "run_queued":
+                        return {**task_sess, "dispatch_result": queued}
                     return {**task_sess, "job_id": queued["job_id"]}
                 except Exception:
                     await self.runtime.fail_reservation(task_sid, run_id, "failed")
@@ -308,6 +313,7 @@ class ResidentSessionOrchestrator:
         parent_node_id: str | None = None,
         message_id: str | None = None,
         deadline_ms: int | None = None,
+        deadline: Deadline | None = None,
         model_override: str | None = None,
         allow_task_spawn: bool = True,
         force_spawn_task: bool = False,
@@ -316,6 +322,9 @@ class ResidentSessionOrchestrator:
     ) -> dict[str, Any]:
         """Unified closed-loop Main Session entry point (idempotency + interruption + preflight + task spawn + handoff)."""
         ctx = tenant or get_tenant_context()
+        clock = deadline or Deadline.start(
+            self.runtime.settings.harness_default_deadline_ms if deadline_ms is None else deadline_ms
+        )
         with tenant_scope(ctx):
             if main_session_id:
                 main_sess = await self.tree_store.get_session(main_session_id, tenant=ctx)
@@ -334,6 +343,11 @@ class ResidentSessionOrchestrator:
                 )
                 if is_dup:
                     cached = rec.get("response") or {}
+                    if cached.get("status") in ("run_queued", "resume_pending", "needs_attention") and rec["run_id"]:
+                        sid = rec.get("task_session_id") or main_sid
+                        committed = await read_run(self.tree_store.db, sid, rec["run_id"])
+                        if committed:
+                            cached.update(committed)
                     if cached.get("status") == "task_spawned" and rec.get("task_session_id"):
                         current = await self.tree_store.get_session(rec["task_session_id"])
                         if current:
@@ -351,13 +365,15 @@ class ResidentSessionOrchestrator:
             lease = asyncio.create_task(self.turn_idempotency.heartbeat(rec["id"])) if message_id else None
             try:
                 if parent_node_id is not None:
-                    async with self.runtime.redis_cp.lane_lock(main_sid):
+                    async with clock.timeout(), self.runtime.redis_cp.lane_lock(
+                        main_sid, acquire_timeout=clock.remaining_ms / 1000
+                    ):
                         await self.tree_store.move_head(main_sid, parent_node_id, tenant=ctx)
                 result = await self._handle_main_turn_inner(
                     main_sid=main_sid,
                     user_message=user_message,
                     message_id=message_id,
-                    deadline_ms=deadline_ms,
+                    clock=clock,
                     model_override=model_override,
                     allow_task_spawn=allow_task_spawn,
                     force_spawn_task=force_spawn_task,
@@ -372,6 +388,15 @@ class ResidentSessionOrchestrator:
                         task_session_id=result.get("task_session_id"),
                         tenant=ctx,
                     )
+                return result
+            except TimeoutError:
+                if clock.remaining_ms:
+                    if message_id:
+                        await self.turn_idempotency.fail(message_id=message_id, error="timeout", tenant=ctx)
+                    raise
+                result = {"status":"deadline_exceeded", "main_session_id":main_sid,"message_id":message_id}
+                if message_id:
+                    await self.turn_idempotency.complete(message_id=message_id,run_id="",response=result,tenant=ctx)
                 return result
             except Exception as exc:
                 if message_id:
@@ -391,14 +416,15 @@ class ResidentSessionOrchestrator:
         main_sid: str,
         user_message: str,
         message_id: str | None,
-        deadline_ms: int | None,
+        clock: Deadline,
         model_override: str | None,
         allow_task_spawn: bool,
         force_spawn_task: bool,
         task_timeout_seconds: float | None,
         tenant: TenantContext,
     ) -> dict[str, Any]:
-        started = time.monotonic()
+        if not clock.remaining_ms:
+            raise TimeoutError("main deadline")
         recent_branch = await self.tree_store.get_recent_branch(main_sid, tenant=tenant)
         last = next((n for n in reversed(recent_branch) if n["node_type"] in ("user", "assistant")), None)
         details = (last or {}).get("details") or {}
@@ -407,7 +433,7 @@ class ResidentSessionOrchestrator:
             if choice:
                 return await self._resume_choice(
                     main_sid, details["clarification_id"], choice, user_message,
-                    message_id=message_id, deadline_ms=deadline_ms, model_override=model_override, tenant=tenant,
+                    message_id=message_id, deadline_ms=clock.remaining_ms, model_override=model_override, tenant=tenant,
                 )
         active_tasks = await self.list_active_tasks(main_sid, tenant=tenant)
         interruption = self.classify_interruption(user_message, active_tasks)
@@ -422,7 +448,7 @@ class ResidentSessionOrchestrator:
                 "supplement_correction": "补充哪个任务的要求",
             }[ikind]
             msg = f"请明确要{action}？{' / '.join(options)}。请带上任务名或 ID 再发送一次。"
-            await self._append_main_exchange(main_sid, user_message, msg, tenant=tenant)
+            await self._append_main_exchange(main_sid, user_message, msg, tenant=tenant, deadline=clock)
             return {
                 "status": "clarify_task_target", "interruption_kind": ikind,
                 "main_session_id": main_sid, "message_id": message_id,
@@ -460,7 +486,7 @@ class ResidentSessionOrchestrator:
             resolved = await self.suspension_manager.resolve_suspension(
                 suspension_id, resolution={"answer": user_message}, tenant=tenant,
                 resume_message=f"任务问题：{question.get('question', '')}\n用户补充确认：{user_message}",
-                deadline_ms=deadline_ms, model_override=model_override,
+                deadline_ms=clock.remaining_ms, model_override=model_override,
             ) if suspension_id else None
             if not resolved or not resolved.get("resume_run_id"):
                 return {"status": "task_already_resolved", "main_session_id": main_sid,
@@ -504,19 +530,16 @@ class ResidentSessionOrchestrator:
             }
 
         # ---- Branch D: Preflight Capability Boundary Plan (L1/L2/L3/L4) ----
-        granted_caps = await self._granted_google_caps()
-        local_sandbox = bool(self.runtime.settings.enable_local_mail_cal_sandbox)
-        plan = await self.preflight.plan(
-            user_message=user_message,
-            recent_history=recent_branch, session_id=main_sid,
-            granted_google_caps=granted_caps,
-            local_sandbox_enabled=local_sandbox,
-            allow_task_spawn=allow_task_spawn,
-        )
-        if deadline_ms is not None:
-            deadline_ms -= int((time.monotonic() - started) * 1000)
-            if deadline_ms <= 0:
-                return {"status": "deadline_exceeded", "main_session_id": main_sid, "message_id": message_id}
+        async with clock.timeout():
+            granted_caps = await self._granted_google_caps()
+            local_sandbox = bool(self.runtime.settings.enable_local_mail_cal_sandbox)
+            plan = await self.preflight.plan(
+                user_message=user_message,
+                recent_history=recent_branch, session_id=main_sid,
+                granted_google_caps=granted_caps,
+                local_sandbox_enabled=local_sandbox,
+                allow_task_spawn=allow_task_spawn,
+            )
         if force_spawn_task and plan.route not in ("suspend_auth", "handoff_only", "clarify"):
             plan.should_spawn_task = True
             if plan.route in ("direct_answer", "single_capability"):
@@ -547,7 +570,7 @@ class ResidentSessionOrchestrator:
                 tenant=tenant,
             )
             await self._append_main_exchange(
-                main_sid, user_message, plan.clarification_question, tenant=tenant,
+                main_sid, user_message, plan.clarification_question, tenant=tenant, deadline=clock,
                 details={"clarification_id": susp["id"], "options": plan.clarification_options},
             )
             return {
@@ -589,7 +612,7 @@ class ResidentSessionOrchestrator:
                 suspension_ids=auth_ids,
             )
             reply = LastMileHandoffBuilder.render_markdown(handoff or {})
-            await self._append_main_exchange(main_sid, user_message, reply, details={"handoff": handoff}, tenant=tenant)
+            await self._append_main_exchange(main_sid, user_message, reply, details={"handoff": handoff}, tenant=tenant, deadline=clock)
             return {
                 "status": "suspended_waiting_auth",
                 "main_session_id": main_sid,
@@ -605,7 +628,7 @@ class ResidentSessionOrchestrator:
         if plan.route == "handoff_only":
             handoff = LastMileHandoffBuilder.build(plan=plan, user_message=user_message)
             reply = LastMileHandoffBuilder.render_markdown(handoff or {})
-            await self._append_main_exchange(main_sid, user_message, reply, details={"handoff": handoff}, tenant=tenant)
+            await self._append_main_exchange(main_sid, user_message, reply, details={"handoff": handoff}, tenant=tenant, deadline=clock)
             return {
                 "status": "handoff_only",
                 "main_session_id": main_sid,
@@ -622,11 +645,13 @@ class ResidentSessionOrchestrator:
                 main_session_id=main_sid,
                 user_message=user_message,
                 plan=plan,
-                deadline_ms=deadline_ms,
+                deadline=clock,
                 task_timeout_seconds=task_timeout_seconds,
                 model_override=model_override,
                 tenant=tenant,
             )
+            if "dispatch_result" in task_sess:
+                return {**task_sess["dispatch_result"],"task_session_id":task_sess["id"],"main_session_id":main_sid,"message_id":message_id}
             ack = (
                 f"已派生独立后台任务会话（`{task_sess['id']}`）处理您的复合需求，过程不会阻塞主对话，"
                 "您可以随时继续提问、补充条件或取消；完成后我会只交回精炼结论和产物引用。"
@@ -649,6 +674,7 @@ class ResidentSessionOrchestrator:
                 "task": task_sess,
                 "suspensions": suspensions,
                 "job_id": task_sess.get("job_id"),
+                "run_id": task_sess.get("job_id"),
                 "message_id": message_id,
                 "content": ack,
                 "handoff": handoff,
@@ -659,7 +685,7 @@ class ResidentSessionOrchestrator:
         # D5: Direct / Single-Capability / Mixed Executable turn directly in Main Session
         res = await self.runtime.dispatch_turn(
             session_id=main_sid, user_message=user_message, model_override=model_override,
-            deadline_ms=deadline_ms, plan=plan, suspension_ids=auth_ids,
+            deadline=clock, plan=plan, suspension_ids=auth_ids,
         )
         content = _extract_run_content(res)
         handoff = res.get("handoff")
@@ -745,8 +771,16 @@ class ResidentSessionOrchestrator:
         *,
         details: dict[str, Any] | None = None,
         tenant: TenantContext,
+        deadline: Deadline | None = None,
     ) -> None:
-        async with self.runtime.redis_cp.lane_lock(main_sid):
+        async with AsyncExitStack() as resources:
+            if deadline is None:
+                await resources.enter_async_context(self.runtime.redis_cp.lane_lock(main_sid))
+            else:
+                async with deadline.timeout():
+                    await resources.enter_async_context(self.runtime.redis_cp.lane_lock(
+                        main_sid, acquire_timeout=deadline.remaining_ms / 1000,
+                    ))
             await self.tree_store.append_exchange(
                 main_sid, user_text, assistant_text, details=details, tenant=tenant,
             )

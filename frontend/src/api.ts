@@ -52,7 +52,7 @@ export const api = {
   openMainSession: () =>
     apiFetch<{ session: SessionItem }>("/api/main/session", { method: "POST" }),
   sendMain: (main_session_id: string, message_id: string, content: string, model_override?: string | null) =>
-    apiFetch<{ status: string; task_session_id?: string; content?: string }>("/api/main/message", {
+    apiFetch<{ status: string; run_id?: string; run_status?: string; idempotent_replay?: boolean; task_session_id?: string; content?: string }>("/api/main/message", {
       method: "POST",
       body: JSON.stringify({ main_session_id, message_id, content, model_override }),
     }),

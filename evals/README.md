@@ -62,6 +62,8 @@ PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py \
 - 运行 D8、`offline-all` 或 `full` 前，将 `AEGIS_TEST_DATABASE_URL` 和 `AEGIS_TEST_REDIS_URL` 指向独立的测试 PostgreSQL 和 Redis。缺少测试 Redis 地址时，跨进程投递回归会跳过，汇总报告不会标为全通过。另行运行 `tests/test_live_*.py` 时请使用独立的 `DATABASE_URL`、`REDIS_URL` 和 `WORKSPACE_DIR`，邮件日历沙箱测试会重置样本。
 - [可靠性回归](../backend/tests/test_pa_reliability.py)覆盖主会话双入口去重与冲突、澄清消歧、队列满载后的续跑、取消后的旧审批卡、授权状态的一次性消费、租户范围内的手动恢复、分支压缩、一万条同时间戳消息的定位和多厂商请求转换。前缀断言检查发给模型的消息结构，不统计供应商实际缓存命中率。
 - [执行引擎与工作台回归](../backend/tests/test_execution_workbench.py)在隔离 Redis 中验证满载退避、人工接管、并发重投、告警解除和 HTTP 429 重试。另覆盖分支游标、同时间戳翻页、旧 API 兼容与预算终止事件顺序。
+- [Worker 调度回归](../backend/tests/test_worker_scheduling.py)覆盖会话锁超时、单进程交互预留、任务串行、三类队列轮转、失效消费者、取消与超时竞争和原运行重放。使用零模型预算的场景用于检查何时进入模型前的预算检查。[独立在线验收](../backend/tests/test_live_worker_e2e.py)另用真实模型检查后台阻塞期间的主会话响应和原文重放。
+- 集中 `full` 包含在线子集。独立端到端用例需另行运行，会额外调用搜索服务。要统计实际请求，可在隔离工作目录保存 HTTP 日志，按服务端点和响应状态计数。模型账本中的估算成本不包含搜索费用。
 - 用 `--ledger` 和 `--report-dir` 指定独立账本与报告目录。定向重试单独保存，完整通过率取同一批次的报告。
 
 ### 按维度或切分定向抽测

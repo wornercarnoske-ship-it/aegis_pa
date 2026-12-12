@@ -141,6 +141,8 @@ class Settings(BaseSettings):
     model_main_pool_json: str = Field(default="", alias="MODEL_MAIN_POOL_JSON")
     model_ttft_timeout_seconds: float = Field(default=30.0, alias="MODEL_TTFT_TIMEOUT_SECONDS")
     model_hedge_delay_seconds: float = Field(default=0.0, alias="MODEL_HEDGE_DELAY_SECONDS")
+    worker_concurrency: int = Field(default=4, ge=1, le=128, alias="AEGIS_WORKER_CONCURRENCY")
+    worker_interactive_reserved: int = Field(default=1, ge=0, le=127, alias="AEGIS_WORKER_INTERACTIVE_RESERVED")
     dispatch_max_attempts: int = Field(default=5, ge=1, le=100, alias="AEGIS_DISPATCH_MAX_ATTEMPTS")
     dispatch_backoff_seconds: float = Field(default=5, gt=0, le=300, alias="AEGIS_DISPATCH_BACKOFF_SECONDS")
     dispatch_warn_seconds: float = Field(default=60, gt=0, alias="AEGIS_DISPATCH_WARN_SECONDS")

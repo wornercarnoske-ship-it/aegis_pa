@@ -159,6 +159,7 @@ class DatabaseManager:
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                 ],
                 "run_executions": [
+                    ("outcome", "VARCHAR(64)"),
                     ("plan_json", "TEXT"),
                     ("resume_json", "TEXT"),
                     ("dispatch_attempts", "INTEGER NOT NULL DEFAULT 0"),

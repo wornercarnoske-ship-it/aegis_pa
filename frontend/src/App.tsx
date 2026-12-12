@@ -46,6 +46,27 @@ const taskLabels: Record<TaskStatus, string> = {
   WAITING_APPROVAL: "待审批", SUCCEEDED: "已完成", TIMED_OUT: "已超时", FAILED: "未完成", CANCELLED: "已取消",
 };
 
+function turnFeedback(status: string, replay = false, checkpoint?: string): string {
+  switch (status) {
+    case "task_spawned": return "已转到后台，可继续提问。";
+    case "run_queued": return "已进入队列，等待执行。";
+    case "in_progress":
+    case "running": return "这条消息正在处理。";
+    case "cancelled": return "任务已取消。";
+    case "timed_out":
+    case "deadline_exceeded": return "请求已超时，请核对执行记录后再试。";
+    case "interrupted": return "执行已中断，请查看会话记录。";
+    case "resume_pending":
+    case "needs_attention": return "回复已记录，请查看任务队列。";
+    case "awaiting_approval": return "操作正在等待审批。";
+    case "completed":
+    case "succeeded": return replay ? "已找到原回复，没有重复执行。" : "";
+    case "token_budget_exceeded": return "已达到本轮用量上限。";
+    case "failed": return "本次请求未完成，请核对执行记录后再试。";
+    default: return checkpoint === "FAILED" ? "本次请求未完成，请查看执行记录。" : "";
+  }
+}
+
 const QUICK_PROMPTS = [
   "我下周三去上海出差，查下我邮箱里的航班确认单、那天上海天气、静安寺 800 元以内酒店，检查周三下午日历有没有冲突，把航班写入日历并给 boss@company.local 起草报备邮件",
   "查一下邮箱里那封静安酒店 5 折优惠券邮件说了什么（验证 HTML 隐写清洗 + Q-LLM 隔离防注入）",
@@ -367,9 +388,8 @@ export default function App() {
     });
 
     onEvent("run_done", (d) => {
-      if (d.status && !["completed", "awaiting_approval", "cancelled"].includes(String(d.status))) {
-        setComposerFeedback(`本次请求未完成（${String(d.status)}）`);
-      }
+      const message = turnFeedback(String(d.status ?? ""), false, String(d.run_status ?? ""));
+      if (message) setComposerFeedback(message);
       finishedRun.current = String(d.run_id ?? "");
       sync();
     });
@@ -449,13 +469,11 @@ export default function App() {
         const reply = await api.sendMain(activeSessionId, id, text, tree?.session.model_override);
         lastSubmission.current = null;
         if (activeId.current !== activeSessionId) return;
-        if (reply.status === "task_spawned") setComposerFeedback("已转到后台，可继续提问。");
-        if (reply.status === "run_queued") setComposerFeedback("已进入队列，等待执行。");
-        if (["interrupted", "failed", "deadline_exceeded"].includes(reply.status)) {
-          setComposerFeedback("本次请求未完成，请核对执行记录后再试。");
+        // A fast worker can finish before the gateway returns its admission receipt.
+        if (reply.status !== "run_queued" || reply.run_id !== finishedRun.current) {
+          const message = turnFeedback(reply.status, reply.idempotent_replay, reply.run_status);
+          if (message) setComposerFeedback(message);
         }
-        if (["resume_pending", "needs_attention"].includes(reply.status)) setComposerFeedback("回复已记录，请查看任务队列。");
-        if (reply.status === "in_progress") setComposerFeedback("这条消息正在处理。");
         await refreshSession(activeSessionId).catch(() => setComposerFeedback("已发送，请刷新查看结果。"));
         return;
       }

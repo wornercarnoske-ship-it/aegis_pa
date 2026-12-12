@@ -525,12 +525,12 @@ class RedisControlPlane:
         lock_key = f"pa:lane:{session_id}"
         token = uuid.uuid4().hex
         ttl = max(2, int(ttl_seconds))
-        deadline = time.time() + acquire_timeout
+        deadline = time.monotonic() + acquire_timeout
 
         if self._client is not None and self._connected:
             acquired = False
             sleep_s = 0.015
-            while time.time() < deadline:
+            while time.monotonic() < deadline:
                 if await self._client.set(lock_key, token, nx=True, ex=ttl):
                     acquired = True
                     break
@@ -568,7 +568,7 @@ class RedisControlPlane:
             if cur is None or now >= cur[1]:
                 self._broker.locks[lock_key] = (token, now + ttl)
                 break
-            if now >= deadline:
+            if time.monotonic() >= deadline:
                 raise TimeoutError(f"Could not acquire lane lock for session {session_id}")
             await asyncio.sleep(sleep_s + random.uniform(0.0, 0.01))
             sleep_s = min(0.12, sleep_s * 1.5)

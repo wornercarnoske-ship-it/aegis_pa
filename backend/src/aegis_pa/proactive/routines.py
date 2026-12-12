@@ -13,6 +13,7 @@ from sqlalchemy import desc, or_, select, update
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import RoutineRecord
 from aegis_pa.infra.redis_client import RedisControlPlane
+from aegis_pa.infra.worker_pool import BackpressureError, DistributedTaskBroker
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.runtime.tools import ToolRegistry
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -46,8 +47,10 @@ class RoutineScheduler:
         llm_router: LLMRouter,
         poll_seconds: int = 30,
         instance_id: str | None = None,
+        broker: DistributedTaskBroker | None = None,
     ) -> None:
         self.db = db
+        self.broker = broker
         self.redis_cp = redis_cp
         self.tool_registry = tool_registry
         self.llm_router = llm_router
@@ -125,7 +128,29 @@ class RoutineScheduler:
                 tid = getattr(r, "tenant_id", "default") or "default"
                 uid = getattr(r, "user_id", "default") or "default"
                 with tenant_scope(tenant_id=tid, user_id=uid):
-                    await self.run_routine(r.id, force_push=False)
+                    if self.broker is None:
+                        await self.run_routine(r.id, force_push=False, only_if_due=True)
+                    else:
+                        await self._enqueue_due(r)
+
+    async def _enqueue_due(self, routine: RoutineRecord) -> None:
+        # Pollers share a short-lived admission marker. Execution rechecks the
+        # current schedule under the routine lock, even after an expired marker.
+        assert self.broker is not None
+        stamp = routine.last_run_at.isoformat() if routine.last_run_at else "first"
+        key = f"routine-due:{routine.id}:{stamp}"
+        try:
+            async with self.redis_cp.lane_lock(key, acquire_timeout=0.05):
+                if await self.redis_cp.cache_get(key):
+                    return
+                env = await self.broker.enqueue(
+                    job_type="routine", session_id=f"routine:{routine.id}", queue_class="scheduled",
+                    payload={"routine_id":routine.id, "last_run":stamp},
+                )
+                await self.redis_cp.cache_set(key,env.job_id,ttl_seconds=max(120,self.poll_seconds*2))
+        except (TimeoutError, BackpressureError):
+            # A peer may hold the claim, or the next tick can retry admission.
+            return
 
     async def create_routine(
         self,
@@ -202,6 +227,8 @@ class RoutineScheduler:
         force_push: bool = False,
         override_snapshot: str | None = None,
         simulate_failure: bool = False,
+        only_if_due: bool = False,
+        expected_last_run: str | None = None,
     ) -> dict[str, Any]:
         """Execute a routine pass safely under multi-replica leader claim + Quiet-on-Noop gating."""
         ctx = get_tenant_context()
@@ -225,6 +252,14 @@ class RoutineScheduler:
                     if rec is None:
                         raise KeyError(f"Routine not found: {routine_id}")
 
+                    if only_if_due:
+                        stamp = rec.last_run_at.isoformat() if rec.last_run_at else "first"
+                        last = rec.last_run_at
+                        if last and last.tzinfo is None:
+                            last = last.replace(tzinfo=timezone.utc)
+                        if (not rec.enabled or (expected_last_run and stamp != expected_last_run)
+                                or (last and now_utc - last < timedelta(minutes=max(1,rec.interval_minutes)))):
+                            return {"id":routine_id,"verdict":"SKIPPED_NOT_DUE","main_llm_called":False}
                     claim_res = await sess.execute(
                         update(RoutineRecord)
                         .where(

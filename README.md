@@ -64,7 +64,21 @@ Aegis-PA 可以从邮件中查找航班、检查日历冲突、比价酒店、�
 - [崩溃恢复](backend/src/aegis_pa/harness/recovery.py)检查任务预留记录、运行心跳和未完成的消息。未开始执行的队列项可由另一 Worker 接管。已中断的任务保留执行记录并向主会话投递通知。已经完成但尚未投递的任务从检查点补发回执。任务状态、回执节点和 Outbox 记录在同一事务提交，工作台读取后按 `delivery_id` 确认。
 - `POST /api/main/session` 获取常驻主会话。`POST /api/main/message` 和发往主会话的 `POST /api/sessions/{session_id}/messages` 共用编排器。客户端重试应复用原 `message_id`。新请求会记录消息正文和分支的摘要，复用同一 ID 更改正文或指定分支时返回 HTTP 409。老版本记录保留原重放行为。显式 `steer` 和 `followup` 优先转交正在执行的轮次。新建普通对话使用 `chat` 类型。
 
-### 8. 队列治理和人工接管
+### 8. 分级调度、时限和人工接管
+
+[Worker](backend/src/aegis_pa/infra/worker_pool.py) 在同一进程内并行处理不同会话。同一会话由本地调度器按领取顺序执行，跨进程仍通过 Redis 会话锁互斥。用户交互沿用原队列，后台任务与定时巡检使用独立队列。三类队列都有任务时，按 4∶2∶1 轮转取件，每类内部按租户权重分配。预留执行容量不能绕过租户和集群入队限额。
+
+| 配置 | 默认值 | 行为 |
+|---|---:|---|
+| `AEGIS_WORKER_CONCURRENCY` | 4 | 单个 Worker 进程最多并行执行的任务数 |
+| `AEGIS_WORKER_INTERACTIVE_RESERVED` | 1 | 留给交互请求的执行位置。有效值最多为并发数减一，避免后台任务无法启动 |
+
+分布式模式下，由 Worker 扫描到期巡检并提交到定时队列。取件时再次确认巡检启用状态和上次执行时间。运行期间续租待确认消息。被接管的旧消费者不能再确认同一条消息。对接自定义消费者时，`process_one()` 每次仍然处理一个任务，常驻进程通过 `run_forever()` 开启有界并发。
+
+[时间预算](backend/src/aegis_pa/runtime/deadline.py)从消息入口开始。跨进程传递绝对到期时间，进程内使用单调时钟。选路、排队、会话锁等待、模型请求和工具执行共用剩余时间。跨机器部署需保持时钟同步。超时后停止业务执行，写回终态、回执和释放锁可能占用额外时间。
+
+[结果读取](backend/src/aegis_pa/runtime/run_results.py)以 `run_executions` 为准。重发相同消息 ID 时，已经入队的普通轮次会返回当前运行状态，成功时按原节点取回答。已取消或已完成的运行收到过期消息时，直接返回已提交结果，避免再次发出超时通知。
+
 
 [续跑调度器](backend/src/aegis_pa/runtime/continuations.py)在审批、补充答复和中断恢复的事务内持久化请求。网关只重投未开始执行的续跑请求，沿用同一运行 ID。新消息遇到队列满载时会返回 HTTP 429，客户端可在等待后用相同内容和消息 ID 再试。
 
@@ -91,9 +105,9 @@ Aegis-PA 可以从邮件中查找航班、检查日历冲突、比价酒店、�
 
 ### 升级注意事项
 
-首次启动自动执行增量迁移。新增 `turn_idempotency.request_hash` 和 `run_executions` 的续跑内容、尝试次数、失败次数、失败类别与下次投递时间。网关和 Worker 应使用相同版本。手动恢复仅处理当前用户的数据，跨租户扫描由启动和定时恢复执行。前端新增 `react-virtuoso`，使用锁文件运行 `npm ci` 后重新构建。
+首次启动时数据库自动增加可空的 `run_executions.outcome` 字段，用于保存具体结果码，旧记录按原有状态读取。网关与 Worker 应同步升级。旧 Worker 无法消费新增的后台和定时队列。手动恢复仅处理当前用户的数据，跨租户扫描由启动和定时恢复执行。前端新增 `react-virtuoso`，使用锁文件运行 `npm ci` 后重新构建。
 
-## 10 行嵌入 SDK 示例## 10 行嵌入 SDK 示例（跨领域复用）
+## 10 行嵌入 SDK 示例（跨领域复用）
 
 ```python
 from pathlib import Path

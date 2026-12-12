@@ -6,20 +6,35 @@ import logging
 import time
 import uuid
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from aegis_pa.harness.observability import METRIC_QUEUE_JOBS_TOTAL
 from aegis_pa.infra.redis_client import RedisControlPlane
+from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.tenancy import TenantContext, get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
+
+CLASSES = ("interactive", "background", "scheduled")
+# Unequal service shares, with regular opportunities for lower-priority work.
+_ROTATION = (
+    "interactive",
+    "background",
+    "interactive",
+    "interactive",
+    "scheduled",
+    "interactive",
+    "background",
+)
 
 
 class BackpressureError(RuntimeError):
     """Raised when per-tenant queue quota or global broker backlog capacity is saturated (HTTP 429)."""
 
-    def __init__(self, message: str, *, retry_after_seconds: float = 2.0, tenant_id: str = "default") -> None:
+    def __init__(
+        self, message: str, *, retry_after_seconds: float = 2.0, tenant_id: str = "default"
+    ) -> None:
         super().__init__(message)
         self.retry_after_seconds = retry_after_seconds
         self.tenant_id = tenant_id
@@ -38,12 +53,15 @@ class JobEnvelope:
     enqueued_at: float = field(default_factory=time.time)
     stream_entry_id: str = ""
     stream_key: str = ""
+    queue_class: str = "interactive"
+    consumer: str = ""
 
     def to_json(self) -> str:
         return json.dumps(
             {
                 "job_id": self.job_id,
                 "job_type": self.job_type,
+                "queue_class": self.queue_class,
                 "tenant_id": self.tenant_id,
                 "user_id": self.user_id,
                 "device_id": self.device_id,
@@ -62,6 +80,7 @@ class JobEnvelope:
         return cls(
             job_id=str(d["job_id"]),
             job_type=str(d["job_type"]),
+            queue_class=str(d.get("queue_class", "interactive")),
             tenant_id=str(d.get("tenant_id") or "default"),
             user_id=str(d.get("user_id") or "default"),
             device_id=str(d.get("device_id") or ""),
@@ -78,11 +97,11 @@ class JobEnvelope:
 class _SharedMemQueueState:
     """In-memory multi-worker fair-queue state (used when Redis is absent in offline tests)."""
 
-    tenant_queues: dict[str, deque[JobEnvelope]] = field(default_factory=dict)
+    tenant_queues: dict[tuple[str, str], deque[JobEnvelope]] = field(default_factory=dict)
     tenant_weights: dict[str, int] = field(default_factory=dict)
-    tenant_order: deque[str] = field(default_factory=deque)
-    rr_cursor: list[tuple[str, int]] = field(default_factory=list)
-    inflight: dict[str, tuple[JobEnvelope, str, float]] = field(default_factory=dict)  # job_id -> (env, worker_id, claimed_at)
+    inflight: dict[str, tuple[JobEnvelope, str, float]] = field(
+        default_factory=dict
+    )  # job_id -> (env, worker_id, claimed_at)
     results: dict[str, dict[str, Any]] = field(default_factory=dict)
     max_per_tenant: int = 16
     max_global: int = 512
@@ -114,8 +133,9 @@ class DistributedTaskBroker:
         self.max_pending_per_tenant = max(1, max_pending_per_tenant)
         self.max_total_pending = max(10, max_total_pending)
         self._known_groups: set[str] = set()
-        self._tenant_rr_order: list[str] = []
-        self._tenant_rr_idx = 0
+        self._tenant_cursor = dict.fromkeys(CLASSES, 0)
+        self._rotation = 0
+        self._claim_cursors: dict[str, str] = {}
 
         # Attach shared memory queue state onto redis_cp._broker so multiple workers share state cleanly
         broker_obj = redis_cp._broker
@@ -131,11 +151,16 @@ class DistributedTaskBroker:
         self._mem.max_per_tenant = self.max_pending_per_tenant
         self._mem.max_global = self.max_total_pending
 
-    def _stream_key(self, tenant_id: str) -> str:
-        return f"pa:jobs:{self.queue_name}:{tenant_id}"
+    def _stream_key(self, tenant_id: str, queue_class: str = "interactive") -> str:
+        if queue_class == "interactive":
+            # Existing streams remain readable during upgrades.
+            return f"pa:jobs:{self.queue_name}:{tenant_id}"
+        return f"pa:lanes:{self.queue_name}:{queue_class}:{tenant_id}"
 
-    def _active_tenants_key(self) -> str:
-        return f"pa:jobs:{self.queue_name}:tenants"
+    def _active_tenants_key(self, queue_class: str = "interactive") -> str:
+        if queue_class == "interactive":
+            return f"pa:jobs:{self.queue_name}:tenants"
+        return f"pa:lanes:{self.queue_name}:{queue_class}:tenants"
 
     def _tenant_weight_key(self, tenant_id: str) -> str:
         return f"pa:jobs:{self.queue_name}:weight:{tenant_id}"
@@ -171,11 +196,15 @@ class DistributedTaskBroker:
         payload: dict[str, Any] | None = None,
         tenant: TenantContext | None = None,
         job_id: str | None = None,
+        queue_class: str = "interactive",
     ) -> JobEnvelope:
+        if queue_class not in CLASSES:
+            raise ValueError(f"Unknown queue class: {queue_class}")
         ctx = tenant or get_tenant_context()
         env = JobEnvelope(
             job_id=job_id or f"job_{uuid.uuid4().hex[:12]}",
             job_type=job_type,
+            queue_class=queue_class,
             tenant_id=ctx.tenant_id,
             user_id=ctx.user_id,
             device_id=ctx.device_id,
@@ -186,10 +215,11 @@ class DistributedTaskBroker:
 
         r = self._redis
         if r is not None:
-            skey = self._stream_key(ctx.tenant_id)
+            skey = self._stream_key(ctx.tenant_id, queue_class)
             await self._ensure_group(skey)
             # Publish and account atomically. Never trim unacknowledged stream entries.
-            entry_id = await r.eval("""
+            entry_id = await r.eval(
+                """
                 if tonumber(redis.call('get', KEYS[1]) or 0) >= tonumber(ARGV[1]) then return -1 end
                 if tonumber(redis.call('get', KEYS[2]) or 0) >= tonumber(ARGV[2]) then return -2 end
                 local id = redis.call('xadd', KEYS[3], '*', 'job', ARGV[3])
@@ -198,12 +228,24 @@ class DistributedTaskBroker:
                 redis.call('incr', KEYS[1])
                 redis.call('incr', KEYS[2])
                 return id
-            """, 5, self._tenant_pending_key(ctx.tenant_id), self._total_pending_key(), skey,
-                self._active_tenants_key(), self._tenant_weight_key(ctx.tenant_id),
-                self.max_pending_per_tenant, self.max_total_pending, env.to_json(), ctx.tenant_id, ctx.priority_weight)
+            """,
+                5,
+                self._tenant_pending_key(ctx.tenant_id),
+                self._total_pending_key(),
+                skey,
+                self._active_tenants_key(queue_class),
+                self._tenant_weight_key(ctx.tenant_id),
+                self.max_pending_per_tenant,
+                self.max_total_pending,
+                env.to_json(),
+                ctx.tenant_id,
+                ctx.priority_weight,
+            )
             if entry_id in (-1, -2):
                 scope = "tenant" if entry_id == -1 else "global"
-                METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status=f"rejected_{scope}_cap").inc()
+                METRIC_QUEUE_JOBS_TOTAL.labels(
+                    queue=self.queue_name, status=f"rejected_{scope}_cap"
+                ).inc()
                 raise BackpressureError(f"{scope} queue saturated", tenant_id=ctx.tenant_id)
             env.stream_entry_id = str(entry_id)
             env.stream_key = skey
@@ -212,162 +254,206 @@ class DistributedTaskBroker:
 
         # In-memory Weighted Fair Queue enqueue
         async with self._mem.lock:
-            q = self._mem.tenant_queues.get(ctx.tenant_id)
-            queued_cnt = len(q) if q else 0
-            inflight_cnt = sum(1 for (e, _, _) in self._mem.inflight.values() if e.tenant_id == ctx.tenant_id)
+            queued_cnt = sum(
+                len(q) for (_, tid), q in self._mem.tenant_queues.items() if tid == ctx.tenant_id
+            )
+            inflight_cnt = sum(
+                1 for (e, _, _) in self._mem.inflight.values() if e.tenant_id == ctx.tenant_id
+            )
             if queued_cnt + inflight_cnt >= self.max_pending_per_tenant:
-                METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status="rejected_tenant_cap").inc()
+                METRIC_QUEUE_JOBS_TOTAL.labels(
+                    queue=self.queue_name, status="rejected_tenant_cap"
+                ).inc()
                 raise BackpressureError(
                     f"Tenant '{ctx.tenant_id}' queue saturated ({queued_cnt + inflight_cnt}/{self.max_pending_per_tenant})",
                     retry_after_seconds=2.0,
                     tenant_id=ctx.tenant_id,
                 )
-            total_cnt = sum(len(dq) for dq in self._mem.tenant_queues.values()) + len(self._mem.inflight)
+            total_cnt = sum(len(dq) for dq in self._mem.tenant_queues.values()) + len(
+                self._mem.inflight
+            )
             if total_cnt >= self.max_total_pending:
-                METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status="rejected_global_cap").inc()
+                METRIC_QUEUE_JOBS_TOTAL.labels(
+                    queue=self.queue_name, status="rejected_global_cap"
+                ).inc()
                 raise BackpressureError(
                     f"Cluster job backlog saturated ({total_cnt}/{self.max_total_pending})",
                     retry_after_seconds=3.0,
                     tenant_id=ctx.tenant_id,
                 )
-            if ctx.tenant_id not in self._mem.tenant_queues:
-                self._mem.tenant_queues[ctx.tenant_id] = deque()
-                self._mem.tenant_order.append(ctx.tenant_id)
             self._mem.tenant_weights[ctx.tenant_id] = ctx.priority_weight
-            self._mem.tenant_queues[ctx.tenant_id].append(env)
+            env.stream_entry_id = uuid.uuid4().hex
+            self._mem.tenant_queues.setdefault((queue_class, ctx.tenant_id), deque()).append(env)
             METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status="enqueued").inc()
             return env
 
-    async def dequeue_fair(self, worker_id: str) -> JobEnvelope | None:
-        """Dequeue 1 job using Weighted Fair Round-Robin across active tenants (zero noisy-neighbor starvation)."""
+    def _priorities(self, allowed: tuple[str, ...]) -> list[str]:
+        order = _ROTATION[self._rotation :] + _ROTATION[: self._rotation]
+        return list(dict.fromkeys(q for q in order if q in allowed))
+
+    def _tenants(self, queue_class: str, weights: dict[str, int]) -> list[str]:
+        slots = [t for t in sorted(weights) for _ in range(max(1, min(5, weights[t])))]
+        if not slots:
+            return []
+        start = self._tenant_cursor[queue_class] % len(slots)
+        self._tenant_cursor[queue_class] = (start + 1) % len(slots)
+        return list(dict.fromkeys(slots[start:] + slots[:start]))
+
+    async def dequeue_fair(
+        self, worker_id: str, *, allowed: tuple[str, ...] = CLASSES
+    ) -> JobEnvelope | None:
+        r = self._redis
+        for lane in self._priorities(allowed):
+            if r is not None:
+                tenants = sorted(await r.smembers(self._active_tenants_key(lane)))
+                if not tenants:
+                    continue
+                weights = await r.mget([self._tenant_weight_key(t) for t in tenants])
+                for tid in self._tenants(lane, {t: int(w or 1) for t, w in zip(tenants, weights)}):
+                    key = self._stream_key(tid, lane)
+                    await self._ensure_group(key)
+                    resp = await r.xreadgroup(self.GROUP_NAME, worker_id, {key: ">"}, count=1)
+                    if resp and resp[0][1]:
+                        eid, fields = resp[0][1][0]
+                        env = JobEnvelope.from_json(
+                            fields["job"], stream_entry_id=str(eid), stream_key=key
+                        )
+                        self._rotation = (self._rotation + 1) % len(_ROTATION)
+                        env.consumer = worker_id
+                        return env
+            else:
+                async with self._mem.lock:
+                    tenants = {
+                        t: self._mem.tenant_weights[t]
+                        for q, t in self._mem.tenant_queues
+                        if q == lane
+                    }
+                    for tid in self._tenants(lane, tenants):
+                        q = self._mem.tenant_queues[(lane, tid)]
+                        env = replace(q.popleft(), consumer=worker_id)
+                        if not q:
+                            del self._mem.tenant_queues[(lane, tid)]
+                            if not any(
+                                (other, tid) in self._mem.tenant_queues for other in CLASSES
+                            ):
+                                self._mem.tenant_weights.pop(tid, None)
+                        self._mem.inflight[env.stream_entry_id] = (env, worker_id, time.monotonic())
+                        self._rotation = (self._rotation + 1) % len(_ROTATION)
+                        return env
+        return None
+
+    async def renew(self, env: JobEnvelope) -> bool:
+        """Renew the PEL idle time only for the current consumer. Never steal a newer lease."""
         r = self._redis
         if r is not None:
-            tenants = sorted(await r.smembers(self._active_tenants_key()))
-            if not tenants:
-                return None
-            # Build weighted rotation slots across currently active tenants
-            weighted_slots: list[str] = []
-            for tid in tenants:
-                w = int(await r.get(self._tenant_weight_key(tid)) or 1)
-                weighted_slots.extend([tid] * max(1, min(5, w)))
-            if not weighted_slots:
-                return None
-            start = self._tenant_rr_idx % len(weighted_slots)
-            ordered = weighted_slots[start:] + weighted_slots[:start]
-            self._tenant_rr_idx = (start + 1) % len(weighted_slots)
-
-            seen: set[str] = set()
-            for tid in ordered:
-                if tid in seen:
-                    continue
-                seen.add(tid)
-                skey = self._stream_key(tid)
-                await self._ensure_group(skey)
-                resp = await r.xreadgroup(
-                    groupname=self.GROUP_NAME,
-                    consumername=worker_id,
-                    streams={skey: ">"},
-                    count=1,
+            return bool(
+                await r.eval(
+                    """
+                local p=redis.call('xpending',KEYS[1],ARGV[1],ARGV[2],ARGV[2],1)
+                if #p==0 or p[1][2]~=ARGV[3] then return 0 end
+                return #redis.call('xclaim',KEYS[1],ARGV[1],ARGV[3],0,ARGV[2],'justid')
+            """,
+                    1,
+                    env.stream_key,
+                    self.GROUP_NAME,
+                    env.stream_entry_id,
+                    env.consumer,
                 )
-                if resp:
-                    _sname, entries = resp[0]
-                    if entries:
-                        eid, fields = entries[0]
-                        env = JobEnvelope.from_json(fields["job"], stream_entry_id=str(eid), stream_key=skey)
-                        return env
-            return None
-
+            )
         async with self._mem.lock:
-            n = len(self._mem.tenant_order)
-            if n == 0:
-                return None
-            # Expand fair round-robin turns respecting tier weight without starving any active tenant
-            for _ in range(n):
-                tid = self._mem.tenant_order[0]
-                self._mem.tenant_order.rotate(-1)
-                q = self._mem.tenant_queues.get(tid)
-                if not q:
-                    self._mem.tenant_queues.pop(tid, None)
-                    try:
-                        self._mem.tenant_order.remove(tid)
-                    except ValueError:
-                        pass
-                    continue
-                env = q.popleft()
-                self._mem.inflight[env.job_id] = (env, worker_id, time.time())
-                if not q:
-                    self._mem.tenant_queues.pop(tid, None)
-                    try:
-                        self._mem.tenant_order.remove(tid)
-                    except ValueError:
-                        pass
-                return env
-            return None
+            current = self._mem.inflight.get(env.stream_entry_id)
+            if not current or current[1] != env.consumer:
+                return False
+            self._mem.inflight[env.stream_entry_id] = (env, env.consumer, time.monotonic())
+            return True
 
     async def ack(self, env: JobEnvelope, result: dict[str, Any] | None = None) -> None:
         r = self._redis
         if r is not None:
-            acknowledged = await r.eval("""
+            acknowledged = await r.eval(
+                """
+                local p=redis.call('xpending',KEYS[1],ARGV[1],ARGV[2],ARGV[2],1)
+                if #p==0 or p[1][2]~=ARGV[5] then return 0 end
                 if redis.call('xack', KEYS[1], ARGV[1], ARGV[2]) == 0 then return 0 end
                 redis.call('xdel', KEYS[1], ARGV[2])
                 if redis.call('decr', KEYS[2]) <= 0 then
                     redis.call('del', KEYS[2])
-                    redis.call('srem', KEYS[4], ARGV[3])
                 end
+                if redis.call('xlen',KEYS[1]) == 0 then redis.call('srem', KEYS[4], ARGV[3]) end
                 if redis.call('decr', KEYS[3]) < 0 then redis.call('set', KEYS[3], 0) end
-                if ARGV[4] ~= '' then redis.call('set', KEYS[5], ARGV[4], 'EX', 3600) end
+                if ARGV[4] ~= '' then redis.call('set', KEYS[5], ARGV[4], 'EX', 3600, 'NX') end
                 return 1
-            """, 5, env.stream_key, self._tenant_pending_key(env.tenant_id), self._total_pending_key(),
-                self._active_tenants_key(), f"pa:jobs:res:{env.job_id}", self.GROUP_NAME,
-                env.stream_entry_id, env.tenant_id, json.dumps(result, ensure_ascii=False, default=str) if result else "")
+            """,
+                5,
+                env.stream_key,
+                self._tenant_pending_key(env.tenant_id),
+                self._total_pending_key(),
+                self._active_tenants_key(env.queue_class),
+                f"pa:jobs:res:{env.job_id}",
+                self.GROUP_NAME,
+                env.stream_entry_id,
+                env.tenant_id,
+                json.dumps(result, ensure_ascii=False, default=str) if result else "",
+                env.consumer,
+            )
             if not acknowledged:
                 return
             METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status="acked").inc()
             return
 
         async with self._mem.lock:
-            self._mem.inflight.pop(env.job_id, None)
+            current = self._mem.inflight.get(env.stream_entry_id)
+            if not current or current[1] != env.consumer:
+                return
+            self._mem.inflight.pop(env.stream_entry_id)
             if result is not None:
-                self._mem.results[env.job_id] = result
+                self._mem.results.setdefault(env.job_id, result)
             METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status="acked").inc()
 
-    async def reclaim_stale_jobs(self, *, worker_id: str, min_idle_ms: int = 30_000, limit: int = 20) -> list[JobEnvelope]:
-        """Use Redis Stream XAUTOCLAIM (or memory lease expiry) to recover jobs abandoned by dead workers."""
+    async def reclaim_stale_jobs(
+        self,
+        *,
+        worker_id: str,
+        min_idle_ms: int = 30_000,
+        limit: int = 20,
+        allowed: tuple[str, ...] = CLASSES,
+    ) -> list[JobEnvelope]:
         reclaimed: list[JobEnvelope] = []
         r = self._redis
         if r is not None:
-            tenants = sorted(await r.smembers(self._active_tenants_key()))
-            for tid in tenants:
-                skey = self._stream_key(tid)
-                await self._ensure_group(skey)
-                try:
+            for lane in self._priorities(allowed):
+                for tid in sorted(await r.smembers(self._active_tenants_key(lane))):
+                    key = self._stream_key(tid, lane)
+                    await self._ensure_group(key)
                     res = await r.xautoclaim(
-                        skey,
+                        key,
                         self.GROUP_NAME,
                         worker_id,
-                        min_idle_time=max(1, int(min_idle_ms)),
-                        start_id="0-0",
+                        min_idle_time=max(1, min_idle_ms),
+                        start_id=self._claim_cursors.get(key, "0-0"),
                         count=max(1, limit - len(reclaimed)),
                     )
-                    # redis-py returns (next_start_id, entries, deleted_ids)
-                    entries = res[1] if isinstance(res, (list, tuple)) and len(res) >= 2 else []
-                    for eid, fields in entries:
+                    if res[0] == "0-0":
+                        self._claim_cursors.pop(key, None)
+                    else:
+                        self._claim_cursors[key] = res[0]
+                    for eid, fields in res[1]:
                         if fields and "job" in fields:
-                            reclaimed.append(
-                                JobEnvelope.from_json(fields["job"], stream_entry_id=str(eid), stream_key=skey)
+                            env = JobEnvelope.from_json(
+                                fields["job"], stream_entry_id=str(eid), stream_key=key
                             )
+                            env.consumer = worker_id
+                            reclaimed.append(env)
                     if len(reclaimed) >= limit:
-                        break
-                except Exception as exc:
-                    logger.debug("xautoclaim notice on %s: %s", skey, exc)
+                        return reclaimed
             return reclaimed
-
-        cutoff = time.time() - (max(1, min_idle_ms) / 1000.0)
+        cutoff = time.monotonic() - max(1, min_idle_ms) / 1000
         async with self._mem.lock:
-            for jid, (env, _orig_worker, claimed_at) in list(self._mem.inflight.items()):
-                if claimed_at <= cutoff:
-                    self._mem.inflight[jid] = (env, worker_id, time.time())
-                    reclaimed.append(env)
+            for eid, (env, _, claimed_at) in list(self._mem.inflight.items()):
+                if env.queue_class in allowed and claimed_at <= cutoff:
+                    new = replace(env, consumer=worker_id)
+                    self._mem.inflight[eid] = (new, worker_id, time.monotonic())
+                    reclaimed.append(new)
                     if len(reclaimed) >= limit:
                         break
         return reclaimed
@@ -392,6 +478,9 @@ class HarnessWorker:
         stale_reclaim_ms: int = 30_000,
         recovery: Any | None = None,
         mcp_manager: Any | None = None,
+        scheduler: Any | None = None,
+        max_concurrency: int = 4,
+        interactive_reserved: int = 1,
     ) -> None:
         self.broker = broker
         self.runtime = runtime
@@ -399,73 +488,192 @@ class HarnessWorker:
         self.stale_reclaim_ms = stale_reclaim_ms
         self.recovery = recovery
         self.mcp_manager = mcp_manager
+        self.scheduler = scheduler
+        if max_concurrency < 1 or interactive_reserved < 0:
+            raise ValueError("Invalid worker concurrency limits")
+        self.max_concurrency = max_concurrency
+        self.interactive_reserved = min(interactive_reserved, max_concurrency - 1)
         self._stop_event = asyncio.Event()
         self._last_reclaim_at = 0.0
 
-    async def process_one(self, *, reclaim_stale: bool = False) -> dict[str, Any] | None:
-        """Fetch & execute a single fair-queued job (or reclaim a stale crashed job)."""
-        env: JobEnvelope | None = None
-        if reclaim_stale:
-            stale = await self.broker.reclaim_stale_jobs(
-                worker_id=self.worker_id, min_idle_ms=self.stale_reclaim_ms, limit=1
+    async def _take(self, allowed: tuple[str, ...], reclaim: bool) -> JobEnvelope | None:
+        if reclaim:
+            recovered = await self.broker.reclaim_stale_jobs(
+                worker_id=self.worker_id,
+                min_idle_ms=self.stale_reclaim_ms,
+                limit=1,
+                allowed=allowed,
             )
-            if stale:
-                env = stale[0]
-        if env is None:
-            env = await self.broker.dequeue_fair(self.worker_id)
+            if recovered:
+                return recovered[0]
+        return await self.broker.dequeue_fair(self.worker_id, allowed=allowed)
+
+    async def process_one(self, *, reclaim_stale: bool = False) -> dict[str, Any] | None:
+        """Single-step consumer for embedders which supply their own worker pool."""
+        env = await self._take(CLASSES, reclaim_stale)
         if env is None:
             return None
+        heartbeat = asyncio.create_task(self._renew(env))
+        try:
+            return await self._execute(env)
+        finally:
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
 
-        ctx = TenantContext(
-            tenant_id=env.tenant_id,
-            user_id=env.user_id,
-            device_id=env.device_id,
-            tier=env.tier,
+    async def _renew(self, env: JobEnvelope) -> None:
+        while True:
+            await asyncio.sleep(max(0.001, self.stale_reclaim_ms / 3000))
+            try:
+                if not await self.broker.renew(env):
+                    return
+            except Exception:
+                logger.warning("Failed to refresh job lease %s", env.job_id, exc_info=True)
+
+    async def _run_job(self, env: JobEnvelope) -> dict[str, Any]:
+        if env.job_type == "routine":
+            if self.scheduler is None:
+                raise RuntimeError("No scheduler registered")
+            report = await self.scheduler.run_routine(
+                env.payload["routine_id"],
+                only_if_due=True,
+                expected_last_run=env.payload.get("last_run"),
+            )
+            return {
+                "status": report.get("verdict") or report.get("last_verdict"),
+                "run_id": env.job_id,
+            }
+        if env.job_type not in ("run_turn", "resume_approvals"):
+            raise ValueError(f"Unsupported worker job_type: {env.job_type}")
+        ms = env.payload.get("deadline_ms")
+        if ms is None:
+            ms = self.runtime.settings.harness_default_deadline_ms
+        # Old stream entries carry a duration only. New ones include gateway preparation time.
+        expires_at = env.payload.get("deadline_at", env.enqueued_at + ms / 1000)
+        clock = Deadline.restore(expires_at, ms)
+        if self.mcp_manager and clock.remaining_ms:
+            timeout = clock.timeout()
+            try:
+                async with timeout:
+                    await self.mcp_manager.sync_current_tenant()
+            except TimeoutError:
+                if not timeout.expired():
+                    raise
+        if not clock.remaining_ms:
+            return await self.runtime.expire_run(env.session_id, env.job_id, queued=True)
+        return await self.runtime.run_turn(
+            session_id=env.session_id,
+            run_id=env.job_id,
+            user_message=env.payload.get("user_message"),
+            parent_node_id=env.payload.get("parent_node_id"),
+            model_override=env.payload.get("model_override"),
+            deadline=clock,
+            preflight_plan=env.payload.get("preflight_plan"),
+            suspension_ids=env.payload.get("suspension_ids"),
         )
-        with tenant_scope(ctx):
-            if env.job_type not in ("run_turn", "resume_approvals"):
-                raise ValueError(f"Unsupported worker job_type: {env.job_type}")
-            if self.mcp_manager:
-                await self.mcp_manager.sync_current_tenant()
-            deadline = env.payload.get("deadline_ms")
-            if deadline is not None:
-                deadline -= max(0, int((time.time() - env.enqueued_at) * 1000))
-            if deadline is not None and deadline <= 0:
-                await self.runtime.fail_reservation(env.session_id, env.job_id, "timed_out")
-                res = {"status": "timed_out", "run_id": env.job_id, "session_id": env.session_id}
-                await self.runtime.redis_cp.publish_event(env.session_id, "run_done", res)
-            else:
-                res = await self.runtime.run_turn(
-                    session_id=env.session_id, run_id=env.job_id,
-                    user_message=env.payload.get("user_message"),
-                    parent_node_id=env.payload.get("parent_node_id"),
-                    model_override=env.payload.get("model_override"), deadline_ms=deadline,
-                    preflight_plan=env.payload.get("preflight_plan"),
-                    suspension_ids=env.payload.get("suspension_ids"),
-                )
-            if res.get("idempotent_replay") and res["status"] == "running":
-                return None
-        await self.broker.ack(env, result=res)
-        return {"job_id": env.job_id, "tenant_id": env.tenant_id, "session_id": env.session_id, "result": res}
 
-    async def run_forever(self, *, poll_interval: float = 0.05) -> None:
-        self._stop_event.clear()
+    async def _execute(self, env: JobEnvelope) -> dict[str, Any] | None:
+        with tenant_scope(TenantContext(env.tenant_id, env.user_id, env.device_id, env.tier)):
+            result = await self._run_job(env)
+            if result.get("idempotent_replay") and result["status"] == "running":
+                # Only the original owner or recovery can resolve a live DB claim.
+                return None
+            await self.broker.ack(env, result=result)
+            return {
+                "job_id": env.job_id,
+                "tenant_id": env.tenant_id,
+                "session_id": env.session_id,
+                "result": result,
+            }
+
+    async def _recover_periodically(self) -> None:
         while not self._stop_event.is_set():
             try:
-                now = time.time()
-                do_reclaim = (now - self._last_reclaim_at) >= 10.0
-                if do_reclaim:
-                    self._last_reclaim_at = now
-                    if self.recovery:
-                        await self.recovery.repair_interrupted_runs()
-                processed = await self.process_one(reclaim_stale=do_reclaim)
-                if processed is None:
-                    await asyncio.sleep(poll_interval)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.exception("Worker loop error: %s", exc)
-                await asyncio.sleep(0.25)
+                await self.recovery.repair_interrupted_runs()
+            except Exception:
+                logger.exception("Worker recovery failed")
+            await asyncio.sleep(10)
+
+    async def _consume(self, env: JobEnvelope) -> None:
+        try:
+            await self._execute(env)
+        except Exception:
+            # Do not ACK an uncertain outcome. Redelivery reads its durable checkpoint.
+            logger.exception("Worker job failed: %s", env.job_id)
+
+    async def run_forever(self, *, poll_interval: float = 0.05) -> None:
+        """One dispatcher per process. Blocked siblings never use execution slots."""
+        self._stop_event.clear()
+        active: dict[asyncio.Task, JobEnvelope] = {}
+        waiting: list[JobEnvelope] = []
+        renewals: dict[int, asyncio.Task] = {}
+        maintenance = asyncio.create_task(self._recover_periodically()) if self.recovery else None
+        reclaim_interval = min(10.0, max(0.01, self.stale_reclaim_ms / 2000))
+        try:
+            while not self._stop_event.is_set() or active or waiting:
+                for task, job in list(active.items()):
+                    if task.done():
+                        active.pop(task)
+                        renewal = renewals.pop(id(job))
+                        renewal.cancel()
+                        await asyncio.gather(renewal, return_exceptions=True)
+                        await task
+                busy = {(j.tenant_id, j.user_id, j.session_id) for j in active.values()}
+                shared = sum(j.queue_class != "interactive" for j in active.values())
+                allowed = (
+                    CLASSES
+                    if shared < self.max_concurrency - self.interactive_reserved
+                    else ("interactive",)
+                )
+                if len(active) < self.max_concurrency:
+                    # Jobs fetched for an active lane retain FIFO order. Cap local look-ahead
+                    # by the broker quota so another tenant can still get a free slot.
+                    env = next(
+                        (
+                            j
+                            for j in waiting
+                            if j.queue_class in allowed
+                            and (j.tenant_id, j.user_id, j.session_id) not in busy
+                        ),
+                        None,
+                    )
+                    if env is not None:
+                        waiting.remove(env)
+                        active[asyncio.create_task(self._consume(env))] = env
+                        continue
+                    if (
+                        not self._stop_event.is_set()
+                        and len(waiting) < self.broker.max_pending_per_tenant
+                    ):
+                        now = time.monotonic()
+                        reclaim = now - self._last_reclaim_at >= reclaim_interval
+                        if reclaim:
+                            self._last_reclaim_at = now
+                        try:
+                            job = await self._take(allowed, reclaim)
+                        except Exception:
+                            logger.exception("Worker poll failed")
+                            await asyncio.sleep(0.25)
+                            continue
+                        if job:
+                            waiting.append(job)
+                            renewals[id(job)] = asyncio.create_task(self._renew(job))
+                            continue
+                if active:
+                    await asyncio.wait(
+                        active, timeout=poll_interval, return_when=asyncio.FIRST_COMPLETED
+                    )
+                elif not self._stop_event.is_set():
+                    try:
+                        await asyncio.wait_for(self._stop_event.wait(), timeout=poll_interval)
+                    except TimeoutError:
+                        pass
+        finally:
+            tasks = [*active, *renewals.values()]
+            if maintenance:
+                tasks.append(maintenance)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def stop(self) -> None:
         self._stop_event.set()

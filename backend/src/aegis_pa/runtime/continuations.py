@@ -20,6 +20,7 @@ from aegis_pa.harness.observability import (
     METRIC_DISPATCH_OLDEST,
 )
 from aegis_pa.infra.worker_pool import BackpressureError
+from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.tenancy import TenantContext, get_tenant_context, tenant_scope
@@ -78,6 +79,9 @@ async def stage_continuation(
             device_id=ctx.device_id,
             session_id=session_id,
             status=PENDING,
+            queue_deadline=Deadline.start(deadline_ms).timestamp
+            if deadline_ms is not None
+            else None,
             head_node_id=session.active_head_id,
             plan_json=previous.plan_json
             if previous
@@ -85,6 +89,9 @@ async def stage_continuation(
             resume_json=json.dumps(
                 {
                     "tier": ctx.tier,
+                    "queue_class": "background"
+                    if session.session_kind == "task"
+                    else "interactive",
                     "user_message": user_message,
                     "model_override": model_override,
                     "deadline_ms": deadline_ms,
@@ -130,10 +137,9 @@ class ContinuationDispatcher:
         self.settings = settings
         self._alerting = False
 
-    async def reserve_turn(self, session_id: str, deadline_ms: int | None) -> str:
+    async def reserve_turn(self, session_id: str, deadline: Deadline) -> str:
         ctx = get_tenant_context()
         run_id = f"run_{uuid.uuid4().hex[:16]}"
-        deadline = deadline_ms or self.settings.harness_default_deadline_ms
         async with self.db.session() as sess:
             session = await SessionTreeStore.lock_session(sess, session_id)
             if session is None:
@@ -149,7 +155,7 @@ class ContinuationDispatcher:
                     device_id=ctx.device_id,
                     status="QUEUED",
                     dispatch_attempts=1,
-                    queue_deadline=datetime.now(UTC) + timedelta(milliseconds=deadline),
+                    queue_deadline=deadline.timestamp,
                 )
             )
         return run_id
@@ -272,11 +278,19 @@ class ContinuationDispatcher:
         try:
             payload = json.loads(row.resume_json)
             tier = payload.pop("tier")
-            deadline = payload.get("deadline_ms") or self.settings.harness_default_deadline_ms
+            limit = payload.get("deadline_ms")
+            deadline = (
+                Deadline.restore(_utc(row.queue_deadline).timestamp(), limit)
+                if row.queue_deadline
+                else Deadline.start(
+                    limit if limit is not None else self.settings.harness_default_deadline_ms
+                )
+            )
             with tenant_scope(TenantContext(ctx.tenant_id, ctx.user_id, row.device_id, tier)):
                 result = await self.dispatch(
                     session_id=row.session_id,
                     run_id=run_id,
+                    deadline=deadline,
                     plan=ExecutionPlan.from_dict(json.loads(row.plan_json))
                     if row.plan_json
                     else None,
@@ -293,7 +307,7 @@ class ContinuationDispatcher:
                     .where(*lease)
                     .values(
                         status="QUEUED",
-                        queue_deadline=datetime.now(UTC) + timedelta(milliseconds=deadline),
+                        queue_deadline=deadline.timestamp,
                         owner_instance_id="",
                         resume_json=None,
                     )

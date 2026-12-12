@@ -306,6 +306,7 @@ class RunExecutionRecord(Base):
     device_id: Mapped[str] = mapped_column(String(64), default="")
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     status: Mapped[str] = mapped_column(String(32), default="RUNNING", index=True)
+    outcome: Mapped[str | None] = mapped_column(String(64), nullable=True)
     plan_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     resume_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     dispatch_attempts: Mapped[int] = mapped_column(Integer, default=0)

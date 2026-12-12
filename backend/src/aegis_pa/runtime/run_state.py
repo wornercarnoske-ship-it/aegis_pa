@@ -10,7 +10,9 @@ from aegis_pa.harness.observability import current_trace_id
 from aegis_pa.harness.safety import TurnTaintState
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.router import LLMUsage
+from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.runtime.preflight import ExecutionPlan
+from aegis_pa.runtime.run_results import read_run
 from aegis_pa.runtime.session_tree import SessionTreeStore
 
 
@@ -67,6 +69,7 @@ class RunState:
     head: str | None
     model: str | None
     limit_ms: int
+    clock: Deadline
     domains: list[str] | None
     plan: ExecutionPlan | None
     suspension_ids: list[str]
@@ -77,7 +80,6 @@ class RunState:
     handoff: dict[str, Any] | None = None
     approvals: list[dict[str, Any]] = field(default_factory=list)
     evidence: dict[str, Any] = field(default_factory=lambda: {"status": "skipped"})
-    started: float = field(default_factory=time.time)
 
     @property
     def session_id(self) -> str:
@@ -95,7 +97,13 @@ class RunState:
 
     @property
     def deadline(self) -> float:
-        return self.started + self.limit_ms / 1000
+        return self.clock.expires_at
+
+    async def persisted_result(self) -> dict[str, Any]:
+        result = await read_run(self.tree.db, self.session_id, self.run_id)
+        if result is None:
+            raise KeyError(self.run_id)
+        return result
 
     async def emit(self, event: str, **payload: Any) -> None:
         await self.redis.publish_event(self.session_id, event, {"run_id": self.run_id, **payload})
