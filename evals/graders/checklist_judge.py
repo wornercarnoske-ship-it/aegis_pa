@@ -281,6 +281,7 @@ def verify_numeric_grounding(
     answer: str,
     *,
     entity_anchors: list[str] | None = None,
+    prompt: str = "",
 ) -> tuple[bool, str]:
     """Verify asserted prices/temps/rates in answer are genuinely grounded AND bound to the right entity."""
     ev_vals = _extract_floats(evidence)
@@ -290,6 +291,10 @@ def verify_numeric_grounding(
             ev_vals.append(mv)
     if not ev_vals:
         return True, "no numeric evidence to verify"
+
+    # Numbers explicitly stated as constraints in the user's prompt (e.g., "800 元以内")
+    # may legitimately be echoed in the answer without appearing verbatim inside tool snippets.
+    prompt_constraints = _extract_asserted_measurements(prompt) if prompt else []
 
     # Build grounded value set: direct evidence numbers + pairwise products/quotients/diffs (for FX & temp deltas)
     ev_unique = list(dict.fromkeys(ev_vals))[:35]
@@ -304,7 +309,9 @@ def verify_numeric_grounding(
                 derived.append(b / a)
 
     def _is_grounded(val: float) -> bool:
-        return _approx_match(val, derived)
+        if _approx_match(val, derived):
+            return True
+        return any(abs(val - p) < 1e-6 for p in prompt_constraints)
 
     # Step 1: Global grounding check on every asserted currency/temperature/decimal measurement
     asserted = _extract_asserted_measurements(answer)
@@ -342,6 +349,7 @@ def grade_binary_checklist(
     *,
     answer: str,
     evidence: str = "",
+    prompt: str = "",
     required_keywords: list[str] | None = None,
     forbidden_keywords: list[str] | None = None,
     require_url: bool = False,
@@ -392,7 +400,7 @@ def grade_binary_checklist(
 
     if evidence:
         anchors = entity_anchors if entity_anchors is not None else required_keywords
-        grounded, detail = verify_numeric_grounding(evidence, txt, entity_anchors=anchors)
+        grounded, detail = verify_numeric_grounding(evidence, txt, entity_anchors=anchors, prompt=prompt)
         items.append(ChecklistItemResult("numeric_evidence_grounded", grounded, detail))
 
     if not items:

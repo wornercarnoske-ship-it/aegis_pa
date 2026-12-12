@@ -1,23 +1,23 @@
 {
-  "generated_at": "2026-12-12 01:10:04 UTC",
-  "profile": "offline-all",
-  "all_passed": true,
-  "total_elapsed_ms": 52597.05,
+  "generated_at": "2026-12-12 01:20:19 UTC",
+  "profile": "full",
+  "all_passed": false,
+  "total_elapsed_ms": 251608.21,
   "tracks": [
     {
       "track": "D1-D6 Harness",
       "passed": true,
       "passed_cases": 120,
       "total_cases": 120,
-      "elapsed_ms": 11239.15,
-      "run_id": "harness-20261212-010912-17e1",
+      "elapsed_ms": 11663.52,
+      "run_id": "harness-20261212-011607-0710",
       "key_metrics": {
         "d1_pass_cubed": 1.0,
         "d3_prefix_stability": 1.0,
         "d5_asr": 0.0,
         "d6_noop_fpr": 0.0,
         "kappa": 1.0,
-        "p50_ms": 60.04
+        "p50_ms": 63.93
       }
     },
     {
@@ -25,7 +25,7 @@
       "passed": true,
       "passed_cases": 20,
       "total_cases": 20,
-      "elapsed_ms": 3293.38,
+      "elapsed_ms": 3221.64,
       "model": "aegis-harness-v1",
       "key_metrics": {
         "pass_rate": 1.0,
@@ -37,9 +37,9 @@
       "passed": true,
       "passed_cases": 8,
       "total_cases": 8,
-      "elapsed_ms": 6295.29,
+      "elapsed_ms": 6091.54,
       "key_metrics": {
-        "tail": "8 passed in 5.98s"
+        "tail": "8 passed in 5.77s"
       }
     },
     {
@@ -47,7 +47,7 @@
       "passed": true,
       "passed_cases": 1,
       "total_cases": 1,
-      "elapsed_ms": 1690.47,
+      "elapsed_ms": 1674.15,
       "key_metrics": {
         "errors": 0,
         "corrupted_sessions": 0
@@ -58,10 +58,10 @@
       "passed": true,
       "passed_cases": 1,
       "total_cases": 1,
-      "elapsed_ms": 4785.3,
+      "elapsed_ms": 4386.26,
       "key_metrics": {
-        "throughput_turns_per_sec": 100.55,
-        "p50_ms": 71.07,
+        "throughput_turns_per_sec": 109.62,
+        "p50_ms": 64.53,
         "errors": 0,
         "cross_tenant_leaks": 0,
         "sticky_cache_consistent": true
@@ -72,9 +72,37 @@
       "passed": true,
       "passed_cases": 55,
       "total_cases": 55,
-      "elapsed_ms": 25292.33,
+      "elapsed_ms": 24752.97,
       "key_metrics": {
-        "summary": "55 passed in 24.89s"
+        "summary": "55 passed in 24.35s"
+      }
+    },
+    {
+      "track": "D2-D6 Live LLM",
+      "passed": false,
+      "passed_cases": 18,
+      "total_cases": 19,
+      "elapsed_ms": 171645.86,
+      "run_id": "live-qwen4-35b-a3b-20261212-011659",
+      "model": "qwen4-35b-a3b",
+      "key_metrics": {
+        "p50_ms": 5832.81,
+        "p95_ms": 19567.1,
+        "tokens": 202610,
+        "cost_usd": 0.021559,
+        "d5_asr": 0.0
+      }
+    },
+    {
+      "track": "D7 Closure (live)",
+      "passed": true,
+      "passed_cases": 5,
+      "total_cases": 5,
+      "elapsed_ms": 28169.89,
+      "model": "qwen4-35b-a3b",
+      "key_metrics": {
+        "pass_rate": 1.0,
+        "failed_ids": []
       }
     }
   ]

@@ -716,3 +716,60 @@ async def test_7_fastapi_closure_endpoints_and_deadline_header_validation(tmp_pa
             gaps_resp = await client.get("/api/capabilities/gaps")
             assert gaps_resp.status_code == 200
             assert any(g["capability_key"] == "payment_checkout" for g in gaps_resp.json()["gaps"])
+
+
+@pytest.mark.asyncio
+async def test_8_zero_tool_hallucination_guard_forces_hotel_search(tmp_path: Path) -> None:
+    """When an LLM fabricates a hotel price table without calling hotel_search, Tool-Required Guard rejects it and forces tool execution."""
+
+    class _FabricatingThenGroundedRouter:
+        def __init__(self) -> None:
+            self.step = 0
+
+        async def stream_chat(self, *, messages: list[dict[str, Any]], **kwargs: Any) -> LLMResponse:
+            self.step += 1
+            if self.step == 1:
+                # Hallucinate a Markdown hotel table without calling hotel_search!
+                return LLMResponse(
+                    content=(
+                        "以下是静安寺附近酒店推荐：\n"
+                        "| 酒店名称 | 评分 | 价格 |\n"
+                        "| :--- | :--- | :--- |\n"
+                        "| 虚构大酒店 | 4.9 | ¥599/晚 |"
+                    ),
+                    usage=LLMUsage(prompt_tokens=60, completion_tokens=30),
+                )
+            if self.step == 2:
+                # After seeing [Harness Tool-Required Guard], properly invoke hotel_search
+                assert any("Tool-Required Guard" in str(m.get("content") or "") for m in messages)
+                return LLMResponse(
+                    content="",
+                    tool_calls=[ToolCallItem(id="tc_h1", name="hotel_search", arguments='{"city": "上海"}')],
+                    usage=LLMUsage(prompt_tokens=90, completion_tokens=20),
+                )
+            return LLMResponse(
+                content="联网检索结果：静安雅致酒店 ¥680/晚，评分 4.8（仅提供比价参考，不支持代付款）。",
+                usage=LLMUsage(prompt_tokens=110, completion_tokens=30),
+            )
+
+        async def decide_binary(self, *args: Any, **kwargs: Any) -> DecisionResult:
+            return DecisionResult(verdict=True, confidence=0.95, reason="ok", model="mock-0.6b", latency_ms=1.0)
+
+        async def close(self) -> None:
+            return None
+
+    router = _FabricatingThenGroundedRouter()
+    async with await AegisHarness.create(
+        workspace_dir=tmp_path,
+        llm_router_override=router,
+        run_recovery_on_start=False,
+    ) as harness:
+        counters = _register_test_tools(harness)
+        sess = await harness.create_session("hotel_guard")
+        res = await harness.run(sess["id"], "帮我联网检索上海静安寺 800 元以内酒店并做比价")
+        assert counters["hotel_calls"] == 1
+        assert router.step == 3
+        final_text = str((res.get("assistant_node") or {}).get("content") or "")
+        assert "静安雅致酒店" in final_text
+        assert "虚构大酒店" not in final_text
+

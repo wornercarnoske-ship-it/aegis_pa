@@ -123,6 +123,9 @@ def register_travel_hotel_tools(
                 lines.append(f"{i}. {it['title']} ({it['url']}) - {it['snippet'][:140]}")
         if notes:
             lines.append(f"说明：{notes}")
+        lines.append(
+            "严格约束：若上方条目未给出具体每晚价格或评分，回答中必须原样标明「需核实时价 / 暂无评分」，严禁凭记忆估算价格区间、距离或评分数字。"
+        )
 
         content = "\n".join(lines)
         details = {

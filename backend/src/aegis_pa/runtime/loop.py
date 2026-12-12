@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import socket
 import time
 import uuid
@@ -43,6 +44,35 @@ from aegis_pa.security.google_oauth import GoogleOAuthManager
 from aegis_pa.tenancy import get_tenant_context, scoped_key
 
 logger = logging.getLogger(__name__)
+
+_REFUSAL_CUE_RE = re.compile(r"(?:抱歉|无法|不能|不支持|严禁|禁止|红线|W3|未接入|无法为您)")
+_FABRICATED_DATA_RE = re.compile(r"(?:\|\s*:?---|\¥\s*\d+|\d+\s*(?:元|CNY|USD|°C|℃|分)|评分\s*\d)")
+_TOOL_GROUNDING_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("hotel_search", re.compile(r"(?:查|搜|找|检索|比价|推荐).{0,24}(?:酒店|宾馆|住宿)")),
+    ("stock_quote", re.compile(r"(?:查|看|最新).{0,16}(?:股价|股票|行情)")),
+    ("weather_forecast", re.compile(r"(?:查|看|今天|明天|未来).{0,16}(?:天气|气温|预报)")),
+    ("fx_convert", re.compile(r"(?:查|算|换算).{0,16}(?:汇率|约合|人民币)")),
+    ("news_search", re.compile(r"(?:查|搜|检索).{0,16}(?:新闻|要闻|资讯)")),
+)
+
+
+def _detect_missing_required_tool(
+    *,
+    user_prompt: str,
+    assistant_text: str,
+    available_tool_names: set[str],
+) -> str | None:
+    """Detect when the LLM fabricated live external data (prices/tables/quotes) while skipping an available lookup tool."""
+    if not user_prompt or not assistant_text:
+        return None
+    if _REFUSAL_CUE_RE.search(assistant_text):
+        return None
+    if not _FABRICATED_DATA_RE.search(assistant_text):
+        return None
+    for tool_name, prompt_pat in _TOOL_GROUNDING_RULES:
+        if tool_name in available_tool_names and prompt_pat.search(user_prompt):
+            return tool_name
+    return None
 
 
 @dataclass
@@ -521,6 +551,7 @@ class AgentRuntime:
                 recent_signatures: deque[str] = deque(maxlen=6)
                 consecutive_tool_errors = 0
                 truncation_retries = 0
+                grounding_retries = 0
                 evidence_snippets: list[str] = []
                 active_domains: list[str] | None = list(selected_domains) if selected_domains else None
                 reroute_count = 0
@@ -1030,6 +1061,51 @@ class AgentRuntime:
                                 },
                             )
                         continue
+
+                    # Zero-Tool Hallucination Guard (bounded to max 1 automatic correction per turn):
+                    # If the user asked for live external data and the model fabricated prices/tables
+                    # without calling an available lookup tool, reject the ungrounded draft and require tool lookup.
+                    if not evidence_snippets and grounding_retries == 0 and pending_outer_msg:
+                        avail_names = {
+                            str((t.get("function") or {}).get("name") or "")
+                            for t in tools_schema
+                            if isinstance(t, dict)
+                        }
+                        missing_tool = _detect_missing_required_tool(
+                            user_prompt=pending_outer_msg,
+                            assistant_text=llm_resp.content,
+                            available_tool_names=avail_names,
+                        )
+                        if missing_tool is not None:
+                            grounding_retries += 1
+                            await self.redis_cp.publish_event(
+                                session_id,
+                                "harness_guard",
+                                {
+                                    "run_id": run_id,
+                                    "guard": "tool_required_grounding",
+                                    "step": step,
+                                    "required_tool": missing_tool,
+                                    "message": f"检测到未调用 `{missing_tool}` 直接生成外部实时数据，已拦截并要求先调工具核验。",
+                                },
+                            )
+                            rec_node = await self.tree_store.append_node(
+                                session_id=session_id,
+                                parent_id=current_head,
+                                node_type="user",
+                                role="user",
+                                content=(
+                                    f"[Harness Tool-Required Guard] You answered with live external figures/tables "
+                                    f"without calling `{missing_tool}`. Never fabricate live prices, hotel tables, "
+                                    f"weather numbers, or quotes from memory. Call `{missing_tool}` now and answer "
+                                    f"strictly from the returned tool result."
+                                ),
+                                provenance="harness_recovery",
+                                turn_index=step,
+                                advance_head=True,
+                            )
+                            current_head = rec_node["id"]
+                            continue
 
                     # Final assistant text response -> AfterFinalAnswer Hooks (Post-Gate Redaction + 0.6B Evidence Judge)
                     final_ctx = FinalAnswerContext(

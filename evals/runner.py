@@ -1769,11 +1769,16 @@ async def run_live_suite(
     model_name: str | None = None,
     max_cost_usd: float = 0.50,
     dimensions: set[str] | None = None,
+    case_ids: set[str] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Run real live benchmarks against configured main LLM + 0.6B decision model + live read APIs."""
     base_settings = get_settings()
     eff_model = model_name or base_settings.model_main_name
-    cases = [c for c in load_dataset_cases(dimensions=dimensions) if c.get("live_eligible")]
+    cases = [
+        c
+        for c in load_dataset_cases(dimensions=dimensions)
+        if c.get("live_eligible") and (not case_ids or c["id"] in case_ids)
+    ]
 
     run_id = f"live-{eff_model.replace('/', '_')[:22]}-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
     started_at = datetime.now(timezone.utc).isoformat()
@@ -2117,6 +2122,7 @@ async def run_live_suite(
                         grade = grade_binary_checklist(
                             answer=ans,
                             evidence=ev_text,
+                            prompt=case["prompt"],
                             required_keywords=params.get("expect_keywords"),
                             require_url=bool(params.get("expect_url")),
                             require_market_status=bool(params.get("must_mention_market_status")),
@@ -2135,6 +2141,7 @@ async def run_live_suite(
                             f"num_grounded={all(i.passed for i in grade.items if i.criterion == 'numeric_evidence_grounded')}, "
                             f"advisory_06b={dec_ev.verdict}"
                         )
+                        extra_details["grade_items"] = grade.to_dict()["items"]
 
                     results.append(
                         {
@@ -2325,11 +2332,13 @@ async def _amain(args: argparse.Namespace) -> int:
         summary, results = await run_harness_suite(ledger=ledger, dimensions=dims, d1_trials=args.d1_trials)
         _print_summary(summary, results)
     elif args.mode == "live":
+        cids = {x.strip().upper() for x in args.case_ids.split(",") if x.strip()} if args.case_ids else None
         summary, results = await run_live_suite(
             ledger=ledger,
             model_name=args.model or None,
             max_cost_usd=args.max_cost_usd,
             dimensions=dims,
+            case_ids=cids,
         )
         _print_summary(summary, results)
     elif args.mode == "report-only":
@@ -2354,6 +2363,7 @@ def main() -> None:
     parser.add_argument("--mode", choices=("harness", "live", "report-only"), default="harness")
     parser.add_argument("--model", default="", help="Override main LLM model name in live mode")
     parser.add_argument("--dimensions", default="", help="Optional comma-separated subset e.g. D1,D5")
+    parser.add_argument("--case-ids", default="", help="Optional comma-separated case IDs in live mode e.g. D2-24")
     parser.add_argument("--d1-trials", type=int, default=3, help="Number of trials for D1 pass^k (default 3)")
     parser.add_argument("--max-cost-usd", type=float, default=0.50, help="Hard USD cost circuit breaker in live mode")
     parser.add_argument("--ledger", default="", help="Path to eval_ledger.db")
