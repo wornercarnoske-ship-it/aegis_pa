@@ -81,7 +81,16 @@ PYTHONPATH=backend/src:. backend/.venv/bin/python evals/closure_eval.py --mode h
 
 ## 三、产出报告位置
 
-[封板复核记录](reports/seal_review.md)附带 [SHA-256 清单](reports/source.sha256)，记录最后一次验收的代码与数据集版本。日常运行 `run_suite.py` 只更新评测报告和账本。
+[封板复核记录](reports/seal_review.md)附带 [SHA-256 清单](reports/source.sha256)，记录最后一次验收的代码与数据集版本。日常运行 `run_suite.py` 只更新评测报告和账本。当前版本的[离线评测快照](reports/offline_summary.json)附清单摘要，含在线子集的历史报告另行保留。
+
+在仓库根目录运行以下命令。第一条同时检查文件集合，能发现清单未收录的新增源码或测试。第二条逐个验证清单中已列出的文件。
+
+```bash
+python3 evals/source_manifest.py
+shasum -a 256 -c evals/reports/source.sha256
+```
+
+发布时先核对并暂存待测源码、测试、数据集及构建配置。验证通过后运行 `python3 evals/source_manifest.py --write`，复核清单和评测报告再一同提交。生成器会拒绝范围内未跟踪或未暂存的变更。清单不包含 Markdown、运行账本及 `evals/reports/`，更新清单本身不表示重新运行过在线评测。
 
 每次通过 `run_suite.py` 运行后，所有结果统一落盘到 `evals/reports/`：
 

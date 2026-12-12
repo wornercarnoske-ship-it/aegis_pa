@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from aegis_pa.api.auth import require_local_auth
 from aegis_pa.tenancy import get_tenant_context
 from aegis_pa.connectors.mcp_client import MCPSchemaPinningError
+from aegis_pa.sandbox.code_container import MAX_UPLOAD_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -178,15 +179,18 @@ async def handoff_subagent_task(task_id: str, request: Request) -> dict[str, Any
 
 @m3_router.get("/uploads", dependencies=[Depends(require_local_auth)])
 async def list_uploads(request: Request) -> dict[str, Any]:
-    return {"files": request.app.state.file_analyzer.list_uploads()}
+    return {"files": await request.app.state.file_analyzer.list_uploads_async()}
 
 
 @m3_router.post("/uploads", dependencies=[Depends(require_local_auth)])
 async def upload_file(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
-    raw = await file.read()
-    if len(raw) > 10 * 1024 * 1024:
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="文件超过 10MB 上限")
-    info = request.app.state.file_analyzer.save_upload(file.filename or "data.csv", raw)
+    try:
+        info = await request.app.state.file_analyzer.save_upload_async(file.filename or "data.csv", raw)
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"file": info}
 
 

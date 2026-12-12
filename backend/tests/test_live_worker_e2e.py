@@ -82,7 +82,11 @@ async def test_single_worker_live_interaction_and_completed_replay(tmp_path: Pat
             job_id=sent["job_id"],
             payload={"user_message": "你好", "deadline_ms": 0},
         )
-        late = await worker.process_one()
+        # A stopped worker must not consume even if an embedder calls process_one().
+        assert await worker.process_one() is None
+        replacement = HarnessWorker(broker=broker, runtime=h.runtime)
+        late = await replacement.process_one()
+        assert late and late["job_id"] == sent["job_id"]
         assert late["result"]["idempotent_replay"] and late["result"]["status"] == "completed"
         assert late["result"]["content"] == replay["content"]
         assert late["result"]["head_node_id"] == replay["head_node_id"]

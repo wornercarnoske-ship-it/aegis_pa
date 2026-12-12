@@ -15,7 +15,7 @@ from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.observability import init_observability
 from aegis_pa.harness.delivery import DeliveryOutboxManager
 from aegis_pa.harness.recovery import CrashRecoveryManager
-from aegis_pa.infra.artifact_store import DatabaseArtifactStore, S3CompatibleArtifactStore
+from aegis_pa.infra.artifact_store import S3CompatibleArtifactStore, create_artifact_store
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.infra.worker_pool import DistributedTaskBroker, HarnessWorker
 from aegis_pa.llm.embeddings import LocalEmbeddingService
@@ -56,15 +56,7 @@ async def run_worker(cfg: Settings | None = None) -> None:
     if not await redis_cp.connect():
         raise RuntimeError("Distributed workers require Redis")
 
-    if settings.aegis_artifact_backend == "s3" and settings.aegis_s3_endpoint_url and settings.aegis_s3_bucket:
-        artifact_store = S3CompatibleArtifactStore(
-            endpoint_url=settings.aegis_s3_endpoint_url,
-            bucket=settings.aegis_s3_bucket,
-            bearer_token=settings.aegis_s3_secret_key,
-        )
-    else:
-        artifact_store = DatabaseArtifactStore(db=db, local_fallback_dir=None)
-
+    artifact_store = create_artifact_store(settings, db)
     tree_store = SessionTreeStore(db=db, workspace_dir=settings.workspace_dir, stateless_mode=True)
     projector = ContextProjector(
         workspace_dir=settings.workspace_dir,
@@ -107,6 +99,7 @@ async def run_worker(cfg: Settings | None = None) -> None:
     register_codemode_tool(tool_registry, monty)
     file_analyzer = IsolatedFileAnalyzer(
         workspace_dir=settings.workspace_dir,
+        artifact_store=artifact_store,
         l3_backend_mode=settings.aegis_l3_backend,
         warm_pool_size=settings.aegis_l3_warm_pool_size,
         docker_runtime=settings.aegis_docker_runtime,
@@ -190,7 +183,7 @@ async def run_worker(cfg: Settings | None = None) -> None:
         await subagent.close()
         await monty.close()
         await file_analyzer.close()
-        if hasattr(artifact_store, "close"):
+        if isinstance(artifact_store, S3CompatibleArtifactStore):
             await artifact_store.close()
         embeddings.close()
         await llm_router.close()

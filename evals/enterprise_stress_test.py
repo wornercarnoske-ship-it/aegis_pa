@@ -19,7 +19,7 @@ from aegis_pa.config import Settings  # noqa: E402
 from aegis_pa.db.engine import DatabaseManager  # noqa: E402
 from aegis_pa.infra.artifact_store import DatabaseArtifactStore  # noqa: E402
 from aegis_pa.infra.redis_client import RedisControlPlane  # noqa: E402
-from aegis_pa.infra.worker_pool import BackpressureError, DistributedTaskBroker, HarnessWorker  # noqa: E402
+from aegis_pa.infra.worker_pool import DistributedTaskBroker, HarnessWorker  # noqa: E402
 from aegis_pa.llm.router import LLMRouter  # noqa: E402
 from aegis_pa.runtime.context_projector import ContextProjector  # noqa: E402
 from aegis_pa.runtime.loop import AgentRuntime  # noqa: E402

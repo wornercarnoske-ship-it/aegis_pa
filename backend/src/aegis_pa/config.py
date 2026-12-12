@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -152,6 +152,14 @@ class Settings(BaseSettings):
     tenant_default_max_concurrency: int = Field(default=10, alias="AEGIS_TENANT_DEFAULT_MAX_CONCURRENCY")
     memory_default_ttl_days: int = Field(default=0, alias="AEGIS_MEMORY_DEFAULT_TTL_DAYS")
     memory_scrub_pii: bool = Field(default=True, alias="AEGIS_MEMORY_SCRUB_PII")
+
+    @model_validator(mode="after")
+    def check_artifact_store(self) -> Settings:
+        if self.aegis_artifact_backend == "s3" and not (
+            self.aegis_s3_endpoint_url.strip() and self.aegis_s3_bucket.strip()
+        ):
+            raise ValueError("AEGIS_ARTIFACT_BACKEND=s3 requires AEGIS_S3_ENDPOINT_URL and AEGIS_S3_BUCKET")
+        return self
 
     def ensure_workspace(self) -> None:
         self.workspace_dir.mkdir(parents=True, exist_ok=True)

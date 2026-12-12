@@ -107,6 +107,9 @@ class LLMRouter:
         self.db = db
         self.provider_registry = provider_registry or ProviderRegistry()
         self.endpoint_pool = endpoint_pool or EndpointPool.from_settings(settings)
+        self._probe_lock = asyncio.Lock()
+        self._probe_cache: dict[str, Any] | None = None
+        self._probe_expires_at = 0.0
         self._main_sem = asyncio.Semaphore(max(1, settings.model_main_max_concurrency))
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(connect=10.0, read=settings.model_main_timeout_seconds, write=20.0, pool=10.0),
@@ -137,7 +140,14 @@ class LLMRouter:
         )
 
     async def probe_models(self) -> dict[str, Any]:
-        """Non-destructive connectivity check for main and decision endpoints."""
+        """Coalesce health checks, including negative results during an upstream outage."""
+        async with self._probe_lock:
+            if self._probe_cache is None or time.monotonic() >= self._probe_expires_at:
+                self._probe_cache = await self._probe_endpoints()
+                self._probe_expires_at = time.monotonic() + 15
+            return self._probe_cache
+
+    async def _probe_endpoints(self) -> dict[str, Any]:
         results: dict[str, Any] = {}
         for tier in ("main", "decision"):
             base_url, model_name, api_key = self._endpoint_for_tier(tier)

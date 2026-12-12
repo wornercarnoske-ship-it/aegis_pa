@@ -66,9 +66,10 @@ class RunLifecycle:
                     tenant_id=ctx.tenant_id,
                     user_id=ctx.user_id,
                     device_id=ctx.device_id,
-                    plan_json=json.dumps(plan, ensure_ascii=False) if plan else None,
                 )
                 sess.add(rec)
+            if plan and not rec.plan_json:
+                rec.plan_json = json.dumps(plan, ensure_ascii=False)
             rec.status = "RUNNING"
             rec.resume_json = None
             rec.head_node_id = head_id

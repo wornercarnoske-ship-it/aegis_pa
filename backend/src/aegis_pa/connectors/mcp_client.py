@@ -204,30 +204,31 @@ class MCPStreamableHttpSession:
     def __init__(self, url: str) -> None:
         self.url = url
         self._req_id = 0
+        self._owner = get_tenant_context().namespace
+        self._client = httpx.AsyncClient(
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            limits=httpx.Limits(max_connections=16, max_keepalive_connections=4),
+        )
 
     async def start(self) -> None:
-        return None
+        if self._client.is_closed:
+            raise RuntimeError("MCP session is closed")
 
     async def request(self, method: str, params: dict[str, Any], timeout: float = 12.0) -> dict[str, Any]:
+        ctx = get_tenant_context()
+        if ctx.namespace != self._owner:
+            raise PermissionError("MCP session belongs to a different owner")
         self._req_id += 1
         payload = {"jsonrpc": "2.0", "id": self._req_id, "method": method, "params": params}
-        ctx = get_tenant_context()
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(
-                self.url,
-                json=payload,
-                headers={
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "X-Tenant-Id": ctx.tenant_id,
-                    "X-User-Id": ctx.user_id,
-                },
-            )
-            resp.raise_for_status()
-            body = resp.json()
-            if "error" in body:
-                raise RuntimeError(f"MCP HTTP RPC error: {body['error']}")
-            return body.get("result") or {}
+        resp = await self._client.post(
+            self.url, json=payload, timeout=timeout,
+            headers={"X-Tenant-Id": ctx.tenant_id, "X-User-Id": ctx.user_id},
+        )
+        resp.raise_for_status()
+        body = resp.json()
+        if "error" in body:
+            raise RuntimeError(f"MCP HTTP RPC error: {body['error']}")
+        return body.get("result") or {}
 
     async def list_tools(self) -> list[dict[str, Any]]:
         res = await self.request("tools/list", {})
@@ -237,7 +238,7 @@ class MCPStreamableHttpSession:
         return await self.request("tools/call", {"name": tool_name, "arguments": arguments}, timeout=20.0)
 
     async def close(self) -> None:
-        return None
+        await self._client.aclose()
 
 
 class MCPManager:

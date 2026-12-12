@@ -1,21 +1,27 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import logging
+from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol, runtime_checkable
+from urllib.parse import quote
+from xml.etree import ElementTree
 
 import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from aegis_pa.config import Settings
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import TenantDocumentRecord
 from aegis_pa.tenancy import TenantContext, get_tenant_context
 
 logger = logging.getLogger(__name__)
+_BINARY_TYPE = "application/octet-stream; encoding=base64; size="
 
 
 @runtime_checkable
@@ -35,6 +41,12 @@ class ArtifactStore(Protocol):
     ) -> tuple[bool, str]: ...
 
     async def list_keys(self, prefix: str = "", *, ctx: TenantContext | None = None) -> list[str]: ...
+
+    async def put_bytes(self, doc_key: str, data: bytes, *, ctx: TenantContext | None = None) -> None: ...
+
+    async def get_bytes(self, doc_key: str, *, ctx: TenantContext | None = None) -> bytes | None: ...
+
+    async def list_sizes(self, prefix: str, *, ctx: TenantContext | None = None) -> dict[str, int]: ...
 
     async def delete_key(self, doc_key: str, *, ctx: TenantContext | None = None) -> bool: ...
 
@@ -69,7 +81,7 @@ class DatabaseArtifactStore:
         if self.local_fallback_dir is not None and eff.is_default:
             p = (self.local_fallback_dir / doc_key).resolve()
             try:
-                if p.is_file() and str(p).startswith(str(self.local_fallback_dir.resolve())):
+                if p.is_file() and p.is_relative_to(self.local_fallback_dir.resolve()):
                     return p.read_text(encoding="utf-8", errors="replace")
             except Exception:
                 pass
@@ -117,6 +129,42 @@ class DatabaseArtifactStore:
             saved = await sess.scalar(stmt.returning(TenantDocumentRecord.id))
             return saved is not None, new_sha
 
+    async def put_bytes(self, doc_key: str, data: bytes, *, ctx: TenantContext | None = None) -> None:
+        # The existing text column can carry arbitrary bytes losslessly. Store the
+        # length in the same atomic upsert, so listing never loads file bodies.
+        if len(doc_key) > 200:
+            raise ValueError("Artifact key exceeds 200 characters")
+        saved, _ = await self.put_text(
+            doc_key, base64.b64encode(data).decode("ascii"),
+            content_type=f"{_BINARY_TYPE}{len(data)}", ctx=ctx,
+        )
+        if not saved:
+            raise RuntimeError("Artifact write failed")
+
+    async def get_bytes(self, doc_key: str, *, ctx: TenantContext | None = None) -> bytes | None:
+        # No disk fallback. A missing upload on a stateless worker stays missing.
+        eff = ctx or get_tenant_context()
+        async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
+            record = await sess.get(TenantDocumentRecord, _doc_pk(eff, doc_key))
+            if not record or (record.tenant_id, record.user_id, record.doc_key) != (
+                eff.tenant_id, eff.user_id, doc_key,
+            ):
+                return None
+            if not record.content_type.startswith(_BINARY_TYPE):
+                return record.content.encode("utf-8")
+            return base64.b64decode(record.content, validate=True)
+
+    async def list_sizes(self, prefix: str, *, ctx: TenantContext | None = None) -> dict[str, int]:
+        eff = ctx or get_tenant_context()
+        doc = TenantDocumentRecord
+        async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
+            rows = await sess.execute(select(doc.doc_key, doc.content_type).where(
+                doc.tenant_id == eff.tenant_id, doc.user_id == eff.user_id,
+                doc.doc_key.startswith(prefix, autoescape=True),
+                doc.content_type.startswith(_BINARY_TYPE),
+            ))
+            return {key: int(kind.removeprefix(_BINARY_TYPE)) for key, kind in rows}
+
     async def list_keys(self, prefix: str = "", *, ctx: TenantContext | None = None) -> list[str]:
         eff = ctx or get_tenant_context()
         async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
@@ -125,7 +173,7 @@ class DatabaseArtifactStore:
                 TenantDocumentRecord.user_id == eff.user_id,
             )
             if prefix:
-                stmt = stmt.where(TenantDocumentRecord.doc_key.like(f"{prefix}%"))
+                stmt = stmt.where(TenantDocumentRecord.doc_key.startswith(prefix, autoescape=True))
             rows = (await sess.execute(stmt.order_by(TenantDocumentRecord.doc_key))).all()
             return [str(r[0]) for r in rows]
 
@@ -144,7 +192,7 @@ class DatabaseArtifactStore:
 
 
 class S3CompatibleArtifactStore:
-    """S3-compatible HTTP object store adapter (MinIO / AWS S3 / Aliyun OSS presigned or gateway endpoint)."""
+    """Path-style S3 gateway with optional bearer authentication."""
 
     def __init__(self, *, endpoint_url: str, bucket: str, bearer_token: str = "") -> None:
         if not endpoint_url or not bucket:
@@ -155,7 +203,7 @@ class S3CompatibleArtifactStore:
         self._client = httpx.AsyncClient(timeout=15.0)
 
     def _obj_url(self, doc_key: str, ctx: TenantContext) -> str:
-        clean = doc_key.lstrip("/")
+        clean = quote(doc_key.lstrip("/"), safe="/")
         return f"{self.endpoint_url}/{self.bucket}/{ctx.tenant_id}/{ctx.user_id}/{clean}"
 
     def _headers(self) -> dict[str, str]:
@@ -198,20 +246,73 @@ class S3CompatibleArtifactStore:
         resp.raise_for_status()
         return True, new_sha
 
-    async def list_keys(self, prefix: str = "", *, ctx: TenantContext | None = None) -> list[str]:
-        eff = ctx or get_tenant_context()
-        resp = await self._client.get(
-            f"{self.endpoint_url}/{self.bucket}",
-            params={"prefix": f"{eff.tenant_id}/{eff.user_id}/{prefix.lstrip('/')}"},
-            headers=self._headers(),
+    async def put_bytes(self, doc_key: str, data: bytes, *, ctx: TenantContext | None = None) -> None:
+        resp = await self._client.put(
+            self._obj_url(doc_key, ctx or get_tenant_context()), content=data,
+            headers={**self._headers(), "Content-Type": "application/octet-stream"},
         )
-        if resp.status_code != 200:
-            return []
-        try:
-            data = resp.json()
-            return list(data.get("keys") or [])
-        except Exception:
-            return []
+        resp.raise_for_status()
+
+    async def get_bytes(self, doc_key: str, *, ctx: TenantContext | None = None) -> bytes | None:
+        resp = await self._client.get(
+            self._obj_url(doc_key, ctx or get_tenant_context()), headers=self._headers(),
+        )
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.content
+
+    async def _objects(self, prefix: str, ctx: TenantContext) -> AsyncIterator[tuple[str, int | None]]:
+        scope = f"{ctx.tenant_id}/{ctx.user_id}/"
+        prefix = prefix.lstrip("/")
+        params = {"list-type": "2", "prefix": scope + prefix}
+        while True:
+            resp = await self._client.get(
+                f"{self.endpoint_url}/{self.bucket}", params=params, headers=self._headers(),
+            )
+            resp.raise_for_status()
+            if resp.content.lstrip().startswith(b"<"):
+                # Native ListObjectsV2 includes the full key and original byte length.
+                root = ElementTree.fromstring(resp.content)
+                for item in root.findall("{*}Contents"):
+                    key = item.findtext("{*}Key", "")
+                    if key.startswith(scope + prefix):
+                        yield key[len(scope):], int(item.findtext("{*}Size", "0"))
+                token = root.findtext("{*}NextContinuationToken")
+            else:
+                # Existing HTTP gateways may instead emit JSON with relative keys.
+                data = resp.json()
+                for key in data.get("keys", []):
+                    relative = key.removeprefix(scope)
+                    if relative.startswith(prefix):
+                        yield relative, None
+                token = data.get("next_token")
+            if not token:
+                return
+            if token == params.get("continuation-token"):
+                raise RuntimeError("Repeated object listing cursor")
+            params["continuation-token"] = token
+
+    async def list_keys(self, prefix: str = "", *, ctx: TenantContext | None = None) -> list[str]:
+        return [key async for key, _ in self._objects(prefix, ctx or get_tenant_context())]
+
+    async def list_sizes(self, prefix: str, *, ctx: TenantContext | None = None) -> dict[str, int]:
+        eff = ctx or get_tenant_context()
+        sizes: dict[str, int] = {}
+        async for key, size in self._objects(prefix, eff):
+            if size is None:
+                response = await self._client.head(self._obj_url(key, eff), headers=self._headers())
+                if response.status_code == 404:
+                    continue
+                if response.is_success and "content-length" in response.headers:
+                    size = int(response.headers["content-length"])
+                else:
+                    content = await self.get_bytes(key, ctx=eff)
+                    if content is None:
+                        continue
+                    size = len(content)
+            sizes[key] = size
+        return sizes
 
     async def delete_key(self, doc_key: str, *, ctx: TenantContext | None = None) -> bool:
         eff = ctx or get_tenant_context()
@@ -220,3 +321,15 @@ class S3CompatibleArtifactStore:
 
     async def close(self) -> None:
         await self._client.aclose()
+
+
+def create_artifact_store(
+    cfg: Settings, db: DatabaseManager, *, local_fallback_dir: Path | None = None,
+) -> DatabaseArtifactStore | S3CompatibleArtifactStore:
+    if cfg.aegis_artifact_backend == "s3":
+        return S3CompatibleArtifactStore(
+            endpoint_url=cfg.aegis_s3_endpoint_url,
+            bucket=cfg.aegis_s3_bucket,
+            bearer_token=cfg.aegis_s3_secret_key,
+        )
+    return DatabaseArtifactStore(db=db, local_fallback_dir=local_fallback_dir)

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from aegis_pa.config import Settings
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import RunExecutionRecord, SessionRecord
+from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord, SessionRecord
 from aegis_pa.harness.observability import (
     METRIC_DISPATCH_ALERT,
     METRIC_DISPATCH_BACKLOG,
@@ -43,6 +43,24 @@ def _utc(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
+async def approval_plan(
+    sess: AsyncSession, session_id: str, *, current_run_id: str | None = None,
+) -> str | None:
+    """Resolve the last executed turn, never an unrelated historical approval."""
+    r = RunExecutionRecord
+    scope = (*_owner(get_tenant_context()), r.session_id == session_id)
+    if current_run_id is not None:
+        pinned = await sess.scalar(select(r.plan_json).where(*scope, r.run_id == current_run_id))
+        if pinned:
+            return pinned
+    previous = (await sess.execute(
+        select(r.status, r.plan_json)
+        .where(*scope, r.run_id != current_run_id, r.status.not_in((*ACTIVE, "PREPARING")))
+        .order_by(r.started_at.desc(), r.run_id.desc()).limit(1)
+    )).first()
+    return previous.plan_json if previous and previous.status == "AWAITING_APPROVAL" else None
+
+
 async def stage_continuation(
     dbs: AsyncSession,
     *,
@@ -67,7 +85,9 @@ async def stage_continuation(
     )
     if session is None or session.task_status == "CANCELLED":
         return None
-    previous = await dbs.get(RunExecutionRecord, previous_run_id) if previous_run_id else None
+    previous = await dbs.scalar(
+        select(RunExecutionRecord).where(*_owner(ctx), RunExecutionRecord.run_id == previous_run_id)
+    ) if previous_run_id else None
     if previous and previous.session_id != session_id:
         raise ValueError("Approval run belongs to another session")
     run_id = f"run_{uuid.uuid4().hex[:16]}"
@@ -107,6 +127,27 @@ async def stage_continuation(
     return run_id
 
 
+async def stage_approval_followup(
+    sess: AsyncSession, action: ActionExecutionRecord, *, auto_resume: bool,
+) -> tuple[int, str | None]:
+    """Decide once, with the session locked and the approval receipt already persisted."""
+    a = ActionExecutionRecord
+    remaining = await sess.scalar(
+        select(func.count()).select_from(a).where(
+            a.tenant_id == action.tenant_id, a.user_id == action.user_id,
+            a.session_id == action.session_id, a.turn_id == action.turn_id,
+            a.status.in_(("PENDING_APPROVAL", "EXECUTING")),
+        )
+    ) or 0
+    if remaining or not auto_resume:
+        return remaining, None
+    previous, _, step = action.turn_id.rpartition("_s")
+    run_id = await stage_continuation(
+        sess, session_id=action.session_id, previous_run_id=previous if step.isdigit() else None,
+    )
+    return 0, run_id
+
+
 def _dispatchable(now: datetime):
     return or_(
         and_(
@@ -137,7 +178,9 @@ class ContinuationDispatcher:
         self.settings = settings
         self._alerting = False
 
-    async def reserve_turn(self, session_id: str, deadline: Deadline) -> str:
+    async def reserve_turn(
+        self, session_id: str, deadline: Deadline, *, resume: bool = False,
+    ) -> str:
         ctx = get_tenant_context()
         run_id = f"run_{uuid.uuid4().hex[:16]}"
         async with self.db.session() as sess:
@@ -154,6 +197,7 @@ class ContinuationDispatcher:
                     user_id=ctx.user_id,
                     device_id=ctx.device_id,
                     status="QUEUED",
+                    plan_json=await approval_plan(sess, session_id) if resume else None,
                     dispatch_attempts=1,
                     queue_deadline=deadline.timestamp,
                 )

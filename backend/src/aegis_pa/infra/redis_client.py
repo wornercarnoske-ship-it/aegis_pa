@@ -12,6 +12,8 @@ from typing import Any, AsyncIterator
 
 import redis.asyncio as aioredis
 
+from aegis_pa.tenancy import get_tenant_context
+
 logger = logging.getLogger(__name__)
 
 FANOUT_EVENTS_CHANNEL = "pa:fanout:events"
@@ -258,7 +260,21 @@ class RedisControlPlane:
     def _stream_key(self, session_id: str) -> str:
         return f"pa:events:{session_id}"
 
+    @staticmethod
+    def _check_routine_stream(session_id: str) -> bool:
+        if session_id == "global_routines":
+            # Legacy entries lack owner metadata. Never replay them to a new subscriber.
+            raise ValueError("Unscoped routine streams are retired")
+        if not session_id.startswith("routines:"):
+            return False
+        if session_id != f"routines:{get_tenant_context().namespace}":
+            raise PermissionError("Routine stream belongs to another owner")
+        return True
+
     async def publish_event(self, session_id: str, event_type: str, payload: dict[str, Any]) -> str:
+        private = self._check_routine_stream(session_id)
+        if event_type == "routine_pushed" and not private:
+            raise ValueError("Routine briefings require an owner-scoped stream")
         record = {
             "event": event_type,
             "data": json.dumps(payload, ensure_ascii=False, default=str),
@@ -278,7 +294,9 @@ class RedisControlPlane:
                         "session_id": session_id,
                         "eid": str(event_id),
                         "event": event_type,
-                        "data": payload,
+                        # Only send a wake-up on shared Pub/Sub. The scoped subscriber
+                        # fetches the actual briefing from its own stream.
+                        "data": None if private else payload,
                     },
                     ensure_ascii=False,
                     default=str,
@@ -305,6 +323,7 @@ class RedisControlPlane:
         block_ms: int = 15_000,
     ) -> AsyncIterator[tuple[str, str, dict[str, Any]]]:
         """Yields (event_id, event_type, payload) via multiplexed subscription + Last-Event-ID catch-up."""
+        private = self._check_routine_stream(session_id)
         if self._client is not None and self._connected:
             key = self._stream_key(session_id)
             q: asyncio.Queue[tuple[str, str, dict[str, Any]]] = asyncio.Queue(maxsize=256)
@@ -337,6 +356,11 @@ class RedisControlPlane:
                         eid, etype, data = await asyncio.wait_for(q.get(), timeout=block_ms / 1000.0)
                         if eid and _parse_stream_id(eid) <= last_seen_tuple:
                             continue
+                        if private and eid:
+                            entry = await self._client.xrange(key, min=eid, max=eid, count=1)
+                            if not entry:
+                                continue
+                            data = json.loads(entry[0][1]["data"])
                         if eid:
                             last_seen_tuple = _parse_stream_id(eid)
                         yield (eid, etype, data)

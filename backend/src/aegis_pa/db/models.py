@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -114,6 +114,7 @@ class ActionExecutionRecord(Base):
     args_json: Mapped[str] = mapped_column(Text, default="{}")
     preview_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="PENDING_APPROVAL")
+    auto_resume: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # status: PENDING_APPROVAL | EXECUTING | SUCCEEDED | FAILED | REJECTED | UNDONE
     result_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     undo_ref_json: Mapped[str | None] = mapped_column(Text, nullable=True)

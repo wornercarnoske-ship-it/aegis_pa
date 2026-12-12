@@ -497,6 +497,8 @@ class HarnessWorker:
         self._last_reclaim_at = 0.0
 
     async def _take(self, allowed: tuple[str, ...], reclaim: bool) -> JobEnvelope | None:
+        if self._stop_event.is_set():
+            return None
         if reclaim:
             recovered = await self.broker.reclaim_stale_jobs(
                 worker_id=self.worker_id,
@@ -504,6 +506,8 @@ class HarnessWorker:
                 limit=1,
                 allowed=allowed,
             )
+            if self._stop_event.is_set():
+                return None
             if recovered:
                 return recovered[0]
         return await self.broker.dequeue_fair(self.worker_id, allowed=allowed)
@@ -511,7 +515,7 @@ class HarnessWorker:
     async def process_one(self, *, reclaim_stale: bool = False) -> dict[str, Any] | None:
         """Single-step consumer for embedders which supply their own worker pool."""
         env = await self._take(CLASSES, reclaim_stale)
-        if env is None:
+        if env is None or self._stop_event.is_set():
             return None
         heartbeat = asyncio.create_task(self._renew(env))
         try:
@@ -588,35 +592,40 @@ class HarnessWorker:
     async def _recover_periodically(self) -> None:
         while not self._stop_event.is_set():
             try:
-                await self.recovery.repair_interrupted_runs()
+                await self.recovery.run_periodic_recovery()
             except Exception:
                 logger.exception("Worker recovery failed")
             await asyncio.sleep(10)
 
-    async def _consume(self, env: JobEnvelope) -> None:
+    async def _consume(self, env: JobEnvelope, renewal: asyncio.Task[None]) -> None:
         try:
-            await self._execute(env)
+            # stop() can run after create_task and before this coroutine starts.
+            if not self._stop_event.is_set():
+                await self._execute(env)
         except Exception:
             # Do not ACK an uncertain outcome. Redelivery reads its durable checkpoint.
             logger.exception("Worker job failed: %s", env.job_id)
+        finally:
+            renewal.cancel()
 
     async def run_forever(self, *, poll_interval: float = 0.05) -> None:
-        """One dispatcher per process. Blocked siblings never use execution slots."""
-        self._stop_event.clear()
-        active: dict[asyncio.Task, JobEnvelope] = {}
-        waiting: list[JobEnvelope] = []
-        renewals: dict[int, asyncio.Task] = {}
-        maintenance = asyncio.create_task(self._recover_periodically()) if self.recovery else None
+        """Stop intake immediately, then drain only executions that already started."""
+        async with asyncio.TaskGroup() as group:
+            dispatcher = group.create_task(self._dispatch(group, poll_interval))
+            maintenance = group.create_task(self._recover_periodically()) if self.recovery else None
+            await self._stop_event.wait()
+            dispatcher.cancel()
+            if maintenance:
+                maintenance.cancel()
+            # Active consumers own their renewals. The group waits for their ACKs.
+
+    async def _dispatch(self, group: asyncio.TaskGroup, poll_interval: float) -> None:
+        active: dict[asyncio.Task[None], JobEnvelope] = {}
+        waiting: list[tuple[JobEnvelope, asyncio.Task[None]]] = []
         reclaim_interval = min(10.0, max(0.01, self.stale_reclaim_ms / 2000))
         try:
-            while not self._stop_event.is_set() or active or waiting:
-                for task, job in list(active.items()):
-                    if task.done():
-                        active.pop(task)
-                        renewal = renewals.pop(id(job))
-                        renewal.cancel()
-                        await asyncio.gather(renewal, return_exceptions=True)
-                        await task
+            while not self._stop_event.is_set():
+                active = {task: job for task, job in active.items() if not task.done()}
                 busy = {(j.tenant_id, j.user_id, j.session_id) for j in active.values()}
                 shared = sum(j.queue_class != "interactive" for j in active.values())
                 allowed = (
@@ -627,23 +636,21 @@ class HarnessWorker:
                 if len(active) < self.max_concurrency:
                     # Jobs fetched for an active lane retain FIFO order. Cap local look-ahead
                     # by the broker quota so another tenant can still get a free slot.
-                    env = next(
+                    ready = next(
                         (
-                            j
-                            for j in waiting
-                            if j.queue_class in allowed
-                            and (j.tenant_id, j.user_id, j.session_id) not in busy
+                            (job, lease)
+                            for job, lease in waiting
+                            if job.queue_class in allowed
+                            and (job.tenant_id, job.user_id, job.session_id) not in busy
                         ),
                         None,
                     )
-                    if env is not None:
-                        waiting.remove(env)
-                        active[asyncio.create_task(self._consume(env))] = env
+                    if ready is not None:
+                        waiting.remove(ready)
+                        job, lease = ready
+                        active[group.create_task(self._consume(job, lease))] = job
                         continue
-                    if (
-                        not self._stop_event.is_set()
-                        and len(waiting) < self.broker.max_pending_per_tenant
-                    ):
+                    if len(waiting) < self.broker.max_pending_per_tenant:
                         now = time.monotonic()
                         reclaim = now - self._last_reclaim_at >= reclaim_interval
                         if reclaim:
@@ -654,26 +661,20 @@ class HarnessWorker:
                             logger.exception("Worker poll failed")
                             await asyncio.sleep(0.25)
                             continue
-                        if job:
-                            waiting.append(job)
-                            renewals[id(job)] = asyncio.create_task(self._renew(job))
+                        if job and not self._stop_event.is_set():
+                            waiting.append((job, group.create_task(self._renew(job))))
                             continue
                 if active:
                     await asyncio.wait(
                         active, timeout=poll_interval, return_when=asyncio.FIRST_COMPLETED
                     )
-                elif not self._stop_event.is_set():
-                    try:
-                        await asyncio.wait_for(self._stop_event.wait(), timeout=poll_interval)
-                    except TimeoutError:
-                        pass
+                else:
+                    await asyncio.sleep(poll_interval)
         finally:
-            tasks = [*active, *renewals.values()]
-            if maintenance:
-                tasks.append(maintenance)
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            # Leave prefetched entries unacknowledged. Their idle leases expire
+            # while active jobs drain, so a peer can reclaim the same entries.
+            for _, lease in waiting:
+                lease.cancel()
 
     def stop(self) -> None:
         self._stop_event.set()

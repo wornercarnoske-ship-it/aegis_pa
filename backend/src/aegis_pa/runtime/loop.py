@@ -31,7 +31,7 @@ from aegis_pa.runtime.answer_step import accept_answer
 from aegis_pa.runtime.capabilities import CapabilityRegistry
 from aegis_pa.runtime.compaction import StructuredCompactor
 from aegis_pa.runtime.context_projector import ContextProjector
-from aegis_pa.runtime.continuations import ContinuationDispatcher, stage_continuation
+from aegis_pa.runtime.continuations import ContinuationDispatcher, approval_plan, stage_continuation
 from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.runtime.hooks import (
     HookRegistry,
@@ -211,7 +211,7 @@ class AgentRuntime:
         payload["deadline_at"] = clock.expires_at
         direct = run_id is None
         if direct:
-            run_id = await self.continuations.reserve_turn(session_id, clock)
+            run_id = await self.continuations.reserve_turn(session_id, clock, resume=user_message is None)
         if not clock.remaining_ms:
             return await self.expire_run(session_id, run_id)
         try:
@@ -479,16 +479,9 @@ class AgentRuntime:
 
         if initial_message is None and not preflight_plan:
             async with self.tree_store.db.session() as sess:
-                previous = await sess.scalar(
-                    select(RunExecutionRecord)
-                    .where(
-                        RunExecutionRecord.session_id == session_id,
-                    )
-                    .order_by(RunExecutionRecord.started_at.desc())
-                    .limit(1)
-                )
-                if previous and previous.status == "AWAITING_APPROVAL" and previous.plan_json:
-                    preflight_plan = json.loads(previous.plan_json)
+                raw_plan = await approval_plan(sess, session_id, current_run_id=controller.run_id)
+                if raw_plan:
+                    preflight_plan = json.loads(raw_plan)
         if isinstance(preflight_plan, ExecutionPlan):
             preflight_plan = preflight_plan.to_dict()
         task_plan = (

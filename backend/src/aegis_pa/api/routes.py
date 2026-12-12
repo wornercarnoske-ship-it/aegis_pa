@@ -105,18 +105,30 @@ def _parse_deadline_header(raw: str | None) -> int | None:
 @router.get("/health")
 async def health(request: Request, probe_models: bool = Query(default=False)) -> dict[str, Any]:
     state = request.app.state
+    try:
+        ctx = await resolve_authenticated_tenant(request, request.cookies.get(COOKIE_NAME))
+    except HTTPException as exc:
+        if probe_models or exc.status_code != 401:
+            raise
+        ctx = None
     db_health = await state.db.health_check()
     redis_health = await state.redis_cp.health_check()
-    out: dict[str, Any] = {
+    # Public liveness must not disclose credentials, endpoint details or the tool catalog.
+    out = {
         "ok": bool(db_health.get("ok")) and bool(redis_health.get("ok")),
-        "database": db_health,
-        "redis": redis_health,
-        "config": state.settings.redacted_summary(),
-        "llm_pool_size": len(state.llm_router.endpoint_pool.endpoints),
-        "tools": state.tool_registry.catalog_summary(),
+        "database": {k: db_health[k] for k in ("ok", "backend") if k in db_health},
+        "redis": {k: redis_health[k] for k in ("ok", "backend") if k in redis_health},
     }
-    if probe_models:
-        out["model_probes"] = await state.llm_router.probe_models()
+    if ctx is not None:
+        with tenant_scope(ctx):
+            out.update(
+                database=db_health, redis=redis_health,
+                config=state.settings.redacted_summary(),
+                llm_pool_size=len(state.llm_router.endpoint_pool.endpoints),
+                tools=state.tool_registry.catalog_summary(),
+            )
+            if probe_models:
+                out["model_probes"] = await state.llm_router.probe_models()
     return out
 
 

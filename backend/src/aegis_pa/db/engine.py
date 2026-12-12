@@ -103,6 +103,7 @@ class DatabaseManager:
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                 ],
                 "action_executions": [
+                    ("auto_resume", "BOOLEAN NOT NULL DEFAULT FALSE"),
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("tool_call_id", "VARCHAR(128) DEFAULT ''"),
@@ -251,6 +252,15 @@ class DatabaseManager:
             ))
             await conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_run_owner_status ON run_executions (tenant_id, user_id, status, started_at)"
+            ))
+            await conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_actions_reconcile "
+                "ON action_executions (status, heartbeat_at)"
+            ))
+            await conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_receipts_by_call "
+                "ON session_nodes (session_id, tool_call_id, tenant_id, user_id) "
+                "WHERE role='tool' AND tool_call_id IS NOT NULL"
             ))
             # Older releases labelled every ordinary chat "main". Keep the oldest resident
             # head per user (the previous lookup order) and preserve all other chats and nodes.

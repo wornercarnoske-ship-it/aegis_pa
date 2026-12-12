@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -10,14 +9,15 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import desc, func, select, update
+from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord, SessionRecord, TaskSuspensionRecord
+from aegis_pa.harness.action_lease import maintain_action_lease, renew_action_lease
 from aegis_pa.harness.observability import METRIC_TOOL_CALLS_TOTAL
 from aegis_pa.harness.safety import TurnTaintState
-from aegis_pa.runtime.continuations import stage_continuation
+from aegis_pa.runtime.continuations import stage_approval_followup
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry
 from aegis_pa.tenancy import get_tenant_context
@@ -262,6 +262,7 @@ class HITLApprovalManager:
                 )
                 .values(
                     status="EXECUTING",
+                    auto_resume=auto_resume,
                     owner_host=self.owner_host,
                     owner_pid=os.getpid(),
                     owner_instance_id=self.instance_id,
@@ -295,30 +296,20 @@ class HITLApprovalManager:
             await self._finalize_action(action_id, "FAILED", {"ok": False, "content": f"Unknown tool: {tool_name}"}, None)
             raise ValueError(f"Unknown tool: {tool_name}")
 
-        # Keep action lease heartbeat fresh while external side-effect runs (protects against multi-instance false recovery)
-        async def _action_heartbeat() -> None:
-            while True:
-                await asyncio.sleep(2.0)
-                try:
-                    async with self.db.session() as hs:
-                        await hs.execute(
-                            update(ActionExecutionRecord)
-                            .where(
-                                ActionExecutionRecord.action_id == action_id,
-                                ActionExecutionRecord.status == "EXECUTING",
-                            )
-                            .values(heartbeat_at=datetime.now(timezone.utc))
-                        )
-                except Exception:
-                    return
-
-        hb_task = asyncio.create_task(_action_heartbeat())
         # Pass deterministic action_id to the connector (used as Google Calendar event id / Gmail dedupe key)
         exec_args = {**args, "_action_id": action_id}
         t0 = time.perf_counter()
-        try:
+        async with maintain_action_lease(self.db, action_id, self.instance_id):
             try:
                 async with self.tool_registry.write_lock(spec):
+                    # A stalled executor can lose its lease while waiting behind another write.
+                    if not await renew_action_lease(self.db, action_id, self.instance_id):
+                        async with self.db.session() as sess:
+                            await self._lock_action_session(sess, action_id)
+                            rec = await sess.get(ActionExecutionRecord, action_id, with_for_update=True)
+                            if rec is None:
+                                raise KeyError(action_id)
+                            return await self._record_decision(sess, rec, replay=True)
                     outcome: ToolOutcome = await spec.handler(exec_args)
                 latency_ms = round((time.perf_counter() - t0) * 1000, 1)
                 result_payload = {
@@ -338,9 +329,6 @@ class HITLApprovalManager:
                 new_status, undo_ref = "FAILED", None
             # Keep EXECUTING on persistence failures after the external call.
             return await self._finalize_action(action_id, new_status, result_payload, undo_ref, auto_resume=auto_resume)
-        finally:
-            hb_task.cancel()
-            await asyncio.gather(hb_task, return_exceptions=True)
 
     async def reject_action(self, action_id: str, reason: str = "用户拒绝执行", *, auto_resume: bool = False) -> dict[str, Any]:
         ctx = get_tenant_context()
@@ -470,22 +458,11 @@ class HITLApprovalManager:
         out = self._to_dict(rec)
         out["idempotent_replay"] = replay
         out["tool_result_node"] = await SessionTreeStore.stage_approval_receipt(sess, rec)
-        # Count inside the same serialized receipt transaction. Sibling approvals which
-        # have been claimed but are still executing must also delay resumption.
-        out["pending_remaining"] = await sess.scalar(
-            select(func.count()).select_from(ActionExecutionRecord).where(
-                ActionExecutionRecord.tenant_id == rec.tenant_id,
-                ActionExecutionRecord.user_id == rec.user_id,
-                ActionExecutionRecord.session_id == rec.session_id,
-                ActionExecutionRecord.turn_id == rec.turn_id,
-                ActionExecutionRecord.status.in_(("PENDING_APPROVAL", "EXECUTING")),
-            )
+        out["pending_remaining"], resume_id = await stage_approval_followup(
+            sess, rec, auto_resume=auto_resume and not replay,
         )
-        if auto_resume and not replay and out["pending_remaining"] == 0:
-            previous, _, step = rec.turn_id.rpartition("_s")
-            out["resume_run_id"] = await stage_continuation(
-                sess, session_id=rec.session_id, previous_run_id=previous if step.isdigit() else None,
-            )
+        if resume_id:
+            out["resume_run_id"] = resume_id
         return out
 
     @staticmethod

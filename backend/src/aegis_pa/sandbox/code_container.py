@@ -12,16 +12,20 @@ import tempfile
 import time
 import uuid
 from abc import ABC, abstractmethod
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from aegis_pa.infra.artifact_store import ArtifactStore
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
 from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+_UPLOAD_PREFIX = "uploads/"
 
 _CSV_ANALYSIS_SCRIPT = r"""
 import csv, json, statistics, sys
@@ -353,21 +357,25 @@ class DockerWarmPoolBackend(DockerSandboxBackend):
         try:
             eff_args = list(args or [])
             preamble = ""
-            if input_file is not None and input_file.is_file():
-                b64_in = base64.b64encode(input_file.read_bytes()).decode("ascii")
+            if input_file is not None:
                 in_target = f"/tmp/{input_file.name}"
                 preamble = (
-                    "import base64 as _b64\n"
-                    f"open({in_target!r}, 'wb').write(_b64.b64decode({b64_in!r}))\n"
+                    "import shutil as _shutil, sys as _sys\n"
+                    f"with open({in_target!r}, 'wb') as _file:\n"
+                    "    _shutil.copyfileobj(_sys.stdin.buffer, _file)\n"
                 )
                 eff_args = [in_target if a == str(input_file.resolve()) else a for a in eff_args]
 
             wrapped_script = preamble + script
-            proc = await asyncio.create_subprocess_exec(
-                "docker", "exec", "-i", cname, "python", "-I", "-c", wrapped_script, *eff_args,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
+            # Let docker stream the file descriptor directly. The process arguments
+            # contain only the script and paths, independent of the upload size.
+            with (input_file.open("rb") if input_file else nullcontext(asyncio.subprocess.DEVNULL)) as stdin:
+                proc = await asyncio.create_subprocess_exec(
+                    "docker", "exec", "-i", cname, "python", "-I", "-c", wrapped_script, *eff_args,
+                    stdin=stdin,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
             try:
                 stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
             except asyncio.TimeoutError:
@@ -531,10 +539,13 @@ class IsolatedFileAnalyzer:
         docker_runtime: str = "",
         remote_sandbox_url: str = "",
         remote_sandbox_token: str = "",
+        artifact_store: ArtifactStore | None = None,
     ) -> None:
         self.workspace_dir = workspace_dir.resolve()
+        self.artifact_store = artifact_store
         self.uploads_dir = (self.workspace_dir / "uploads").resolve()
-        self.uploads_dir.mkdir(parents=True, exist_ok=True)
+        if self.artifact_store is None:
+            self.uploads_dir.mkdir(parents=True, exist_ok=True)
         self.outputs_dir = (self.workspace_dir / "sandbox_outputs").resolve()
         self.outputs_dir.mkdir(parents=True, exist_ok=True)
         self.prefer_docker = prefer_docker
@@ -576,31 +587,78 @@ class IsolatedFileAnalyzer:
             raise RuntimeError(f"Hardened Docker L3 backend required but image '{self.docker_backend.image}' is unavailable")
         return self.subprocess_backend
 
-    def _safe_resolve_file(self, filename: str) -> Path:
-        raw_path = Path(filename)
-        if ".." in raw_path.parts or raw_path.is_absolute():
+    @staticmethod
+    def _filename(filename: str) -> str:
+        name = filename.strip()
+        if name in ("", ".", "..") or any(c in name for c in ("/", "\\", ":", "\x00")):
             raise PermissionError("Path traversal blocked outside workspace/uploads")
+        if len(_UPLOAD_PREFIX + name) > 200 or len(name.encode("utf-8")) > 255:
+            raise ValueError("上传文件名过长")
+        return name
+
+    def _local_file(self, filename: str) -> Path:
         tdir = self._tenant_uploads_dir()
-        candidate = (tdir / raw_path.name).resolve()
-        if not str(candidate).startswith(str(tdir)):
+        candidate = tdir / self._filename(filename)
+        if candidate.is_symlink() or candidate.resolve().parent != tdir:
             raise PermissionError("Path traversal blocked outside workspace/uploads")
+        return candidate
+
+    def _safe_resolve_file(self, filename: str) -> Path:
+        candidate = self._local_file(filename)
         if not candidate.is_file():
             raise FileNotFoundError(f"Uploaded file not found: {filename}")
         return candidate
 
     def save_upload(self, filename: str, data: bytes) -> dict[str, Any]:
-        safe_name = Path(filename).name.replace("..", "_")
-        target = (self._tenant_uploads_dir() / safe_name).resolve()
+        if self.artifact_store is not None:
+            raise RuntimeError("Shared storage requires await save_upload_async()")
+        target = self._local_file(filename)
         target.write_bytes(data)
-        return {"filename": safe_name, "bytes": len(data), "path": str(target)}
+        return {"filename": target.name, "bytes": len(data), "path": str(target)}
 
     def list_uploads(self) -> list[dict[str, Any]]:
+        if self.artifact_store is not None:
+            raise RuntimeError("Shared storage requires await list_uploads_async()")
         out = []
         tdir = self._tenant_uploads_dir()
         for p in sorted(tdir.iterdir()):
-            if p.is_file():
+            if p.is_file() and not p.is_symlink():
                 out.append({"filename": p.name, "bytes": p.stat().st_size})
         return out
+
+    async def save_upload_async(self, filename: str, data: bytes) -> dict[str, Any]:
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise ValueError("文件超过 10MB 上限")
+        if self.artifact_store is None:
+            return await asyncio.to_thread(self.save_upload, filename, data)
+        name = self._filename(filename)
+        key = _UPLOAD_PREFIX + name
+        await self.artifact_store.put_bytes(key, data)
+        return {"filename": name, "bytes": len(data), "path": key}
+
+    async def list_uploads_async(self) -> list[dict[str, Any]]:
+        if self.artifact_store is None:
+            return await asyncio.to_thread(self.list_uploads)
+        sizes = await self.artifact_store.list_sizes(_UPLOAD_PREFIX)
+        return [
+            {"filename": key[len(_UPLOAD_PREFIX):], "bytes": sizes[key]}
+            for key in sorted(sizes) if key.startswith(_UPLOAD_PREFIX) and key != _UPLOAD_PREFIX
+            and "/" not in key[len(_UPLOAD_PREFIX):]
+        ]
+
+    async def _input_file(self, name: str, directory: Path) -> Path:
+        if self.artifact_store is None:
+            return self._safe_resolve_file(name)
+        name = self._filename(name)
+        data = await self.artifact_store.get_bytes(_UPLOAD_PREFIX + name)
+        if data is None:
+            raise FileNotFoundError(f"Uploaded file not found: {name}")
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise ValueError("文件超过 10MB 上限")
+        directory.mkdir()
+        target = directory / name
+        await asyncio.to_thread(target.write_bytes, data)
+        return target
 
     async def close(self) -> None:
         if self.warm_pool_backend is not None:
@@ -644,8 +702,8 @@ class IsolatedFileAnalyzer:
         names = filenames or [filename]
         if not 1 <= len(names) <= 20:
             raise ValueError("每次可合并 1 至 20 份 CSV")
-        sources = [self._safe_resolve_file(name) for name in names]
-        if len(set(sources)) != len(sources):
+        names = [self._filename(name) for name in names]
+        if len(set(names)) != len(names):
             raise ValueError("请勿重复指定同一份 CSV")
         if use_docker is False:
             backend: L3ExecutionBackend = self.subprocess_backend
@@ -655,6 +713,11 @@ class IsolatedFileAnalyzer:
             backend = await self._pick_backend(require_docker=False)
 
         with tempfile.TemporaryDirectory(dir=self.outputs_dir, prefix="csv-") as td:
+            # Private, per-execution files preserve filenames and avoid collisions
+            # with the merge target (including a user upload named merged.csv).
+            sources = [
+                await self._input_file(name, Path(td) / str(i)) for i, name in enumerate(names)
+            ]
             target = sources[0]
             if len(sources) > 1:
                 target = Path(td) / "merged.csv"
@@ -684,11 +747,12 @@ class IsolatedFileAnalyzer:
         """Execute bounded analytical Python script inside L3 Docker container (no net, read-only rootfs, zero secrets)."""
         if len(code) > 10_000:
             raise ValueError("Script exceeds 10,000 char limit")
-        input_file = self._safe_resolve_file(filename) if filename else None
         backend = await self._pick_backend(require_docker=require_docker)
 
         with tempfile.TemporaryDirectory(prefix="l3_out_", dir=str(self.outputs_dir)) as td:
-            out_dir = Path(td)
+            input_file = await self._input_file(filename, Path(td) / "input") if filename else None
+            out_dir = Path(td) / "output"
+            out_dir.mkdir()
             args = [str(input_file)] if input_file else []
             res = await backend.run_python(
                 script=code,
@@ -718,14 +782,14 @@ def register_file_analysis_tools(registry: ToolRegistry, analyzer: IsolatedFileA
             if filename or not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
                 return ToolOutcome(content="请提供单个 filename 或非空 filenames 列表。", ok=False)
             filename = ", ".join(names)
-        if not filename:
-            files = analyzer.list_uploads()
-            if not files:
-                return ToolOutcome(content="工作区尚未上传任何 CSV 文件，请先在前端上传文件后再分析。", ok=False)
-            filename = files[0]["filename"]
         group_by = str(args.get("group_by") or "").strip()
         value_col = str(args.get("value_col") or "").strip()
         try:
+            if not filename:
+                files = await analyzer.list_uploads_async()
+                filename = next((f["filename"] for f in files if f["filename"].lower().endswith(".csv")), "")
+                if not filename:
+                    return ToolOutcome(content="工作区尚未上传任何 CSV 文件，请先在前端上传文件后再分析。", ok=False)
             stats = await analyzer.analyze_csv_isolated(filename, group_by=group_by, value_col=value_col, filenames=names)
         except Exception as exc:
             return ToolOutcome(content=f"L3 隔离分析失败：{exc}", ok=False)

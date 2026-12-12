@@ -64,6 +64,15 @@ Aegis-PA 可以从邮件中查找航班、检查日历冲突、比价酒店、�
 - [崩溃恢复](backend/src/aegis_pa/harness/recovery.py)检查任务预留记录、运行心跳和未完成的消息。未开始执行的队列项可由另一 Worker 接管。已中断的任务保留执行记录并向主会话投递通知。已经完成但尚未投递的任务从检查点补发回执。任务状态、回执节点和 Outbox 记录在同一事务提交，工作台读取后按 `delivery_id` 确认。
 - `POST /api/main/session` 获取常驻主会话。`POST /api/main/message` 和发往主会话的 `POST /api/sessions/{session_id}/messages` 共用编排器。客户端重试应复用原 `message_id`。新请求会记录消息正文和分支的摘要，复用同一 ID 更改正文或指定分支时返回 HTTP 409。老版本记录保留原重放行为。显式 `steer` 和 `followup` 优先转交正在执行的轮次。新建普通对话使用 `chat` 类型。
 
+#### 跨实例运行与升级
+
+- 定时简报只写入当前用户的 `routines:{ctx.namespace}` 流。共享 Redis 通知只传事件标识，订阅者按所属用户回读内容。旧全局流停止读写，无需清空 Redis。
+- `GET /api/health` 对匿名访客仅返回存活信息。加 `?probe_models=true` 会按当前模式校验身份。企业模式必须提供签名令牌。关闭口令的非企业模式仍允许匿名调用，请限制访问范围。每个网关进程对模型目录探测结果缓存 15 秒，失败也缓存。
+- 企业模式和分布式模式使用共享 ArtifactStore 保存上传原文。网关与 Worker 要连接同一数据库或同一对象存储。单机内联模式保留本地上传目录。**升级前请按租户和用户迁移旧卷文件，或升级后重新上传**。共享模式不会回退到旧卷。共享上传响应的 `file.path` 为逻辑键。
+- `AEGIS_ARTIFACT_BACKEND=s3` 适用于支持路径式访问的 HTTP 网关，要求同时设置 `AEGIS_S3_ENDPOINT_URL` 与 `AEGIS_S3_BUCKET`。沿用可选的 `AEGIS_S3_SECRET_KEY` 作为 Bearer 令牌。客户端未实现原生 AWS SigV4 签名。
+- 初始化数据库时自动补充 `action_executions.auto_resume` 及恢复查询索引，旧记录默认关闭自动续跑。网关和 Worker 周期性对账失联写操作、补齐回执并修复中断运行。只有对账确认成功、审批已全部处理且原请求要求续跑时，才自动登记续跑。无法确认的外部写操作留待人工核对。
+- Worker 收到停机信号后停止取件和预取续租。已启动任务继续续租并收尾，等待中的消息不确认，空闲租期到期后由其他 Worker 接管。远程 MCP 连接池随租户下的服务器会话创建和关闭。
+
 ### 8. 分级调度、时限和人工接管
 
 [Worker](backend/src/aegis_pa/infra/worker_pool.py) 在同一进程内并行处理不同会话。同一会话由本地调度器按领取顺序执行，跨进程仍通过 Redis 会话锁互斥。用户交互沿用原队列，后台任务与定时巡检使用独立队列。三类队列都有任务时，按 4∶2∶1 轮转取件，每类内部按租户权重分配。预留执行容量不能绕过租户和集群入队限额。
@@ -139,7 +148,7 @@ async with await AegisHarness.create(
 
 ## 评测与复现
 
-评测集涵盖 8 个维度、150 项用例，其中 24 项可用在线模式验证。每次运行的通过数、耗时、失败用例和模型用量以[集中评测报告](evals/reports/suite_summary.md)为准。具体命令见[评测手册](evals/README.md)。[封板复核](evals/reports/seal_review.md)记录进程崩溃、任务重投、审批撤销和多租户实测结果，并附源文件校验清单。
+评测集涵盖 8 个维度、150 项用例，其中 24 项可用在线模式验证。本次[全量离线结果](evals/reports/offline_summary.json)与上一版[含在线用例的评测报告](evals/reports/suite_summary.md)分开记录。具体命令见[评测手册](evals/README.md)。[封板复核](evals/reports/seal_review.md)记录进程崩溃、任务重投、审批撤销和多租户实测结果，并附源文件校验清单。
 
 - [D1–D6 明细](evals/reports/baseline_report.md)列出真实模型任务、工具调用和 D2 首轮工具定义的 UTF-8 大小。工具定义字节降幅与整轮 Token 降幅是两个独立指标。
 - [D7 在线流程](evals/reports/closure_eval_live_report.md)覆盖混合任务、权限交接和三份 CSV 的金额及环比核验。硬性拒绝可以直接由策略处理。

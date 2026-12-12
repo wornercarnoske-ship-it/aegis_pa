@@ -238,6 +238,12 @@ async def test_routines_quiet_on_noop_and_two_strike_circuit_breaker(tmp_path: P
         r1 = await sched.run_routine(rtn["id"], override_snapshot="AAPL=341.43; Weather=Sunny")
         assert r1["last_verdict"] == "PUSHED" and r1["main_llm_called"] is True
         assert router.main_calls == 1
+        events = redis_cp.read_events("routines:default:default", last_id="0-0", block_ms=100)
+        try:
+            _, kind, pushed = await anext(events)
+            assert kind == "routine_pushed" and pushed["routine_id"] == rtn["id"]
+        finally:
+            await events.aclose()
 
         # Run 2 (exact same snapshot A) -> Hash NOOP (0 main LLM calls, 0 0.6B calls)
         r2 = await sched.run_routine(rtn["id"], override_snapshot="AAPL=341.43; Weather=Sunny")

@@ -28,7 +28,7 @@ from aegis_pa.harness.handoff import CapabilityGapLedger, TaskSuspensionManager
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.observability import init_observability
 from aegis_pa.harness.recovery import CrashRecoveryManager
-from aegis_pa.infra.artifact_store import DatabaseArtifactStore, S3CompatibleArtifactStore
+from aegis_pa.infra.artifact_store import S3CompatibleArtifactStore, create_artifact_store
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.infra.worker_pool import DistributedTaskBroker
 from aegis_pa.llm.embeddings import LocalEmbeddingService
@@ -80,15 +80,7 @@ def create_app(
             await db.close()
             raise RuntimeError("Distributed execution requires Redis")
 
-        if cfg.aegis_artifact_backend == "s3" and cfg.aegis_s3_endpoint_url and cfg.aegis_s3_bucket:
-            artifact_store: DatabaseArtifactStore | S3CompatibleArtifactStore = S3CompatibleArtifactStore(
-                endpoint_url=cfg.aegis_s3_endpoint_url,
-                bucket=cfg.aegis_s3_bucket,
-                bearer_token=cfg.aegis_s3_secret_key,
-            )
-        else:
-            artifact_store = DatabaseArtifactStore(db=db, local_fallback_dir=cfg.workspace_dir)
-
+        artifact_store = create_artifact_store(cfg, db, local_fallback_dir=cfg.workspace_dir)
         stateless_mode = cfg.aegis_enterprise_mode or cfg.aegis_execution_mode == "distributed"
         tree_store = SessionTreeStore(db=db, workspace_dir=cfg.workspace_dir, stateless_mode=stateless_mode)
         projector = ContextProjector(
@@ -144,6 +136,7 @@ def create_app(
 
         file_analyzer = IsolatedFileAnalyzer(
             workspace_dir=cfg.workspace_dir,
+            artifact_store=artifact_store if stateless_mode or isinstance(artifact_store, S3CompatibleArtifactStore) else None,
             l3_backend_mode=cfg.aegis_l3_backend,
             warm_pool_size=cfg.aegis_l3_warm_pool_size,
             docker_runtime=cfg.aegis_docker_runtime,
@@ -273,12 +266,15 @@ def create_app(
 
         async def reconcile_expired_leases() -> None:
             while True:
-                try:
-                    await runtime.continuations.observe_backlog()
-                    await runtime.continuations.retry_pending()
-                    await recovery_manager.repair_interrupted_runs()
-                except Exception:
-                    logger.exception("Background recovery failed")
+                for operation in (
+                    recovery_manager.run_periodic_recovery,
+                    runtime.continuations.observe_backlog,
+                    runtime.continuations.retry_pending,
+                ):
+                    try:
+                        await operation()
+                    except Exception:
+                        logger.exception("Background operation failed: %s", operation.__name__)
                 await asyncio.sleep(min(5.0, max(1.0, cfg.dispatch_backoff_seconds)))
 
         lease_monitor = asyncio.create_task(reconcile_expired_leases())

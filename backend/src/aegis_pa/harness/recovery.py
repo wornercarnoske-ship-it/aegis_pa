@@ -15,7 +15,9 @@ from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import (
     ActionExecutionRecord, RunExecutionRecord, SessionNodeRecord, SessionRecord, TurnIdempotencyRecord,
 )
+from aegis_pa.harness.action_lease import maintain_action_lease
 from aegis_pa.harness.delivery import DeliveryOutboxManager
+from aegis_pa.runtime.continuations import stage_approval_followup
 from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.run_results import close_reservation
 from aegis_pa.runtime.session_tree import SessionTreeStore
@@ -27,6 +29,7 @@ logger = logging.getLogger(__name__)
 # Safe multi-instance lease TTL: active runs/actions renew heartbeats every 2s.
 # A peer instance opening the same DB will NEVER mark a live run/action interrupted!
 DEFAULT_STALE_AFTER_SECONDS = 30.0
+_RECEIPT_PAGE_SIZE = 256
 
 
 def _pid_is_alive(pid: int) -> bool:
@@ -67,6 +70,7 @@ class CrashRecoveryManager:
         delivery_outbox: DeliveryOutboxManager | None = None,
         tenant: TenantContext | None = None,
     ) -> None:
+        self._receipt_cursor: str | None = None
         self.tenant = tenant
         self.db = db
         self.tree_store = tree_store
@@ -100,12 +104,14 @@ class CrashRecoveryManager:
         heartbeat_at: datetime | None,
         stale_after_seconds: float,
         force_stale: bool,
+        action: bool = False,
     ) -> tuple[bool, str]:
         if force_stale:
             return True, "forced_stale_override"
 
-        # Never touch records actively owned by this exact harness instance
-        if owner_instance_id and owner_instance_id == self.instance_id:
+        # A cancelled HTTP request can leave an abandoned write on a still-live gateway.
+        # The action heartbeat, including for this instance, is the authority for writes.
+        if not action and owner_instance_id and owner_instance_id == self.instance_id:
             return False, "owned_by_self"
 
         now_utc = datetime.now(timezone.utc)
@@ -134,8 +140,8 @@ class CrashRecoveryManager:
             return False, f"remote_hb_fresh:{hb_age:.1f}s"
         return False, "unknown_owner_fresh"
 
-    async def repair_missing_receipts(self) -> int:
-        """Backfill legacy terminal actions whose process died before session writeback."""
+    async def repair_missing_receipts(self, *, periodic: bool = False) -> int:
+        """Backfill legacy receipts. Bound the candidate set *before* the anti-join on each tick."""
         action = ActionExecutionRecord
         receipt = SessionNodeRecord
         has_result = select(receipt.id).where(
@@ -144,20 +150,55 @@ class CrashRecoveryManager:
             receipt.session_id == action.session_id,
             receipt.tool_call_id == action.tool_call_id,
             receipt.role == "tool",
+            receipt.created_at >= action.created_at,
         ).exists()
+        missing = select(action).where(
+            self._scope(action), action.risk_level == "W2",
+            action.status.in_(("SUCCEEDED", "REJECTED", "FAILED", "RECOVERABLE_FAILED", "FAILED_NEEDS_REVIEW")),
+            action.tool_call_id != "",
+            ~has_result,
+        )
         async with self._scan() as sess:
-            missing = (await sess.scalars(select(action).where(
-                self._scope(action), action.risk_level == "W2",
-                action.status.in_(("SUCCEEDED", "REJECTED", "FAILED", "RECOVERABLE_FAILED", "FAILED_NEEDS_REVIEW")),
-                action.tool_call_id != "",
-                ~has_result,
-            ))).all()
+            if periodic:
+                page = select(action.action_id).where(self._scope(action)).order_by(action.action_id)
+                if self._receipt_cursor is not None:
+                    page = page.where(action.action_id > self._receipt_cursor)
+                ids = (await sess.scalars(page.limit(_RECEIPT_PAGE_SIZE))).all()
+                self._receipt_cursor = ids[-1] if len(ids) == _RECEIPT_PAGE_SIZE else None
+                if not ids:
+                    return 0
+                missing = missing.where(action.action_id.in_(ids))
+            rows = (await sess.scalars(missing)).all()
         repaired = 0
-        for row in missing:
-            async with self.db.session(tenant_id=row.tenant_id, user_id=row.user_id) as sess:
-                if await self.tree_store.stage_approval_receipt(sess, row):
-                    repaired += 1
+        for row in rows:
+            with tenant_scope(tenant_id=row.tenant_id, user_id=row.user_id):
+                async with self.db.session() as sess:
+                    # Lock in the same order as approval and cancellation, including on SQLite.
+                    await self.tree_store.lock_session(sess, row.session_id)
+                    target = await sess.scalar(missing.where(action.action_id == row.action_id).with_for_update())
+                    if target is not None and await self.tree_store.stage_approval_receipt(sess, target):
+                        repaired += 1
         return repaired
+
+    async def _claim_reconciliation(self, rec: ActionExecutionRecord) -> str | None:
+        """Lease the read-only probe without holding a DB transaction across external I/O."""
+        action = ActionExecutionRecord
+        lease_id = f"reconcile_{uuid.uuid4().hex}"
+        now = datetime.now(timezone.utc)
+        async with self.db.session() as sess:
+            changed = await sess.execute(update(action).where(
+                action.action_id == rec.action_id,
+                action.tenant_id == rec.tenant_id,
+                action.user_id == rec.user_id,
+                action.status == "EXECUTING",
+                action.owner_instance_id == rec.owner_instance_id,
+                action.heartbeat_at == rec.heartbeat_at,
+                action.updated_at == rec.updated_at,
+            ).values(
+                owner_instance_id=lease_id, owner_host=self.owner_host, owner_pid=os.getpid(),
+                heartbeat_at=now, updated_at=now,
+            ))
+            return lease_id if changed.rowcount == 1 else None
 
     async def reconcile_stuck_actions(
         self,
@@ -175,6 +216,7 @@ class CrashRecoveryManager:
         reconciled: list[dict[str, Any]] = []
         for rec in rows:
             eligible, reason = self._should_recover(
+                action=True,
                 owner_host=rec.owner_host or "",
                 owner_pid=int(rec.owner_pid or 0),
                 owner_instance_id=rec.owner_instance_id or "",
@@ -188,12 +230,16 @@ class CrashRecoveryManager:
             rec_tid = getattr(rec, "tenant_id", "default") or "default"
             rec_uid = getattr(rec, "user_id", "default") or "default"
             with tenant_scope(tenant_id=rec_tid, user_id=rec_uid):
-                args = json.loads(rec.args_json or "{}")
+                lease_id = await self._claim_reconciliation(rec)
+                if lease_id is None:
+                    continue
                 spec = self.tool_registry.get_spec(rec.tool_name)
                 probe: dict[str, Any] = {"state": "UNKNOWN", "reason": "no_reconcile_handler"}
                 if spec is not None and spec.reconcile_handler is not None:
                     try:
-                        probe = await spec.reconcile_handler(rec.action_id, args)
+                        args = json.loads(rec.args_json or "{}")
+                        async with maintain_action_lease(self.db, rec.action_id, lease_id):
+                            probe = await spec.reconcile_handler(rec.action_id, args)
                     except Exception as exc:
                         probe = {"state": "UNKNOWN", "reason": f"probe_error:{exc}"}
 
@@ -224,17 +270,20 @@ class CrashRecoveryManager:
                     }
                     undo_ref = None
 
-                async with self.db.session(tenant_id=rec_tid, user_id=rec_uid) as sess:
+                async with self.db.session() as sess:
+                    await self.tree_store.lock_session(sess, rec.session_id)
                     target = await sess.get(ActionExecutionRecord, rec.action_id, with_for_update=True)
-                    if target is not None and target.status == "EXECUTING":
-                        target.status = new_status
-                        target.result_json = json.dumps(result_payload, ensure_ascii=False, default=str)
-                        if undo_ref is not None:
-                            target.undo_ref_json = json.dumps(undo_ref, ensure_ascii=False)
-                        target.updated_at = datetime.now(timezone.utc)
-                        await sess.flush()
-
-                        await self.tree_store.stage_approval_receipt(sess, target)
+                    if target is None or target.status != "EXECUTING" or target.owner_instance_id != lease_id:
+                        continue
+                    target.status = new_status
+                    target.result_json = json.dumps(result_payload, ensure_ascii=False, default=str)
+                    if undo_ref is not None:
+                        target.undo_ref_json = json.dumps(undo_ref, ensure_ascii=False)
+                    target.updated_at = datetime.now(timezone.utc)
+                    await sess.flush()
+                    receipt = await self.tree_store.stage_approval_receipt(sess, target)
+                    if receipt and target.auto_resume and new_status == "SUCCEEDED":
+                        await stage_approval_followup(sess, target, auto_resume=True)
 
             entry = {
                 "action_id": rec.action_id,
@@ -395,16 +444,18 @@ class CrashRecoveryManager:
                                     ActionExecutionRecord.session_id == r.session_id,
                                     ActionExecutionRecord.tenant_id == rec_tid,
                                     ActionExecutionRecord.user_id == rec_uid,
-                                    ActionExecutionRecord.status == "PENDING_APPROVAL",
+                                    ActionExecutionRecord.risk_level == "W2",
                                 )
                             )
                         ).all()
-                    pending_tc_ids = {str(row[0]) for row in pending_rows}
+                    # W2 outcomes have their own reconciliation path. A generic interruption
+                    # receipt would hide a real approval receipt from another replica.
+                    approval_tc_ids = {str(row[0]) for row in pending_rows}
 
                     sess_meta = await self.tree_store.get_session(r.session_id)
                     head_id = sess_meta.get("active_head_id") if sess_meta else None
                     for tc_id, tc_name in seen_tcs:
-                        if tc_id and tc_id not in answered_tcs and tc_id not in pending_tc_ids:
+                        if tc_id and tc_id not in answered_tcs and tc_id not in approval_tc_ids:
                             node = await self.tree_store.append_node(
                                 session_id=r.session_id,
                                 parent_id=head_id,
@@ -439,16 +490,26 @@ class CrashRecoveryManager:
         await self._repair_task_receipts(stale_after_seconds, force_stale)
         return repaired_runs
 
+    async def run_periodic_recovery(
+        self, *, stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS
+    ) -> dict[str, Any]:
+        return await self._recover(stale_after_seconds, force_stale=False, periodic=True)
+
     async def run_startup_recovery(
         self,
         *,
         stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
         force_stale: bool = False,
     ) -> dict[str, Any]:
+        return await self._recover(stale_after_seconds, force_stale=force_stale, periodic=False)
+
+    async def _recover(
+        self, stale_after_seconds: float, *, force_stale: bool, periodic: bool
+    ) -> dict[str, Any]:
         actions = await self.reconcile_stuck_actions(
             stale_after_seconds=stale_after_seconds, force_stale=force_stale
         )
-        receipts = await self.repair_missing_receipts()
+        receipts = await self.repair_missing_receipts(periodic=periodic)
         runs = await self.repair_interrupted_runs(
             stale_after_seconds=stale_after_seconds, force_stale=force_stale
         )

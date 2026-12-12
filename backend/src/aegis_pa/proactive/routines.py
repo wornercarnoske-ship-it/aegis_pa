@@ -420,7 +420,7 @@ class RoutineScheduler:
                 reason="delta_pushed",
             )
             await self.redis_cp.publish_event(
-                "global_routines",
+                f"routines:{ctx.namespace}",
                 "routine_pushed",
                 {"routine_id": routine_id, "name": routine_name, "briefing": briefing},
             )
