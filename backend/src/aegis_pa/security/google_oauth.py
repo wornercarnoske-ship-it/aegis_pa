@@ -7,7 +7,7 @@ import logging
 import secrets
 import time
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -17,7 +17,7 @@ from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import ConnectorGrantRecord
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.security.vault import CredentialVault
-from aegis_pa.tenancy import get_tenant_context, scoped_key, tenant_scope
+from aegis_pa.tenancy import TenantContext, get_tenant_context, scoped_key, tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +72,7 @@ class GoogleGrantStatus:
     client_configured: bool
     redirect_uri: str
     capabilities: dict[str, bool]
+    owner: TenantContext = field(default_factory=get_tenant_context, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -103,7 +104,7 @@ class GoogleOAuthManager:
         self.redis_cp = redis_cp
         self.vault = vault
         # Access tokens are kept ONLY in memory, scoped by tenant:user namespace
-        self._access_token_cache: dict[str, tuple[str, float]] = {}
+        self._access_token_cache: dict[str, tuple[str, float, str]] = {}
 
     @property
     def is_client_configured(self) -> bool:
@@ -168,6 +169,28 @@ class GoogleOAuthManager:
                 capabilities=self.capabilities_from_scopes(scopes),
             )
 
+    async def _begin_authorization(self, preset: str) -> tuple[str, str]:
+        state = secrets.token_urlsafe(24)
+        verifier, challenge = self._pkce_pair()
+        ctx = get_tenant_context()
+        await self.redis_cp.cache_set(
+            f"oauth_state:{state}",
+            {"verifier": verifier, "preset": preset, "ts": time.time(), **ctx.to_dict()},
+            ttl_seconds=600,
+        )
+
+        return state, challenge
+
+    async def _consume_authorization(self, state: str) -> tuple[TenantContext, str]:
+        saved = await self.redis_cp.cache_take(f"oauth_state:{state}")
+        if not saved or not all(saved.get(key) for key in ("verifier", "tenant_id", "user_id")):
+            raise ValueError("Invalid or expired OAuth state parameter")
+        owner = TenantContext(
+            tenant_id=saved["tenant_id"], user_id=saved["user_id"],
+            device_id=saved.get("device_id", ""), tier=saved.get("tier", "standard"),
+        )
+        return owner, saved["verifier"]
+
     async def start_authorization(self, *, preset: str = "read_write", incremental: bool = False) -> dict[str, str]:
         if not self.is_client_configured:
             raise ValueError(
@@ -178,15 +201,7 @@ class GoogleOAuthManager:
             if sc in FORBIDDEN_SCOPES:
                 raise ValueError(f"Scope '{sc}' is forbidden by least-privilege policy")
 
-        state = secrets.token_urlsafe(24)
-        verifier, challenge = self._pkce_pair()
-        ctx = get_tenant_context()
-        await self.redis_cp.cache_set(
-            f"oauth_state:{state}",
-            {"verifier": verifier, "preset": preset, "ts": time.time(), "tenant_id": ctx.tenant_id, "user_id": ctx.user_id},
-            ttl_seconds=600,
-        )
-
+        state, challenge = await self._begin_authorization(preset)
         params = {
             "client_id": self.settings.google_oauth_client_id,
             "redirect_uri": self.settings.google_oauth_redirect_uri,
@@ -206,10 +221,7 @@ class GoogleOAuthManager:
         return {"auth_url": auth_url, "state": state, "scopes": " ".join(scopes)}
 
     async def handle_callback(self, *, code: str, state: str) -> GoogleGrantStatus:
-        saved = await self.redis_cp.cache_get(f"oauth_state:{state}")
-        if not saved or not saved.get("verifier"):
-            raise ValueError("Invalid or expired OAuth state parameter")
-        verifier = str(saved["verifier"])
+        owner, verifier = await self._consume_authorization(state)
 
         CredentialVault.assert_allowed_target(self.PROVIDER, GOOGLE_TOKEN_URL)
         async with self._build_http_client() as client:
@@ -249,11 +261,7 @@ class GoogleOAuthManager:
                     logger.warning("Failed to fetch Google userinfo: %s", exc)
 
         # Preserve existing refresh_token on incremental re-auth if Google omitted it
-        st_tid = str(saved.get("tenant_id") or "")
-        st_uid = str(saved.get("user_id") or "")
-        scope_ctx = tenant_scope(tenant_id=st_tid or None, user_id=st_uid or None)
-        with scope_ctx:
-            ctx = get_tenant_context()
+        with tenant_scope(owner) as ctx:
             pk = scoped_key(self.PROVIDER, ctx)
             async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 rec = await sess.get(ConnectorGrantRecord, pk)
@@ -286,23 +294,23 @@ class GoogleOAuthManager:
                     rec.encrypted_token_blob = encrypted_blob
 
             if access_token:
-                self._access_token_cache[ctx.namespace] = (access_token, time.time() + expires_in)
+                self._access_token_cache[ctx.namespace] = (access_token, time.time() + expires_in, encrypted_blob)
             return await self.get_status()
 
     async def get_valid_access_token(self) -> str:
         """Return valid access token from memory cache or refresh using AES-GCM vaulted refresh_token."""
         ctx = get_tenant_context()
         pk = scoped_key(self.PROVIDER, ctx)
-        cached = self._access_token_cache.get(ctx.namespace)
-        if cached is not None:
-            token, expires_at = cached
-            if time.time() < expires_at - 300:
-                return token
-
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             rec = await sess.get(ConnectorGrantRecord, pk)
             if rec is None or rec.status != "CONNECTED" or not rec.encrypted_token_blob:
+                self._access_token_cache.pop(ctx.namespace, None)
                 raise PermissionError("Google 账号尚未绑定或授权已失效。")
+            # A different gateway may have disconnected or replaced the grant.
+            blob = rec.encrypted_token_blob
+            cached = self._access_token_cache.get(ctx.namespace)
+            if cached and cached[2] == blob and time.time() < cached[1] - 300:
+                return cached[0]
             secret = self.vault.decrypt_json(pk, rec.encrypted_token_blob)
             refresh_token = str(secret.get("refresh_token") or "")
 
@@ -334,7 +342,7 @@ class GoogleOAuthManager:
         expires_in = int(data.get("expires_in") or 3600)
         if not access_token:
             raise PermissionError("刷新 Google access_token 失败。")
-        self._access_token_cache[ctx.namespace] = (access_token, time.time() + expires_in)
+        self._access_token_cache[ctx.namespace] = (access_token, time.time() + expires_in, blob)
         return access_token
 
     async def _mark_reauth_required(self) -> None:

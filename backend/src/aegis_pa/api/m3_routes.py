@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from pydantic import BaseModel, Field
 
 from aegis_pa.api.auth import require_local_auth
+from aegis_pa.tenancy import get_tenant_context
 from aegis_pa.connectors.mcp_client import MCPSchemaPinningError
 
 logger = logging.getLogger(__name__)
@@ -197,7 +198,8 @@ async def trigger_crash_reconciliation(
     stale_after_seconds: float = Query(default=30.0, ge=0.0, le=3600.0),
     force_stale: bool = Query(default=False),
 ) -> dict[str, Any]:
-    report = await request.app.state.recovery_manager.run_startup_recovery(
+    recovery = request.app.state.recovery_manager.for_tenant(get_tenant_context())
+    report = await recovery.run_startup_recovery(
         stale_after_seconds=stale_after_seconds,
         force_stale=force_stale,
     )
@@ -209,5 +211,7 @@ async def resume_interrupted_session(session_id: str, request: Request) -> dict[
     try:
         res = await request.app.state.runtime.resume_interrupted_run(session_id)
         return {"run": res}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))

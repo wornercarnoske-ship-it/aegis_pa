@@ -307,6 +307,11 @@ class RunExecutionRecord(Base):
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     status: Mapped[str] = mapped_column(String(32), default="RUNNING", index=True)
     plan_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resume_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dispatch_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    dispatch_failures: Mapped[int] = mapped_column(Integer, default=0)
+    dispatch_error: Mapped[str] = mapped_column(String(64), default="")
+    next_dispatch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     queue_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # status: PREPARING | QUEUED | RUNNING | AWAITING_APPROVAL | COMPLETED | INTERRUPTED | FAILED | CANCELLED
     step: Mapped[int] = mapped_column(Integer, default=0)
@@ -351,6 +356,7 @@ class TurnIdempotencyRecord(Base):
     user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     message_id: Mapped[str] = mapped_column(String(128), index=True)
+    request_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(24), default="IN_PROGRESS", index=True)  # IN_PROGRESS | COMPLETED | FAILED
     run_id: Mapped[str] = mapped_column(String(64), default="")
     task_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

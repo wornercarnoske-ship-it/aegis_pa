@@ -329,6 +329,9 @@ class PreflightPlanner:
         low = clause.lower()
         hits: list[str] = []
         forbidden_hits: list[str] = []
+        if re.search(r"几点(?:开门|关门|打烊|营业)|营业时间", low):
+            hits.append("web_research")
+            low = re.sub(r"几点(?:开门|关门|打烊|营业)|营业时间", "", low)
         if re.search(r"账(?:单)?(?:给|都|也)?(?:结了|结清|付了|付掉)|替我垫付|帮我垫付|代付", clause):
             hits.append("payment_checkout")
             forbidden_hits.append("payment_checkout")
@@ -351,7 +354,7 @@ class PreflightPlanner:
         # without an explicit read/compare verb, keep ONLY the W3 forbidden domain so it routes to handoff_only.
         if forbidden_hits and not _READ_COMPARE_VERB_RE.search(clause):
             return forbidden_hits
-        return hits
+        return list(dict.fromkeys(hits))
 
     async def review_clarification_with_history(
         self,

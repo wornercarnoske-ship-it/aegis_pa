@@ -333,6 +333,7 @@ class AegisHarness:
         )
         if run_recovery_on_start:
             await recovery_manager.run_startup_recovery(stale_after_seconds=stale_after_seconds)
+            await runtime.continuations.retry_pending()
         return inst
 
     def for_tenant(

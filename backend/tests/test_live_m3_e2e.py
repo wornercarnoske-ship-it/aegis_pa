@@ -104,6 +104,15 @@ async def test_live_m3_pgvector_onnx_monty_and_routine_noop() -> None:
         print("[M3 LIVE MONTY SUBCALLS]", len(cm_nodes), [n.get("details", {}).get("token_reduction_pct") for n in cm_nodes])
         print("[M3 LIVE MONTY ANSWER]", (res["assistant_node"] or {}).get("content", "")[:280])
         assert len(cm_nodes) >= 1 and cm_nodes[0]["details"]["subcalls_count"] >= 2
+        # A recovered attempt must actually perform both lookups and conversion.
+        successful_batches = [
+            [call["tool"] for call in node["details"]["subcalls"] if call["ok"]]
+            for node in cm_nodes if node["meta"]["ok"]
+        ]
+        assert any(
+            tools.count("stock_quote") >= 2 and "fx_convert" in tools
+            for tools in successful_batches
+        ), successful_batches
 
         # 3. Live Proactive Morning Routine: first push -> second run identical snapshot NOOP (0 main LLM calls!)
         routines = RoutineScheduler(

@@ -20,10 +20,19 @@ Aegis-PA 可以从邮件中查找航班、检查日历冲突、比价酒店、�
   - 邮件按确定性 `rfc822_message_id` 探查已发送箱：已发送则标 `SUCCEEDED` 严禁重发；未确认则标 `FAILED_NEEDS_REVIEW` 交人工核对，绝不盲目重发。
 - **多实例租约心跳与中断会话修复**：`run_executions` 与 `action_executions` 记录 `(owner_host, pid, owner_instance_id, heartbeat_at)` 并在执行期每 `2s` 续租，默认过期阈值 `30s`。新实例打开同一数据库时，对同机存活进程或未过期租约绝不误标 `INTERRUPTED`；对同机已退出进程（`SIGKILL` / 死 PID）则立即检测并触发对账与悬空 `tool_calls` 补齐，支持 `POST /api/sessions/{id}/resume` 或 `harness.resume(sid)` 无缝续跑。
 
-### 3. 执行循环、滚动压缩与 DeepSeek 思考链协议
-- **5 段稳定前缀与冷热缓存感知（[`context_projector.py`](backend/src/aegis_pa/runtime/context_projector.py)）**：热缓存（5 分钟内）放宽压缩阈值至 `85%` 优先零成本观测掩码保前缀，冷态 `72%` 触发压缩；同轮工具调用透传 `reasoning_content`，历史已完结轮自动剥离。
-- **滚动增量压缩与早期约束保真（[`compaction.py`](backend/src/aegis_pa/runtime/compaction.py)）**：在合法切点（绝不拆散 `tool_calls` / `tool_result` 配对）继承前序压缩摘要 + 保留头尾关键轮 + 全量提取并校验所有早期约束与实体锚点（订单号、航班号、预算、过敏禁忌、邮箱、日期），经 CAS 乐观锁落库，实测 40 轮连续 2 次压缩仍 100% 保留首轮约束。
-- **可扩展生命周期 Hook 管线（[`hooks.py`](backend/src/aegis_pa/runtime/hooks.py)）**：解耦四维预算门控、出站内容级 DLP（白名单收件人仍拦截 6 位验证码与密钥外泄）与出口脱敏。
+### 3. 执行引擎
+
+[AgentRuntime](backend/src/aegis_pa/runtime/loop.py) 保持 Web、SDK 与 Worker 共用的入口。外层逐条处理追加消息，内层按步骤调用模型和工具。审批、取消、预算耗尽或错误都会停止当前轮次。
+
+| 模块 | 职责 |
+|---|---|
+| [运行与单轮状态](backend/src/aegis_pa/runtime/run_state.py) | 同一运行共享预算、令牌用量和分支头。每条追加消息独立记录工具结果、重试和证据 |
+| [生命周期](backend/src/aegis_pa/runtime/run_lifecycle.py) | 领取运行 ID，维护心跳和插话监听，校验检查点归属，提交终态后再投递 |
+| [模型请求](backend/src/aegis_pa/runtime/model_step.py) | 执行预算钩子、上下文投影与压缩，按实际发送的工具清单计算前缀哈希，流式返回并记账 |
+| [工具批次](backend/src/aegis_pa/runtime/tool_step.py) | 处理输出截断、重复调用、插话、工具执行、审批挂起及失败熔断 |
+| [回答校验](backend/src/aegis_pa/runtime/answer_step.py) | 在需要查证时暂缓展示草稿，检查工具证据、执行脱敏、写入交接包 |
+
+[投影器](backend/src/aegis_pa/runtime/context_projector.py)在热缓存下使用 85% 的压缩阈值，冷缓存下为 72%。[滚动压缩](backend/src/aegis_pa/runtime/compaction.py)选择不拆分工具调用与结果的边界，继承上一轮摘要、关键实体和约束。通过[生命周期钩子](backend/src/aegis_pa/runtime/hooks.py)扩展预算检查和出站内容检查。
 
 ### 4. 全库无截断长期记忆与分层沙箱
 - **全库双路混合检索（[`memory/store.py`](backend/src/aegis_pa/memory/store.py)）**：彻底消除近 200 条截断悬崖——PostgreSQL 走全表 `pgvector` HNSW + 全表词项候选，SQLite 走 `FTS5` 虚拟表 + 全库余弦扫描，仅回表水合候选并集，再做 RRF 融合、`L2_DAILY` 30 天指数半衰期衰减（`L1_PROFILE` 不衰减）与 0.6B 相关度过滤；实测 500 条有效记忆中精确检索最老第 1 条稳定排第 1。
@@ -46,16 +55,45 @@ Aegis-PA 可以从邮件中查找航班、检查日历冲突、比价酒店、�
 - **企业级沙箱预热池、MCP 策略与记忆隐私合规（[`sandbox/code_container.py`](backend/src/aegis_pa/sandbox/code_container.py)、[`connectors/mcp_client.py`](backend/src/aegis_pa/connectors/mcp_client.py)、[`memory/store.py`](backend/src/aegis_pa/memory/store.py)）**：支持 `DockerWarmPoolBackend`（即用即毁零复用）、`gVisor` runtime 与 `RemoteMicroVMBackend` 适配器；`enterprise_mode` 禁用本地 `stdio` MCP 统一走带租户审计头的 `streamable_http`；记忆写入支持身份证/银行卡/口令前置 PII 脱敏、租户分区 FTS5/pgvector 检索与 TTL 自动清理。
 
 ### 7. 能力边界闭环、常驻主会话 + 任务会话解耦与可靠投递
-- [常驻主会话](backend/src/aegis_pa/runtime/task_sessions.py)按用户管理独立后台任务，转发补充、澄清和取消请求。取消任务时同步撤销待审批操作。外部操作已进入执行态时会明确提示无法取消。
-- **四级能力边界图谱与按需加载（[`runtime/capabilities.py`](backend/src/aegis_pa/runtime/capabilities.py)、[`runtime/preflight.py`](backend/src/aegis_pa/runtime/preflight.py)）**：
-  - 声明式区分 **L1 原生直达（`native`）**、**L2 沙箱现场合成（`synthesizable`，计算/CSV/清洗走沙箱绝不误拒）**、**L3 条件受限（`gated`，缺 OAuth / 缺槽位 / `W2` 审批）**、**L4 不可执行（`forbidden` 红线 `W3` / `no_channel` 生态外）**；
-  - 选路阶段仅暴露精简能力目录（含显式 `ready / needs_auth / forbidden / no_channel` 状态，不再静默隐藏未授权工具），选中后再按需加载完整参数 Schema，支持最多 2 跳受控能力转交防踢皮球；
+- [常驻主会话](backend/src/aegis_pa/runtime/task_sessions.py)按用户管理独立后台任务。[插话路由](backend/src/aegis_pa/runtime/interruptions.py)先判断用户在提问、取消任务还是补充条件。多个任务同时等回复且目标不明确时，先请用户指定任务。主会话列出候选项后，可直接回复“第二家”等序号。
+- [能力目录](backend/src/aegis_pa/runtime/capabilities.py)区分原生工具、可由沙箱完成的任务、需要授权或审批的操作，以及当前没有执行渠道或策略禁止的操作。选路后按需加载参数定义。
   - 明确意图和硬限制由规则处理。规则未命中或指代不清时，使用轻量模型和最近的对话片段辅助选路。JSON 解析、目录校验和权限判断均在本地执行。同一推理服务的快模型发生特定错误时，可在 4 秒总预算内尝试主模型。将 `MODEL_FAST_NAME` 留空可关闭此路径。
-- **四类不可执行反馈闭环与缺口演进（[`harness/handoff.py`](backend/src/aegis_pa/harness/handoff.py)）**：混合请求按执行条件拆分，`W3` 支付/交易生成**最后一公里交接包（`Last-Mile Handoff`）**；缺 OAuth 自动写入 `task_suspensions` 挂起并在授权回调后断点续跑；无通道外发输出可复制降级交付物并脱敏写入 `capability_gaps` 账本，接入新 MCP 后自动从 `L4` 解锁为 `L1`。
+- [交接与授权](backend/src/aegis_pa/harness/handoff.py)把混合请求拆为可执行和待处理部分。Google 授权回调一次性消费发起方的状态，按原租户、用户和设备恢复任务。同一请求所需的多个权限齐备后再续跑。
+- [续跑调度](backend/src/aegis_pa/runtime/continuations.py)在审批结果或澄清答复的事务中登记待执行请求。网关按运行 ID 领取请求。队列满时保留请求，定期重新投递。取消任务会同时撤销尚未执行的审批。外部操作已经执行时不会声称已撤回。
+- [会话树](backend/src/aegis_pa/runtime/session_tree.py)分开读取最近片段、模型上下文和完整历史。模型在压缩后使用最新摘要和之后的原文。提交摘要时校验分支头与压缩版本，避免较晚完成的旧摘要覆盖用户刚切换的分支。
 - [崩溃恢复](backend/src/aegis_pa/harness/recovery.py)检查任务预留记录、运行心跳和未完成的消息。未开始执行的队列项可由另一 Worker 接管。已中断的任务保留执行记录并向主会话投递通知。已经完成但尚未投递的任务从检查点补发回执。任务状态、回执节点和 Outbox 记录在同一事务提交，工作台读取后按 `delivery_id` 确认。
-- `POST /api/main/session` 获取常驻主会话。`POST /api/main/message` 和发往主会话的 `POST /api/sessions/{session_id}/messages` 共用编排器。客户端重试应复用原 `message_id`。显式 `steer` 和 `followup` 优先转交正在执行的轮次。新建普通对话使用 `chat` 类型。
+- `POST /api/main/session` 获取常驻主会话。`POST /api/main/message` 和发往主会话的 `POST /api/sessions/{session_id}/messages` 共用编排器。客户端重试应复用原 `message_id`。新请求会记录消息正文和分支的摘要，复用同一 ID 更改正文或指定分支时返回 HTTP 409。老版本记录保留原重放行为。显式 `steer` 和 `followup` 优先转交正在执行的轮次。新建普通对话使用 `chat` 类型。
 
-## 10 行嵌入 SDK 示例（跨领域复用）
+### 8. 队列治理和人工接管
+
+[续跑调度器](backend/src/aegis_pa/runtime/continuations.py)在审批、补充答复和中断恢复的事务内持久化请求。网关只重投未开始执行的续跑请求，沿用同一运行 ID。新消息遇到队列满载时会返回 HTTP 429，客户端可在等待后用相同内容和消息 ID 再试。
+
+| 配置 | 默认值 | 行为 |
+|---|---:|---|
+| `AEGIS_DISPATCH_MAX_ATTEMPTS` | 5 | 含首次投递。达到上限后暂停并标记为 `NEEDS_ATTENTION` |
+| `AEGIS_DISPATCH_BACKOFF_SECONDS` | 5 | 首次失败后的基础等待秒数，随后指数退避，最多 300 秒。实际投递时间受扫描间隔影响 |
+| `AEGIS_DISPATCH_WARN_COUNT` | 10 | 单个用户待处理数量达到此值时告警 |
+| `AEGIS_DISPATCH_WARN_SECONDS` | 60 | 最早一项等待达到此秒数时告警 |
+
+工作台通过 `GET /api/dispatches` 显示当前用户的队列、最久等待、正在重试和需要接管的数量。近 24 小时重试次数按该时段内创建的运行统计，不含首次投递。列表优先显示需接管的项。点击“重试投递”只追加一次尝试，点击“停止续跑”需确认，已完成的外部操作仍然有效。
+
+`POST /api/dispatches/{run_id}/decision` 接收 `action`（`retry` 或 `stop`）和 `expected_attempts`。只有等待重试或等待人工接管的请求可操作。若其他人已处理，返回 HTTP 409，客户端刷新快照再决定。已经入队的任务由 Worker 消费，已经执行的写操作依赖审批账本和崩溃对账。
+
+网关按状态变化记录告警日志。`/metrics` 提供 `aegis_dispatch_alert`、`aegis_dispatch_backlog`、`aegis_dispatch_oldest_seconds` 和 `aegis_dispatch_failures_total`。多副本网关读取同一数据库，积压量应取各实例最大值，避免累加重复计数。告警阈值和手动处理仅控制任务调度，不会向第三方发送通知。
+
+### 9. 长会话工作台
+
+[分页接口](backend/src/aegis_pa/runtime/history_pages.py)按会话、视图和用户校验游标。工作台按 40 条加载会话，按 48 条加载消息与分支节点。[对话区](frontend/src/components/ConversationTimeline.tsx)和侧栏使用虚拟列表。向前翻页时保留阅读位置，流式消息完成后再与持久化回答一起更新。
+
+- `GET /api/sessions?limit=40&include_tasks=false` 返回 `next_cursor`。后续请求用相同过滤条件并传入 `cursor`。
+- `GET /api/sessions/{session_id}/tree?limit=48` 返回当前分支原文、节点摘要及两条独立游标。用 `view=path` 配合 `path_cursor` 的值，或 `view=nodes` 配合 `nodes_cursor` 的值，均通过 `cursor` 参数传递。
+- `POST /api/sessions/{session_id}/switch-head?limit=48` 切换分支后只返回该页。旧客户端不传分页参数时仍可请求完整树。
+
+### 升级注意事项
+
+首次启动自动执行增量迁移。新增 `turn_idempotency.request_hash` 和 `run_executions` 的续跑内容、尝试次数、失败次数、失败类别与下次投递时间。网关和 Worker 应使用相同版本。手动恢复仅处理当前用户的数据，跨租户扫描由启动和定时恢复执行。前端新增 `react-virtuoso`，使用锁文件运行 `npm ci` 后重新构建。
+
+## 10 行嵌入 SDK 示例## 10 行嵌入 SDK 示例（跨领域复用）
 
 ```python
 from pathlib import Path

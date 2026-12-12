@@ -1,5 +1,6 @@
 import type {
   ApprovalAction,
+  DispatchSnapshot,
   GoogleOAuthStatus,
   HealthData,
   InspectorSnapshot,
@@ -63,7 +64,15 @@ export const api = {
   ackDelivery: (id: string) =>
     apiFetch(`/api/deliveries/${id}/ack`, { method: "POST" }),
 
-  listSessions: () => apiFetch<{ sessions: SessionItem[] }>("/api/sessions"),
+  listSessions: (cursor?: string) =>
+    apiFetch<{ sessions: SessionItem[]; next_cursor: string | null }>(
+      `/api/sessions?include_tasks=false&limit=40${cursor ? "&cursor=" + encodeURIComponent(cursor) : ""}`
+    ),
+  dispatches: (signal?: AbortSignal) => apiFetch<DispatchSnapshot>("/api/dispatches?limit=100", { signal }),
+  decideDispatch: (id: string, action: "retry" | "stop", expected_attempts: number) =>
+    apiFetch<{ status: string }>(`/api/dispatches/${id}/decision`, {
+      method: "POST", body: JSON.stringify({ action, expected_attempts }),
+    }),
   createSession: (title = "新对话", modelOverride?: string | null) =>
     apiFetch<{ session: SessionItem }>("/api/sessions", {
       method: "POST",
@@ -78,9 +87,14 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  getSessionTree: (sessionId: string) => apiFetch<SessionTreeData>(`/api/sessions/${sessionId}/tree`),
+  getSessionTree: (sessionId: string) =>
+    apiFetch<SessionTreeData>(`/api/sessions/${sessionId}/tree?limit=48`),
+  historyPage: (sessionId: string, view: "path" | "nodes", cursor: string) =>
+    apiFetch<Partial<SessionTreeData>>(
+      `/api/sessions/${sessionId}/tree?limit=48&view=${view}&cursor=${encodeURIComponent(cursor)}`
+    ),
   switchHead: (sessionId: string, targetNodeId: string | null) =>
-    apiFetch<SessionTreeData>(`/api/sessions/${sessionId}/switch-head`, {
+    apiFetch<SessionTreeData>(`/api/sessions/${sessionId}/switch-head?limit=48`, {
       method: "POST",
       body: JSON.stringify({ target_node_id: targetNodeId }),
     }),
@@ -129,7 +143,7 @@ export const api = {
       auto_resume?: boolean;
     }
   ) =>
-    apiFetch<{ action: ApprovalAction; idempotent_replay: boolean; resumed: boolean }>(
+    apiFetch<{ action: ApprovalAction; idempotent_replay: boolean; resumed: boolean; resume_pending: boolean }>(
       `/api/approvals/${actionId}/decision`,
       { method: "POST", body: JSON.stringify(payload) }
     ),

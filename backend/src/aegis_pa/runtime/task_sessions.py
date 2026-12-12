@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -14,26 +13,15 @@ from aegis_pa.harness.handoff import (
     LastMileHandoffBuilder,
     TaskSuspensionManager,
 )
+from aegis_pa.infra.worker_pool import BackpressureError
 from aegis_pa.runtime.capabilities import CapabilityRegistry
+from aegis_pa.runtime.interruptions import classify_interruption, match_choice
 from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.preflight import ExecutionPlan, PreflightPlanner
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.tenancy import TenantContext, get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
-
-_CANCEL_FAST_RE = re.compile(
-    r"(?:取消|算了|不用查了|别查了|停掉|停止任务|别做了|放弃这个|cancel\s*(?:task|it)?|stop\s*(?:task|it)?)",
-    re.I,
-)
-_SUPPLEMENT_CUE_RE = re.compile(
-    r"(?:对了|补充|改成|换成|改为|别超过|预算|要能带|加上|不要|排除|顺便把那个|刚才那个任务|换到|改到)",
-    re.I,
-)
-_INSTANT_NEW_Q_RE = re.compile(
-    r"^(?:现在几点|几点了|今天几号|今天星期几|今天天气|.{1,8}天气怎么样|查下?.{1,8}股价|.{1,8}多少钱一股)",
-    re.I,
-)
 
 
 def _extract_run_content(res: dict[str, Any]) -> str:
@@ -99,7 +87,7 @@ class ResidentSessionOrchestrator:
     ) -> list[dict[str, Any]]:
         return await self.tree_store.list_sessions(
             limit=100, session_kind="task", parent_session_id=main_session_id, tenant=tenant,
-            task_status=("QUEUED", "RUNNING", "WAITING_USER", "WAITING_AUTH", "WAITING_APPROVAL"),
+            task_status=("QUEUED", "NEEDS_ATTENTION", "RUNNING", "WAITING_USER", "WAITING_AUTH", "WAITING_APPROVAL"),
         )
 
     async def list_all_tasks(
@@ -116,97 +104,7 @@ class ResidentSessionOrchestrator:
             tenant=tenant,
         )
 
-    def _match_target_task(
-        self,
-        user_message: str,
-        active_tasks: list[dict[str, Any]],
-    ) -> tuple[dict[str, Any] | None, bool]:
-        """Match a message against active tasks. Returns `(matched_task, is_ambiguous)`."""
-        if not active_tasks:
-            return None, False
-        if len(active_tasks) == 1:
-            return active_tasks[0], False
-
-        low = user_message.lower()
-        scored: list[tuple[int, dict[str, Any]]] = []
-        for task in active_tasks:
-            hay = f"{task.get('id', '')} {task.get('title', '')} {task.get('task_goal', '')}".lower()
-            if task["id"].lower() in low:
-                return task, False
-            # Count shared 2-char CJK or word tokens
-            tokens = [
-                tok
-                for tok in re.findall(r"[a-z0-9_]{3,}|[\u4e00-\u9fff]{2}", low)
-                if tok not in ("取消", "算了", "那个", "任务", "预算", "改成", "补充", "停止", "不用")
-            ]
-            overlap = sum(1 for tok in set(tokens) if tok in hay)
-            if overlap > 0:
-                scored.append((overlap, task))
-
-        if not scored:
-            return None, True
-        scored.sort(key=lambda x: x[0], reverse=True)
-        if len(scored) >= 2 and scored[0][0] == scored[1][0]:
-            return None, True
-        return scored[0][1], False
-
-    def classify_interruption(
-        self,
-        user_message: str,
-        active_tasks: list[dict[str, Any]],
-    ) -> dict[str, Any]:
-        """4-way interruption classifier when one or more background Task Sessions are active."""
-        if not active_tasks:
-            return {"kind": "new_question", "target_task": None, "ambiguous": False}
-
-        text_clean = user_message.strip()
-
-        # 1) Fast deterministic rule channel for cancellation (highest priority safety rule)
-        if _CANCEL_FAST_RE.search(text_clean):
-            target, ambig = self._match_target_task(text_clean, active_tasks)
-            return {
-                "kind": "cancel_task",
-                "target_task": target,
-                "ambiguous": ambig,
-                "candidates": [
-                    {"id": t["id"], "title": t["title"], "task_goal": t["task_goal"][:80]}
-                    for t in active_tasks
-                ],
-            }
-
-        # 2) Explicit answer to a background task currently waiting on user input
-        waiting_user = [t for t in active_tasks if t.get("task_status") == "WAITING_USER"]
-        if waiting_user and not _INSTANT_NEW_Q_RE.search(text_clean):
-            target, ambig = self._match_target_task(text_clean, waiting_user)
-            return {
-                "kind": "answer_task_question",
-                "target_task": target or waiting_user[0],
-                "ambiguous": ambig and len(waiting_user) > 1,
-                "candidates": [
-                    {"id": t["id"], "title": t["title"], "question": t.get("pending_question")}
-                    for t in waiting_user
-                ],
-            }
-
-        # 3) Instant unrelated new question -> serve immediately in Main Session without touching tasks
-        if _INSTANT_NEW_Q_RE.search(text_clean):
-            return {"kind": "new_question", "target_task": None, "ambiguous": False}
-
-        # 4) Mid-flight supplement / correction routed to matching running Task Session
-        running = [t for t in active_tasks if t.get("task_status") in ("RUNNING", "QUEUED")]
-        if running and _SUPPLEMENT_CUE_RE.search(text_clean):
-            target, ambig = self._match_target_task(text_clean, running)
-            return {
-                "kind": "supplement_correction",
-                "target_task": target,
-                "ambiguous": ambig,
-                "candidates": [
-                    {"id": t["id"], "title": t["title"], "task_goal": t["task_goal"][:80]}
-                    for t in running
-                ],
-            }
-
-        return {"kind": "new_question", "target_task": None, "ambiguous": False}
+    classify_interruption = staticmethod(classify_interruption)
 
     async def _granted_google_caps(self) -> dict[str, bool] | None:
         if self.runtime.google_oauth is None:
@@ -331,13 +229,6 @@ class ResidentSessionOrchestrator:
         if tmeta is None or not tmeta.get("parent_session_id"):
             raise KeyError(f"Task session not found: {task_session_id}")
         main_sid = str(tmeta["parent_session_id"])
-        q_payload = {"question": question, "options": list(options or []), "task_session_id": task_session_id}
-        await self.tree_store.update_session(
-            task_session_id,
-            task_status="WAITING_USER",
-            pending_question=q_payload,
-            tenant=ctx,
-        )
         susp = await self.suspension_manager.suspend(
             session_id=main_sid,
             task_session_id=task_session_id,
@@ -347,19 +238,20 @@ class ResidentSessionOrchestrator:
             resume_payload={"task_session_id": task_session_id, "question": question},
             tenant=ctx,
         )
-        main_meta = await self.tree_store.get_session(main_sid, tenant=ctx)
-        node = await self.tree_store.append_node(
-            session_id=main_sid,
-            parent_id=main_meta.get("active_head_id") if main_meta else None,
-            node_type="assistant",
-            role="assistant",
-            content=f"[后台任务需要确认 | {task_session_id}] {question}"
-            + (f"（选项：{' / '.join(options)}）" if options else ""),
-            details={"suspension_id": susp["id"], "task_session_id": task_session_id, "options": options or []},
-            provenance="task_question_relay",
-            advance_head=True,
-            tenant=ctx,
-        )
+        async with self.runtime.redis_cp.lane_lock(main_sid):
+            main_meta = await self.tree_store.get_session(main_sid, tenant=ctx)
+            node = await self.tree_store.append_node(
+                session_id=main_sid,
+                parent_id=main_meta.get("active_head_id") if main_meta else None,
+                node_type="assistant",
+                role="assistant",
+                content=f"[后台任务需要确认 | {task_session_id}] {question}"
+                + (f"（选项：{' / '.join(options)}）" if options else ""),
+                details={"suspension_id": susp["id"], "task_session_id": task_session_id, "options": options or []},
+                provenance="task_question_relay",
+                advance_head=True,
+                tenant=ctx,
+            )
         await self.delivery_outbox.enqueue_delivery(
             session_id=main_sid,
             source_session_id=task_session_id,
@@ -437,12 +329,10 @@ class ResidentSessionOrchestrator:
             if message_id:
                 rec, is_dup = await self.turn_idempotency.claim_or_get(
                     session_id=main_sid,
-                    message_id=message_id,
+                    message_id=message_id, user_message=user_message, parent_node_id=parent_node_id,
                     tenant=ctx,
                 )
                 if is_dup:
-                    if rec["session_id"] != main_sid:
-                        raise ValueError("message_id is already bound to another session")
                     cached = rec.get("response") or {}
                     if cached.get("status") == "task_spawned" and rec.get("task_session_id"):
                         current = await self.tree_store.get_session(rec["task_session_id"])
@@ -462,7 +352,7 @@ class ResidentSessionOrchestrator:
             try:
                 if parent_node_id is not None:
                     async with self.runtime.redis_cp.lane_lock(main_sid):
-                        await self.tree_store.switch_head(main_sid, parent_node_id, tenant=ctx)
+                        await self.tree_store.move_head(main_sid, parent_node_id, tenant=ctx)
                 result = await self._handle_main_turn_inner(
                     main_sid=main_sid,
                     user_message=user_message,
@@ -485,7 +375,10 @@ class ResidentSessionOrchestrator:
                 return result
             except Exception as exc:
                 if message_id:
-                    await self.turn_idempotency.fail(message_id=message_id, error=str(exc), tenant=ctx)
+                    await self.turn_idempotency.fail(
+                        message_id=message_id, error=str(exc), tenant=ctx,
+                        not_admitted=isinstance(exc, BackpressureError),
+                    )
                 raise
             finally:
                 if lease:
@@ -506,26 +399,37 @@ class ResidentSessionOrchestrator:
         tenant: TenantContext,
     ) -> dict[str, Any]:
         started = time.monotonic()
+        recent_branch = await self.tree_store.get_recent_branch(main_sid, tenant=tenant)
+        last = next((n for n in reversed(recent_branch) if n["node_type"] in ("user", "assistant")), None)
+        details = (last or {}).get("details") or {}
+        if details.get("clarification_id"):
+            choice = match_choice(user_message, details.get("options") or [])
+            if choice:
+                return await self._resume_choice(
+                    main_sid, details["clarification_id"], choice, user_message,
+                    message_id=message_id, deadline_ms=deadline_ms, model_override=model_override, tenant=tenant,
+                )
         active_tasks = await self.list_active_tasks(main_sid, tenant=tenant)
         interruption = self.classify_interruption(user_message, active_tasks)
         ikind = interruption["kind"]
 
-        # ---- Branch A: Cancel running Task Session ----
+        if interruption.get("ambiguous"):
+            candidates = interruption["candidates"]
+            options = [f"{c['title']} ({c['id']})" for c in candidates]
+            action = {
+                "cancel_task": "取消哪个任务",
+                "answer_task_question": "回复哪个任务的问题",
+                "supplement_correction": "补充哪个任务的要求",
+            }[ikind]
+            msg = f"请明确要{action}？{' / '.join(options)}。请带上任务名或 ID 再发送一次。"
+            await self._append_main_exchange(main_sid, user_message, msg, tenant=tenant)
+            return {
+                "status": "clarify_task_target", "interruption_kind": ikind,
+                "main_session_id": main_sid, "message_id": message_id,
+                "content": msg, "options": options, "candidates": candidates,
+            }
+
         if ikind == "cancel_task":
-            if interruption["ambiguous"]:
-                cands = interruption["candidates"]
-                opts = [f"{c['title']} ({c['id']})" for c in cands]
-                msg = f"当前有 {len(cands)} 个后台任务正在运行，请问要取消哪一个？（{' / '.join(opts)}）"
-                await self._append_main_exchange(main_sid, user_message, msg, tenant=tenant)
-                return {
-                    "status": "clarify_task_target",
-                    "interruption_kind": "cancel_task",
-                    "main_session_id": main_sid,
-                    "message_id": message_id,
-                    "content": msg,
-                    "options": opts,
-                    "candidates": cands,
-                }
             target = interruption["target_task"]
             cancelled = await self.cancel_task_session(target["id"], tenant=tenant)
             msg = (f"已取消后台任务「{target['title']}」，待审批操作已撤销。"
@@ -545,31 +449,32 @@ class ResidentSessionOrchestrator:
         if ikind == "answer_task_question" and interruption.get("target_task"):
             target = interruption["target_task"]
             task_sid = target["id"]
-            susp_list = await self.suspension_manager.list_suspensions(
-                session_id=main_sid,
-                status="SUSPENDED",
-                reason="WAITING_CLARIFICATION",
-                tenant=tenant,
+            question = target.get("pending_question") or {}
+            suspension_id = question.get("suspension_id")
+            if not suspension_id:
+                # Old sessions stored the link only on the suspension.
+                records = await self.suspension_manager.list_suspensions(
+                    session_id=main_sid, reason="WAITING_CLARIFICATION", tenant=tenant,
+                )
+                suspension_id = next((r["id"] for r in records if r.get("task_session_id") == task_sid), None)
+            resolved = await self.suspension_manager.resolve_suspension(
+                suspension_id, resolution={"answer": user_message}, tenant=tenant,
+                resume_message=f"任务问题：{question.get('question', '')}\n用户补充确认：{user_message}",
+                deadline_ms=deadline_ms, model_override=model_override,
+            ) if suspension_id else None
+            if not resolved or not resolved.get("resume_run_id"):
+                return {"status": "task_already_resolved", "main_session_id": main_sid,
+                        "task_session_id": task_sid, "message_id": message_id, "content": "该问题已处理或取消。"}
+            await self._append_main_exchange(
+                main_sid, user_message, f"已把答复转交给「{target['title']}」。", tenant=tenant,
             )
-            for s in susp_list:
-                if s.get("task_session_id") == task_sid:
-                    await self.suspension_manager.resolve_suspension(
-                        s["id"],
-                        resolution={"answer": user_message},
-                        tenant=tenant,
-                    )
-            await self.tree_store.update_session(task_sid, clear_pending_question=True, tenant=tenant)
-            resumed = await self.runtime.dispatch_turn(
-                session_id=task_sid,
-                user_message=f"用户补充确认：{user_message}",
-                deadline_ms=deadline_ms,
-                model_override=model_override,
-            )
+            resumed = await self.runtime.continuations.deliver(resolved["resume_run_id"])
             current = await self.tree_store.get_session(task_sid, tenant=tenant)
             summary = (current or {}).get("result_summary") or _extract_run_content(resumed)
             return {
                 "status": "task_resumed_and_completed" if resumed["status"] == "completed" else resumed["status"],
                 "interruption_kind": "answer_task_question",
+                "run_id": resumed.get("run_id"), "job_id": resumed.get("job_id"),
                 "main_session_id": main_sid,
                 "task_session_id": task_sid,
                 "message_id": message_id,
@@ -578,19 +483,6 @@ class ResidentSessionOrchestrator:
 
         # ---- Branch C: Mid-flight supplement / correction routed cleanly into Task Session's steering queue ----
         if ikind == "supplement_correction":
-            if interruption["ambiguous"]:
-                cands = interruption["candidates"]
-                opts = [f"{c['title']} ({c['id']})" for c in cands]
-                msg = f"当前有多个后台任务在运行，请问这条补充要求针对哪一个？（{' / '.join(opts)}）"
-                await self._append_main_exchange(main_sid, user_message, msg, tenant=tenant)
-                return {
-                    "status": "clarify_task_target",
-                    "interruption_kind": "supplement_correction",
-                    "main_session_id": main_sid,
-                    "message_id": message_id,
-                    "content": msg,
-                    "options": opts,
-                }
             target = interruption["target_task"]
             steered = await self.runtime.inject_steering(target["id"], user_message)
             if not steered and target["task_status"] == "QUEUED":
@@ -612,7 +504,6 @@ class ResidentSessionOrchestrator:
             }
 
         # ---- Branch D: Preflight Capability Boundary Plan (L1/L2/L3/L4) ----
-        recent_branch = await self.tree_store.get_branch_path(main_sid, tenant=tenant)
         granted_caps = await self._granted_google_caps()
         local_sandbox = bool(self.runtime.settings.enable_local_mail_cal_sandbox)
         plan = await self.preflight.plan(
@@ -655,7 +546,10 @@ class ResidentSessionOrchestrator:
                 resume_payload={"original_message": user_message, "plan": plan.to_dict()},
                 tenant=tenant,
             )
-            await self._append_main_exchange(main_sid, user_message, plan.clarification_question, tenant=tenant)
+            await self._append_main_exchange(
+                main_sid, user_message, plan.clarification_question, tenant=tenant,
+                details={"clarification_id": susp["id"], "options": plan.clarification_options},
+            )
             return {
                 "status": "needs_clarification",
                 "main_session_id": main_sid,
@@ -666,27 +560,33 @@ class ResidentSessionOrchestrator:
                 "plan": plan.to_dict(),
             }
 
-        # D2: Suspend waiting for missing OAuth authorization
+        # One checkpoint per distinct request. A multi-scope request is runnable
+        # only once all of its missing scopes have been granted.
+        suspensions = []
+        by_request: dict[str, list[dict[str, Any]]] = {}
+        for missing in plan.missing_auth_capabilities:
+            text = user_message if plan.route == "suspend_auth" else missing.get("description") or user_message
+            by_request.setdefault(text, []).append(missing)
+        suspension_ids: dict[str, str] = {}
+        for text, items in by_request.items():
+            required = list(dict.fromkeys(m["missing_auth"] for m in items))
+            domains = list(dict.fromkeys(m["capability_key"] for m in items))
+            checkpoint = await self.suspension_manager.suspend(
+                session_id=main_sid, reason="WAITING_AUTH", required_capability=required[0],
+                prompt_to_user=f"需要授权 {', '.join(required)} 以继续执行：{text[:120]}",
+                resume_payload={
+                    "original_message": text, "main_session_id": main_sid, "capability_key": domains[0],
+                    "domains": domains, "required_capabilities": required,
+                }, tenant=tenant,
+            )
+            suspensions.append(checkpoint)
+            suspension_ids.update({key: checkpoint["id"] for key in domains})
+        auth_ids = [suspension_ids[m["capability_key"]] for m in plan.missing_auth_capabilities]
         if plan.route == "suspend_auth":
-            suspensions: list[dict[str, Any]] = []
-            for m in plan.missing_auth_capabilities:
-                susp = await self.suspension_manager.suspend(
-                    session_id=main_sid,
-                    reason="WAITING_AUTH",
-                    required_capability=str(m["missing_auth"]),
-                    prompt_to_user=f"需要授权 `{m['missing_auth']}` 以继续执行：{user_message[:120]}",
-                    resume_payload={
-                        "original_message": user_message,
-                        "main_session_id": main_sid,
-                        "capability_key": m["capability_key"],
-                    },
-                    tenant=tenant,
-                )
-                suspensions.append(susp)
             handoff = LastMileHandoffBuilder.build(
                 plan=plan,
                 user_message=user_message,
-                suspension_ids=[s["id"] for s in suspensions],
+                suspension_ids=auth_ids,
             )
             reply = LastMileHandoffBuilder.render_markdown(handoff or {})
             await self._append_main_exchange(main_sid, user_message, reply, details={"handoff": handoff}, tenant=tenant)
@@ -731,7 +631,7 @@ class ResidentSessionOrchestrator:
                 f"已派生独立后台任务会话（`{task_sess['id']}`）处理您的复合需求，过程不会阻塞主对话，"
                 "您可以随时继续提问、补充条件或取消；完成后我会只交回精炼结论和产物引用。"
             )
-            handoff = LastMileHandoffBuilder.build(plan=plan, user_message=user_message)
+            handoff = LastMileHandoffBuilder.build(plan=plan, user_message=user_message, suspension_ids=auth_ids)
             if handoff:
                 ack = ack + "\n" + LastMileHandoffBuilder.render_markdown(handoff)
             await self._append_main_exchange(
@@ -747,6 +647,7 @@ class ResidentSessionOrchestrator:
                 "main_session_id": main_sid,
                 "task_session_id": task_sess["id"],
                 "task": task_sess,
+                "suspensions": suspensions,
                 "job_id": task_sess.get("job_id"),
                 "message_id": message_id,
                 "content": ack,
@@ -756,25 +657,9 @@ class ResidentSessionOrchestrator:
             }
 
         # D5: Direct / Single-Capability / Mixed Executable turn directly in Main Session
-        suspensions_mixed: list[dict[str, Any]] = []
-        for m in plan.missing_auth_capabilities:
-            susp = await self.suspension_manager.suspend(
-                session_id=main_sid,
-                reason="WAITING_AUTH",
-                required_capability=str(m["missing_auth"]),
-                prompt_to_user=f"部分子目标需要 `{m['missing_auth']}` 授权：{m.get('description', '')}",
-                resume_payload={
-                    "original_message": m.get("description") or user_message,
-                    "main_session_id": main_sid,
-                    "capability_key": m["capability_key"],
-                },
-                tenant=tenant,
-            )
-            suspensions_mixed.append(susp)
-
         res = await self.runtime.dispatch_turn(
             session_id=main_sid, user_message=user_message, model_override=model_override,
-            deadline_ms=deadline_ms, plan=plan, suspension_ids=[s["id"] for s in suspensions_mixed],
+            deadline_ms=deadline_ms, plan=plan, suspension_ids=auth_ids,
         )
         content = _extract_run_content(res)
         handoff = res.get("handoff")
@@ -786,9 +671,37 @@ class ResidentSessionOrchestrator:
             "main_session_id": main_sid,
             "message_id": message_id,
             "handoff": handoff,
-            "suspensions": suspensions_mixed,
+            "suspensions": suspensions,
             "gaps": gaps,
             "plan": plan.to_dict(),
+        }
+
+    async def _resume_choice(
+        self, main_sid: str, suspension_id: str, choice: str, user_message: str, *,
+        message_id: str | None, deadline_ms: int | None, model_override: str | None, tenant: TenantContext,
+    ) -> dict[str, Any]:
+        suspension = await self.suspension_manager.get_suspension(suspension_id, tenant=tenant)
+        if (not suspension or suspension["session_id"] != main_sid or suspension["task_session_id"]
+                or suspension["reason"] != "WAITING_CLARIFICATION" or choice not in suspension["options"]):
+            raise ValueError("当前问题已不在此会话中")
+        plan = ExecutionPlan.from_dict(suspension["resume_payload"]["plan"])
+        plan.route = "single_capability"
+        plan.resolved_entity = choice
+        plan.history_review_verdict = "lookup"
+        plan.clarification_question = None
+        plan.clarification_options = []
+        if not plan.selected_domains:
+            plan.selected_domains = ["web_research"]
+        checkpoint = await self.suspension_manager.resolve_suspension(
+            suspension_id, resolution={"selected": choice}, tenant=tenant, resume_message=user_message,
+            resume_plan=plan, model_override=model_override, deadline_ms=deadline_ms,
+        )
+        if not checkpoint or not checkpoint.get("resume_run_id"):
+            return {"status": "task_already_resolved", "main_session_id": main_sid, "message_id": message_id}
+        result = await self.runtime.continuations.deliver(checkpoint["resume_run_id"])
+        return {
+            **result, "main_session_id": main_sid, "message_id": message_id,
+            "content": _extract_run_content(result), "plan": plan.to_dict(),
         }
 
     async def resume_suspended_by_auth(
@@ -801,38 +714,27 @@ class ResidentSessionOrchestrator:
         ctx = tenant or get_tenant_context()
         resumed_results: list[dict[str, Any]] = []
         with tenant_scope(ctx):
-            for cap in granted_capabilities:
-                waiting = await self.suspension_manager.list_suspensions(
-                    status="SUSPENDED",
-                    reason="WAITING_AUTH",
-                    required_capability=cap,
-                    tenant=ctx,
+            granted = set(granted_capabilities)
+            waiting = await self.suspension_manager.list_suspensions(reason="WAITING_AUTH", tenant=ctx)
+            for susp in waiting:
+                payload = susp.get("resume_payload") or {}
+                required = payload.get("required_capabilities") or [susp["required_capability"]]
+                orig = payload.get("original_message")
+                if not orig or not set(required).issubset(granted):
+                    continue
+                cap = ", ".join(required)
+                resolved = await self.suspension_manager.resolve_suspension(
+                    susp["id"], resolution={"granted_capability": cap}, tenant=ctx,
+                    resume_message=f"[授权 {cap} 已就绪，自动恢复原任务] {orig}",
                 )
-                for susp in waiting:
-                    resolved = await self.suspension_manager.resolve_suspension(
-                        susp["id"],
-                        resolution={"granted_capability": cap},
-                        tenant=ctx,
-                    )
-                    if not resolved or resolved.get("idempotent_replay"):
-                        continue
-                    payload = susp.get("resume_payload") or {}
-                    orig_msg = str(payload.get("original_message") or "")
-                    sid = str(payload.get("main_session_id") or susp["session_id"])
-                    if orig_msg:
-                        res = await self.runtime.dispatch_turn(
-                            session_id=sid,
-                            user_message=f"[授权 {cap} 已就绪，自动恢复原任务] {orig_msg}",
-                        )
-                        res["content"] = _extract_run_content(res)
-                        resumed_results.append(
-                            {
-                                "suspension_id": susp["id"],
-                                "session_id": sid,
-                                "capability": cap,
-                                "result": res,
-                            }
-                        )
+                if not resolved or not resolved.get("resume_run_id"):
+                    continue
+                res = await self.runtime.continuations.deliver(resolved["resume_run_id"])
+                res["content"] = _extract_run_content(res)
+                resumed_results.append({
+                    "suspension_id": susp["id"], "session_id": susp["session_id"],
+                    "capability": cap, "result": res,
+                })
         return resumed_results
 
     async def _append_main_exchange(
@@ -845,28 +747,8 @@ class ResidentSessionOrchestrator:
         tenant: TenantContext,
     ) -> None:
         async with self.runtime.redis_cp.lane_lock(main_sid):
-            meta = await self.tree_store.get_session(main_sid, tenant=tenant)
-            head = meta.get("active_head_id") if meta else None
-            unode = await self.tree_store.append_node(
-                session_id=main_sid,
-                parent_id=head,
-                node_type="user",
-                role="user",
-                content=user_text,
-                provenance="owner_direct",
-                advance_head=True,
-                tenant=tenant,
-            )
-            await self.tree_store.append_node(
-                session_id=main_sid,
-                parent_id=unode["id"],
-                node_type="assistant",
-                role="assistant",
-                content=assistant_text,
-                details=details,
-                provenance="orchestrator",
-                advance_head=True,
-                tenant=tenant,
+            await self.tree_store.append_exchange(
+                main_sid, user_text, assistant_text, details=details, tenant=tenant,
             )
 
     async def close(self) -> None:

@@ -1,5 +1,7 @@
+import { useMemo } from "react";
+import { Virtuoso } from "react-virtuoso";
 import { BookOpen, Clock, GitBranch, Link2, MessageSquarePlus, ShieldCheck } from "lucide-react";
-import type { GoogleOAuthStatus, HealthData, SessionItem, SessionNode, SessionTreeData } from "../types";
+import type { GoogleOAuthStatus, HealthData, SessionItem, SessionTreeData } from "../types";
 
 interface SessionSidebarProps {
   sessions: SessionItem[];
@@ -11,6 +13,9 @@ interface SessionSidebarProps {
   onSelectSession: (id: string) => void;
   onCreateSession: () => void;
   onSwitchHead: (nodeId: string) => void;
+  moreSessions: boolean;
+  onMore: (view: "sessions" | "nodes") => void;
+  loading: { sessions?: boolean; nodes?: boolean };
   onOpenMemory: () => void;
   onOpenConnectors: () => void;
   onOpenRoutines: () => void;
@@ -27,11 +32,22 @@ export function SessionSidebar({
   onCreateSession,
   onSwitchHead,
   onOpenMemory,
+  moreSessions, onMore, loading,
   onOpenConnectors,
   onOpenRoutines,
 }: SessionSidebarProps) {
-  const activeSet = new Set(tree?.active_node_ids ?? []);
-  const treeRows = buildTreeRows(tree?.nodes ?? []);
+  const activeSet = useMemo(() => new Set(tree?.active_node_ids ?? []), [tree?.active_node_ids]);
+  const treeRows = useMemo(() => {
+    const nodes = tree?.nodes ?? [];
+    const levels = new Map<string, number>();
+    const splits = new Set(nodes.filter(node => node.branch_point).map(node => node.id));
+    for (let i = nodes.length - 1; i >= 0; --i) {
+      const parent = nodes[i].parent_id;
+      const level = parent ? (levels.get(parent) ?? 0) + Number(splits.has(parent)) : 0;
+      levels.set(nodes[i].id, level);
+    }
+    return nodes.map(node => ({node, depth: levels.get(node.id) ?? 0, isBranchPoint: node.branch_point}));
+  }, [tree?.nodes]);
 
   return (
     <aside className="flex h-full w-68 shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)]">
@@ -55,13 +71,15 @@ export function SessionSidebar({
       </div>
 
       {/* Session list */}
-      <div className="flex-1 overflow-y-auto px-2.5 py-3">
+      <section className="flex min-h-0 flex-1 flex-col px-2.5 py-3">
         <h2 className="px-2 pb-1.5 text-xs font-medium text-[var(--text-muted)]">会话列表</h2>
-        <ul className="space-y-0.5">
-          {sessions.map((s) => {
+        <Virtuoso className="min-h-0 flex-1" aria-label="会话列表" data={sessions}
+          computeItemKey={(_, item) => item.id}
+          endReached={() => { if (moreSessions) onMore("sessions"); }}
+          itemContent={(_, s) => {
             const active = s.id === activeSessionId;
             return (
-              <li key={s.id}>
+              <div className="pb-0.5">
                 <button
                   type="button"
                   onClick={() => onSelectSession(s.id)}
@@ -73,45 +91,49 @@ export function SessionSidebar({
                 >
                   {s.title || "未命名对话"}
                 </button>
-              </li>
+              </div>
             );
-          })}
-          {sessions.length === 0 && (
-            <li className="px-2.5 py-3 text-xs text-[var(--text-muted)]">点击右上角新建首条对话</li>
-          )}
-        </ul>
+          }} />
+        {moreSessions && <button type="button" className="py-1 text-xs text-[var(--accent)]"
+          disabled={loading.sessions} onClick={() => onMore("sessions")}>
+          {loading.sessions ? "加载中…" : "更多会话"}
+        </button>}
+      </section>
 
-        {/* Session Tree visualization for current session */}
         {tree && treeRows.length > 0 && (
-          <section className="mt-5 border-t border-[var(--border-hairline)] pt-3">
+          <section className="flex min-h-0 flex-[1.45] flex-col border-t border-[var(--border-hairline)] px-2.5 py-3">
             <div className="flex items-center justify-between px-2 pb-1.5">
               <h2 className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
                 <GitBranch className="h-3.5 w-3.5" />
                 Session Tree 分支树
               </h2>
               <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
-                {tree.nodes.length} 节点
+                已载入 {tree.nodes.length}
               </span>
             </div>
-            <ul className="space-y-0.5">
-              {treeRows.map(({ node, depth, isBranchPoint }) => {
+            <Virtuoso key={tree.session.id} className="min-h-0 flex-1" data={treeRows}
+              aria-label="分支节点，最新在前"
+              computeItemKey={(_, row) => row.node.id}
+              endReached={() => { if (tree.nodes_cursor) onMore("nodes"); }}
+              itemContent={(_, {node, depth, isBranchPoint}) => {
                 const onActive = activeSet.has(node.id);
                 const isHead = tree.session.active_head_id === node.id;
                 const label =
                   node.role === "user"
                     ? node.content.replace("[用户实时插话 / Steering] ", "插话: ").slice(0, 26)
                     : node.role === "assistant"
-                    ? node.tool_calls?.length
-                      ? `调用 ${node.tool_calls.map((t) => t.name).join(", ")}`
+                    ? node.has_calls
+                      ? "调用工具"
                       : (node.content || "回复").slice(0, 26)
                     : node.node_type === "compaction"
                     ? "安全切点压缩摘要"
                     : node.tool_name || "tool";
                 return (
-                  <li key={node.id}>
+                  <div className="pb-0.5">
                     <button
                       type="button"
                       disabled={isRunning}
+                      aria-current={isHead ? "step" : undefined}
                       onClick={() => onSwitchHead(node.id)}
                       style={{ paddingInlineStart: `${Math.min(depth, 5) * 12 + 8}px` }}
                       title={`点击切换分支头至 ${node.id}`}
@@ -131,13 +153,15 @@ export function SessionSidebar({
                         <GitBranch className="ml-auto h-3 w-3 shrink-0 opacity-75" />
                       )}
                     </button>
-                  </li>
+                  </div>
                 );
-              })}
-            </ul>
+              }} />
+            {tree.nodes_cursor && <button type="button" className="py-1 text-xs text-[var(--accent)]"
+              disabled={loading.nodes} onClick={() => onMore("nodes")}>
+              {loading.nodes ? "加载中…" : "更早节点"}
+            </button>}
           </section>
         )}
-      </div>
 
       {/* Footer status, Connectors & Memory buttons */}
       <div className="space-y-1.5 border-t border-[var(--border-hairline)] p-3 text-xs">
@@ -193,48 +217,4 @@ export function SessionSidebar({
       </div>
     </aside>
   );
-}
-
-function buildTreeRows(nodes: SessionNode[]): Array<{
-  node: SessionNode;
-  depth: number;
-  isBranchPoint: boolean;
-}> {
-  // Collapse raw tool_result nodes in sidebar tree to keep branch topology readable
-  const visible = nodes.filter((n) => n.node_type !== "tool_result");
-  const childrenMap = new Map<string | null, SessionNode[]>();
-  const parentLookup = new Map<string, string | null>();
-  for (const n of nodes) {
-    parentLookup.set(n.id, n.parent_id);
-  }
-  const visibleIds = new Set(visible.map((n) => n.id));
-
-  const findVisibleParent = (pid: string | null): string | null => {
-    let cur = pid;
-    let guard = 0;
-    while (cur && !visibleIds.has(cur) && guard < 100) {
-      cur = parentLookup.get(cur) ?? null;
-      guard += 1;
-    }
-    return cur;
-  };
-
-  for (const n of visible) {
-    const vp = findVisibleParent(n.parent_id);
-    const list = childrenMap.get(vp) ?? [];
-    list.push(n);
-    childrenMap.set(vp, list);
-  }
-
-  const out: Array<{ node: SessionNode; depth: number; isBranchPoint: boolean }> = [];
-  const walk = (parentId: string | null, depth: number) => {
-    const kids = childrenMap.get(parentId) ?? [];
-    for (const child of kids) {
-      const grandkids = childrenMap.get(child.id) ?? [];
-      out.push({ node: child, depth, isBranchPoint: grandkids.length > 1 });
-      walk(child.id, grandkids.length > 1 ? depth + 1 : depth);
-    }
-  };
-  walk(null, 0);
-  return out;
 }

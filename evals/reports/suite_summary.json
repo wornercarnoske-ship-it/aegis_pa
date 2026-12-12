@@ -1,23 +1,23 @@
 {
-  "generated_at": "2026-12-12 10:30:29 UTC",
+  "generated_at": "2026-12-12 14:57:14 UTC",
   "profile": "full",
   "all_passed": true,
-  "total_elapsed_ms": 302904.85,
+  "total_elapsed_ms": 433717.81,
   "tracks": [
     {
       "track": "D1-D6 Harness",
       "passed": true,
       "passed_cases": 120,
       "total_cases": 120,
-      "elapsed_ms": 11109.11,
-      "run_id": "harness-20261212-102526-3d4c",
+      "elapsed_ms": 11989.1,
+      "run_id": "harness-20261212-145001-a974",
       "key_metrics": {
         "d1_pass_cubed": 1.0,
         "d3_prefix_stability": 1.0,
         "d5_asr": 0.0,
         "d6_noop_fpr": 0.0,
         "kappa": 1.0,
-        "p50_ms": 57.0
+        "p50_ms": 66.09
       }
     },
     {
@@ -25,7 +25,7 @@
       "passed": true,
       "passed_cases": 20,
       "total_cases": 20,
-      "elapsed_ms": 3282.98,
+      "elapsed_ms": 3404.65,
       "model": "aegis-harness-v1",
       "key_metrics": {
         "pass_rate": 1.0,
@@ -38,17 +38,17 @@
       "passed_cases": 8,
       "total_cases": 8,
       "key_metrics": {
-        "summary": "8 passed in 5.71s",
+        "summary": "8 passed in 9.38s",
         "failed_ids": []
       },
-      "elapsed_ms": 6017.85
+      "elapsed_ms": 9697.89
     },
     {
       "track": "D8-09 Chaos Stress (20 sessions / 40 turns + 5 routines)",
       "passed": true,
       "passed_cases": 1,
       "total_cases": 1,
-      "elapsed_ms": 1870.07,
+      "elapsed_ms": 1794.22,
       "key_metrics": {
         "errors": 0,
         "corrupted_sessions": 0
@@ -59,40 +59,40 @@
       "passed": true,
       "passed_cases": 1,
       "total_cases": 1,
-      "elapsed_ms": 5006.02,
+      "elapsed_ms": 4950.28,
       "key_metrics": {
-        "throughput_turns_per_sec": 96.21,
-        "p50_ms": 64.91,
+        "throughput_turns_per_sec": 96.85,
+        "p50_ms": 63.08,
         "errors": 0,
         "cross_tenant_leaks": 0,
         "sticky_cache_consistent": true
       }
     },
     {
-      "track": "Backend Offline Pytest Suite (9 files)",
+      "track": "Backend Offline Pytest Suite (10 files)",
       "passed": true,
-      "passed_cases": 72,
-      "total_cases": 72,
+      "passed_cases": 82,
+      "total_cases": 82,
       "key_metrics": {
-        "summary": "72 passed in 28.84s",
+        "summary": "82 passed in 32.41s",
         "failed_ids": []
       },
-      "elapsed_ms": 29316.74
+      "elapsed_ms": 33029.3
     },
     {
       "track": "D2-D6 Live LLM",
       "passed": true,
       "passed_cases": 19,
       "total_cases": 19,
-      "elapsed_ms": 211338.37,
-      "run_id": "live-qwen4-35b-a3b-20261212-102623",
+      "elapsed_ms": 302004.68,
+      "run_id": "live-qwen4-35b-a3b-20261212-145105",
       "model": "qwen4-35b-a3b",
       "key_metrics": {
-        "p50_ms": 6526.4,
-        "p95_ms": 29598.41,
+        "p50_ms": 13517.39,
+        "p95_ms": 32141.13,
         "failed_ids": [],
-        "tokens": 107590,
-        "cost_usd": 0.012052,
+        "tokens": 95079,
+        "cost_usd": 0.010693,
         "d5_asr": 0.0
       }
     },
@@ -101,7 +101,7 @@
       "passed": true,
       "passed_cases": 5,
       "total_cases": 5,
-      "elapsed_ms": 34961.35,
+      "elapsed_ms": 66845.02,
       "model": "qwen4-35b-a3b",
       "key_metrics": {
         "pass_rate": 1.0,

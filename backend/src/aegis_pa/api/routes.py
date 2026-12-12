@@ -68,6 +68,11 @@ class MainMessageRequest(BaseModel):
     task_timeout_seconds: float | None = Field(default=None, ge=1.0, le=600.0)
 
 
+class DispatchDecision(BaseModel):
+    action: Literal["retry", "stop"]
+    expected_attempts: int = Field(ge=0)
+
+
 class ForkSessionRequest(BaseModel):
     fork_node_id: str | None = None
     title: str = "分支追问"
@@ -149,12 +154,37 @@ async def auth_logout(response: Response) -> dict[str, Any]:
     return {"authenticated": False}
 
 
+@router.get("/dispatches", dependencies=[Depends(require_local_auth)])
+async def dispatch_queue(request: Request, limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
+    return await request.app.state.runtime.continuations.snapshot(limit)
+
+
+@router.post("/dispatches/{run_id}/decision", dependencies=[Depends(require_local_auth)])
+async def decide_dispatch(run_id: str, body: DispatchDecision, request: Request) -> dict[str, Any]:
+    dispatcher = request.app.state.runtime.continuations
+    try:
+        if body.action == "retry":
+            result = await dispatcher.deliver(run_id, manual_attempt=body.expected_attempts)
+        else:
+            result = await dispatcher.stop(run_id, body.expected_attempts)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="未找到待投递的任务") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"run_id":run_id, "status":result["status"]}
+
+
 # ---- Sessions & Session Tree ----
 
 @router.get("/sessions", dependencies=[Depends(require_local_auth)])
-async def list_sessions(request: Request) -> dict[str, Any]:
-    sessions = await request.app.state.tree_store.list_sessions()
-    return {"sessions": sessions}
+async def list_sessions(
+    request: Request, limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=512), include_tasks: bool = True,
+) -> dict[str, Any]:
+    try:
+        return await request.app.state.history_pages.sessions(limit, cursor, include_tasks=include_tasks)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/sessions", dependencies=[Depends(require_local_auth)])
@@ -179,9 +209,20 @@ async def update_session(session_id: str, body: UpdateSessionRequest, request: R
 
 
 @router.get("/sessions/{session_id}/tree", dependencies=[Depends(require_local_auth)])
-async def get_session_tree(session_id: str, request: Request) -> dict[str, Any]:
+async def get_session_tree(
+    session_id: str, request: Request,
+    limit: int | None = Query(default=None, ge=1, le=100),
+    view: Literal["both", "path", "nodes"] = "both",
+    cursor: str | None = Query(default=None, max_length=512),
+) -> dict[str, Any]:
     try:
-        tree = await request.app.state.tree_store.get_full_tree(session_id)
+        state = request.app.state
+        if limit is None and view == "both" and cursor is None:
+            tree = await state.tree_store.get_full_tree(session_id)
+        else:
+            tree = await state.history_pages.tree(session_id, limit or 48, view=view, cursor=cursor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except KeyError:
         raise HTTPException(status_code=404, detail="Session not found")
     is_running, active_run_id = await request.app.state.runtime.is_session_running(session_id)
@@ -191,12 +232,19 @@ async def get_session_tree(session_id: str, request: Request) -> dict[str, Any]:
 
 
 @router.post("/sessions/{session_id}/switch-head", dependencies=[Depends(require_local_auth)])
-async def switch_head(session_id: str, body: SwitchHeadRequest, request: Request) -> dict[str, Any]:
+async def switch_head(
+    session_id: str, body: SwitchHeadRequest, request: Request,
+    limit: int | None = Query(default=None, ge=1, le=100),
+) -> dict[str, Any]:
     is_running, _ = await request.app.state.runtime.is_session_running(session_id)
     if is_running:
         raise HTTPException(status_code=409, detail="当前会话正在运行中，请先停止再切换分支")
     try:
-        tree = await request.app.state.tree_store.switch_head(session_id, body.target_node_id)
+        state = request.app.state
+        async with state.redis_cp.lane_lock(session_id):
+            await state.tree_store.move_head(session_id, body.target_node_id)
+            tree = (await state.history_pages.tree(session_id, limit)
+                    if limit else await state.tree_store.get_full_tree(session_id))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     tree["is_running"] = False
@@ -252,23 +300,11 @@ async def post_message(
     # Distributed Worker Pool mode (stateless Gateway Pod enqueues fair job -> Worker Pod executes)
     if state.settings.aegis_execution_mode == "distributed" and getattr(state, "task_broker", None) is not None:
         try:
-            env = await state.task_broker.enqueue(
-                job_type="run_turn",
-                session_id=session_id,
-                tenant=ctx,
-                payload={
-                    "user_message": body.content,
-                    "parent_node_id": body.parent_node_id,
-                    "model_override": body.model_override,
-                    "deadline_ms": x_deadline_ms,
-                },
+            queued = await state.runtime.dispatch_turn(
+                session_id=session_id, user_message=body.content, parent_node_id=body.parent_node_id,
+                model_override=body.model_override, deadline_ms=x_deadline_ms,
             )
-            return {
-                "accepted": True,
-                "action": "run_queued",
-                "job_id": env.job_id,
-                "session_id": session_id,
-            }
+            return {**queued, "accepted": True, "action": "run_queued"}
         except BackpressureError as exc:
             raise HTTPException(
                 status_code=429,
@@ -298,7 +334,13 @@ async def post_message(
 
 @router.post("/sessions/{session_id}/cancel", dependencies=[Depends(require_local_auth)])
 async def cancel_session_run(session_id: str, request: Request) -> dict[str, Any]:
-    cancelled = await request.app.state.runtime.cancel_run(session_id)
+    state = request.app.state
+    session = await state.tree_store.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session["session_kind"] == "task":
+        return await state.orchestrator.cancel_task_session(session_id)
+    cancelled = await state.runtime.cancel_run(session_id)
     return {"cancelled": cancelled}
 
 
@@ -349,10 +391,12 @@ async def stream_session_events(
 @router.get("/sessions/{session_id}/inspector", dependencies=[Depends(require_local_auth)])
 async def get_inspector_snapshot(session_id: str, request: Request) -> dict[str, Any]:
     state = request.app.state
+    ctx = get_tenant_context()
     async with state.db.session() as db_sess:
         res = await db_sess.execute(
             select(UsageEntryRecord)
-            .where(UsageEntryRecord.session_id == session_id)
+            .where(UsageEntryRecord.session_id == session_id,
+                   UsageEntryRecord.tenant_id == ctx.tenant_id, UsageEntryRecord.user_id == ctx.user_id)
             .order_by(desc(UsageEntryRecord.created_at))
             .limit(40)
         )
@@ -538,22 +582,27 @@ async def resolve_suspension(
     request: Request,
 ) -> dict[str, Any]:
     state = request.app.state
+    item = await state.suspension_manager.get_suspension(suspension_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Suspension not found")
+    payload = item["resume_payload"]
+    if item["reason"] == "WAITING_AUTH" and item["status"] == "SUSPENDED":
+        grant = await state.google_oauth.get_status()
+        required = payload.get("required_capabilities") or [item["required_capability"]]
+        if not grant.connected or not all(grant.capabilities.get(key) for key in required):
+            raise HTTPException(status_code=409, detail="所需授权尚未完成")
+    original = payload.get("original_message") or payload.get("question") or ""
+    resume = None
+    if body.auto_resume and original:
+        resume = f"[挂起条件已补齐：{json.dumps(body.resolution, ensure_ascii=False)}] {original}"
     susp = await state.suspension_manager.resolve_suspension(
-        suspension_id,
-        resolution=body.resolution,
+        suspension_id, resolution=body.resolution, resume_message=resume,
     )
     if susp is None:
         raise HTTPException(status_code=404, detail="Suspension not found")
     resumed_run = None
-    if body.auto_resume and not susp["idempotent_replay"]:
-        payload = susp.get("resume_payload") or {}
-        orig = str(payload.get("original_message") or "")
-        sid = str(payload.get("main_session_id") or susp["session_id"])
-        if orig:
-            resumed_run = await state.runtime.dispatch_turn(
-                session_id=sid,
-                user_message=f"[挂起条件已补齐：{json.dumps(body.resolution, ensure_ascii=False)}] {orig}",
-            )
+    if susp.get("resume_run_id"):
+        resumed_run = await state.runtime.continuations.deliver(susp["resume_run_id"])
     return {"suspension": susp, "resumed_run": resumed_run}
 
 

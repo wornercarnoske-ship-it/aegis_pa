@@ -275,6 +275,45 @@ def _answer_segments(
     return segments, differences
 
 
+def _bind_temperature_comparisons(
+    answer: str, sources: dict[str, list[str]], entities: list[str],
+) -> tuple[str, list[str]]:
+    """Parse directional comparisons before splitting text at each entity name."""
+    if "比" not in answer or not re.search(r"\bvs\.?\s", answer, re.I):
+        return answer, []
+    names = "|".join(re.escape(e) for e in sorted(entities, key=len, reverse=True))
+    number = r"[+-]?\d+(?:\.\d+)?"
+    unit = r"(?:°\s*C|℃|摄氏度)"
+    attribute = r"(?:的?(?:今日|今天|明天|当前)?(?:最高|最低|平均|实时|体感)?(?:气温|温度|温)?)"
+    comparison = re.compile(
+        rf"(?P<left>{names})\s*{attribute}\s*比\s*(?P<right>{names})\s*{attribute}\s*"
+        rf"(?P<order>高|低|暖|冷)(?:出|了)?约?\s*(?P<delta>{number})\s*{unit}\s*[（(]\s*"
+        rf"(?P<a>{number})\s*{unit}\s+vs\.?\s+(?P<b>{number})\s*{unit}\s*[）)]", re.I,
+    )
+    canonical = {name.casefold(): name for name in entities}
+    observed = {
+        name: [float(x) for x in re.findall(rf"({number})\s*{unit}", "\n".join(sources[name]), re.I)]
+        for name in entities
+    }
+    errors: list[str] = []
+
+    def bind(match: re.Match[str]) -> str:
+        left = canonical[match["left"].casefold()]
+        right = canonical[match["right"].casefold()]
+        a, b = float(match["a"]), float(match["b"])
+        for owner, value in ((left, a), (right, b)):
+            if not _approx_match(value, observed[owner]):
+                errors.append(f"{owner} has no evidence for {value}°C")
+        diff = a - b if match["order"] in ("高", "暖") else b - a
+        precision = len(match["delta"].partition(".")[2])
+        if diff <= 0 or abs(diff - float(match["delta"])) > 0.5 * 10 ** -precision + 1e-8:
+            errors.append(f"invalid direction or difference: {match[0]}")
+        # Keep both assertions available to the normal per-entity checks.
+        return f"{left} {a}°C，{right} {b}°C"
+
+    return comparison.sub(bind, answer.replace("**", "")), errors
+
+
 def verify_entity_value_binding(
     evidence: str,
     answer: str,
@@ -310,6 +349,9 @@ def verify_entity_value_binding(
     if len(active_entities) < 2:
         return True, "insufficient per-entity numeric evidence"
 
+    answer, errors = _bind_temperature_comparisons(answer, ev_segs, active_entities)
+    if errors:
+        return False, "; ".join(errors[:3])
     ans_segs, differences = _answer_segments(answer, active_entities)
     if differences:
         # Check derived columns against cross-entity differences, allowing integer rounding.

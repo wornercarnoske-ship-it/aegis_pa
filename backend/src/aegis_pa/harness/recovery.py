@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, true, update
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import (
@@ -19,7 +19,7 @@ from aegis_pa.harness.delivery import DeliveryOutboxManager
 from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import ToolRegistry
-from aegis_pa.tenancy import tenant_scope
+from aegis_pa.tenancy import TenantContext, tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -64,13 +64,31 @@ class CrashRecoveryManager:
         tool_registry: ToolRegistry,
         instance_id: str | None = None,
         delivery_outbox: DeliveryOutboxManager | None = None,
+        tenant: TenantContext | None = None,
     ) -> None:
+        self.tenant = tenant
         self.db = db
         self.tree_store = tree_store
         self.delivery_outbox = delivery_outbox
         self.tool_registry = tool_registry
         self.owner_host = socket.gethostname()
         self.instance_id = instance_id or f"{self.owner_host}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+
+    def for_tenant(self, tenant: TenantContext) -> CrashRecoveryManager:
+        return CrashRecoveryManager(
+            db=self.db, tree_store=self.tree_store, tool_registry=self.tool_registry,
+            instance_id=self.instance_id, delivery_outbox=self.delivery_outbox, tenant=tenant,
+        )
+
+    def _scan(self):
+        if self.tenant is None:
+            return self.db.admin_session()
+        return self.db.session(tenant_id=self.tenant.tenant_id, user_id=self.tenant.user_id)
+
+    def _scope(self, model: Any):
+        if self.tenant is None:
+            return true()
+        return and_(model.tenant_id == self.tenant.tenant_id, model.user_id == self.tenant.user_id)
 
     def _should_recover(
         self,
@@ -126,9 +144,9 @@ class CrashRecoveryManager:
             receipt.tool_call_id == action.tool_call_id,
             receipt.role == "tool",
         ).exists()
-        async with self.db.admin_session() as sess:
+        async with self._scan() as sess:
             missing = (await sess.scalars(select(action).where(
-                action.risk_level == "W2",
+                self._scope(action), action.risk_level == "W2",
                 action.status.in_(("SUCCEEDED", "REJECTED", "FAILED", "RECOVERABLE_FAILED", "FAILED_NEEDS_REVIEW")),
                 action.tool_call_id != "",
                 ~has_result,
@@ -146,10 +164,10 @@ class CrashRecoveryManager:
         stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
         force_stale: bool = False,
     ) -> list[dict[str, Any]]:
-        async with self.db.admin_session() as sess:
+        async with self._scan() as sess:
             rows = (
                 await sess.execute(
-                    select(ActionExecutionRecord).where(ActionExecutionRecord.status == "EXECUTING")
+                    select(ActionExecutionRecord).where(self._scope(ActionExecutionRecord), ActionExecutionRecord.status == "EXECUTING")
                 )
             ).scalars().all()
 
@@ -233,9 +251,9 @@ class CrashRecoveryManager:
         return reconciled
 
     async def _repair_claims(self, stale_after_seconds: float, force_stale: bool) -> None:
-        async with self.db.admin_session() as sess:
+        async with self._scan() as sess:
             claims = (await sess.scalars(select(TurnIdempotencyRecord).where(
-                TurnIdempotencyRecord.status == "IN_PROGRESS",
+                self._scope(TurnIdempotencyRecord), TurnIdempotencyRecord.status == "IN_PROGRESS",
             ))).all()
             for claim in claims:
                 eligible, _ = self._should_recover(
@@ -252,9 +270,16 @@ class CrashRecoveryManager:
 
     async def _repair_task_receipts(self, stale_after_seconds: float, force_stale: bool) -> None:
         # A run can commit a terminal checkpoint and die before the delivery transaction.
-        async with self.db.admin_session() as sess:
-            tasks = (await sess.scalars(select(SessionRecord).where(
-                SessionRecord.session_kind == "task", SessionRecord.task_status.in_(("RUNNING", "QUEUED")),
+        async with self._scan() as sess:
+            # Do not open one transaction per healthy task on every periodic scan.
+            tasks = (await sess.scalars(select(SessionRecord).outerjoin(
+                RunExecutionRecord, RunExecutionRecord.run_id == SessionRecord.task_run_id,
+            ).where(
+                self._scope(SessionRecord), SessionRecord.session_kind == "task",
+                SessionRecord.task_status.in_(("RUNNING", "QUEUED")),
+                or_(RunExecutionRecord.run_id.is_(None), RunExecutionRecord.status.not_in(
+                    ("NEEDS_ATTENTION", "RESUME_PENDING", "DISPATCHING", "PREPARING", "QUEUED", "RUNNING"),
+                )),
             ))).all()
         for task in tasks:
             with tenant_scope(tenant_id=task.tenant_id, user_id=task.user_id):
@@ -263,7 +288,7 @@ class CrashRecoveryManager:
                     if task.task_run_id:
                         query = query.where(RunExecutionRecord.run_id == task.task_run_id)
                     run = await sess.scalar(query.order_by(RunExecutionRecord.started_at.desc()).limit(1))
-                    if run and run.status in ("PREPARING", "QUEUED", "RUNNING"):
+                    if run and run.status in ("NEEDS_ATTENTION", "RESUME_PENDING", "DISPATCHING", "PREPARING", "QUEUED", "RUNNING"):
                         continue
                     if not run and not force_stale:
                         then = task.updated_at.replace(tzinfo=timezone.utc)
@@ -301,10 +326,13 @@ class CrashRecoveryManager:
         stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
         force_stale: bool = False,
     ) -> list[dict[str, Any]]:
-        async with self.db.admin_session() as sess:
+        async with self._scan() as sess:
             runs = (
                 await sess.execute(
-                    select(RunExecutionRecord).where(RunExecutionRecord.status.in_(("PREPARING", "QUEUED", "RUNNING")))
+                    select(RunExecutionRecord).where(
+                        self._scope(RunExecutionRecord),
+                        RunExecutionRecord.status.in_(("PREPARING", "QUEUED", "RUNNING")),
+                    )
                 )
             ).scalars().all()
 
@@ -314,7 +342,7 @@ class CrashRecoveryManager:
                 # A queued task belongs to the broker, not the gateway which enqueued it.
                 if r.queue_deadline.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc):
                     continue
-                async with self.db.admin_session() as sess:
+                async with self._scan() as sess:
                     await sess.execute(update(RunExecutionRecord).where(
                         RunExecutionRecord.run_id == r.run_id, RunExecutionRecord.status == "QUEUED",
                     ).values(status="TIMED_OUT", finished_at=datetime.now(timezone.utc)))

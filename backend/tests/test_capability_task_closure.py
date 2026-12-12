@@ -8,20 +8,16 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
 
 from aegis_pa import (
     AegisHarness,
-    CapabilityRegistry,
     PreflightPlanner,
-    TenantContext,
     ToolOutcome,
     ToolSpec,
     tenant_scope,
 )
 from aegis_pa.app import create_app
 from aegis_pa.config import Settings
-from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.llm.router import DecisionResult, LLMResponse, LLMUsage, ToolCallItem
 
 

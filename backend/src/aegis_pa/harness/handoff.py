@@ -9,7 +9,8 @@ from typing import Any
 from sqlalchemy import desc, select, update
 
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import CapabilityGapRecord, TaskSuspensionRecord
+from aegis_pa.db.models import CapabilityGapRecord, SessionRecord, TaskSuspensionRecord
+from aegis_pa.runtime.continuations import stage_continuation
 from aegis_pa.harness.safety import scrub_pii_for_memory
 from aegis_pa.runtime.preflight import ExecutionPlan, SubtaskItem
 from aegis_pa.tenancy import TenantContext, get_tenant_context
@@ -190,6 +191,20 @@ class TaskSuspensionManager:
             resume_payload_json=json.dumps(resume_payload or {}, ensure_ascii=False, default=str),
         )
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            if task_session_id and reason == "WAITING_CLARIFICATION":
+                changed = await sess.execute(update(SessionRecord).where(
+                    SessionRecord.id == task_session_id, SessionRecord.session_kind == "task",
+                    SessionRecord.parent_session_id == session_id, SessionRecord.task_status == "RUNNING",
+                    SessionRecord.tenant_id == ctx.tenant_id, SessionRecord.user_id == ctx.user_id,
+                ).values(
+                    task_status="WAITING_USER",
+                    pending_question_json=json.dumps({
+                        "suspension_id": sid, "question": prompt_to_user,
+                        "options": options or [], "task_session_id": task_session_id,
+                    }, ensure_ascii=False),
+                ))
+                if not changed.rowcount:
+                    raise ValueError("任务当前无法发起新的确认请求")
             sess.add(rec)
             await sess.flush()
             return self._to_dict(rec)
@@ -248,6 +263,10 @@ class TaskSuspensionManager:
         *,
         resolution: dict[str, Any] | None = None,
         new_status: str = "RESUMED",
+        resume_message: str | None = None,
+        resume_plan: ExecutionPlan | None = None,
+        model_override: str | None = None,
+        deadline_ms: int | None = None,
         tenant: TenantContext | None = None,
     ) -> dict[str, Any] | None:
         ctx = tenant or get_tenant_context()
@@ -257,6 +276,10 @@ class TaskSuspensionManager:
                 TaskSuspensionRecord.tenant_id == ctx.tenant_id,
                 TaskSuspensionRecord.user_id == ctx.user_id,
             )
+            # Task cancellation locks the session before the suspension as well.
+            if resume_message is not None and self.db.is_postgres:
+                target_id = select(TaskSuspensionRecord.task_session_id).where(*scope).scalar_subquery()
+                await sess.scalar(select(SessionRecord.id).where(SessionRecord.id == target_id).with_for_update())
             now = datetime.now(timezone.utc)
             changed = await sess.execute(update(TaskSuspensionRecord).where(
                 *scope, TaskSuspensionRecord.status == "SUSPENDED",
@@ -265,7 +288,18 @@ class TaskSuspensionManager:
                 updated_at=now, resumed_at=now if new_status == "RESUMED" else None,
             ))
             rec = await sess.scalar(select(TaskSuspensionRecord).where(*scope))
-            return {**self._to_dict(rec), "idempotent_replay": changed.rowcount != 1} if rec else None
+            if rec is None:
+                return None
+            result = {**self._to_dict(rec), "idempotent_replay": changed.rowcount != 1}
+            if changed.rowcount == 1 and new_status == "RESUMED" and resume_message:
+                domains = result["resume_payload"].get("domains")
+                plan = (ExecutionPlan(route="single_capability", selected_domains=domains, should_spawn_task=False)
+                        if domains else None)
+                result["resume_run_id"] = await stage_continuation(
+                    sess, session_id=rec.task_session_id or rec.session_id, user_message=resume_message,
+                    model_override=model_override, deadline_ms=deadline_ms, tenant=ctx, plan=resume_plan or plan,
+                )
+            return result
 
     @staticmethod
     def _to_dict(rec: TaskSuspensionRecord) -> dict[str, Any]:

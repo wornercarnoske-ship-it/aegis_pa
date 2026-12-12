@@ -14,7 +14,7 @@ import pytest
 from evals.graders.checklist_judge import verify_entity_value_binding
 from sqlalchemy import func, insert, select, text
 
-from aegis_pa.api.auth import create_tenant_token
+from workbench import auth as _auth, workbench as _workbench
 from aegis_pa.app import create_app
 from aegis_pa.config import Settings
 from aegis_pa.db.models import LocalCalendarEventRecord, RunExecutionRecord, SessionNodeRecord
@@ -28,7 +28,7 @@ from aegis_pa.runtime.history_tools import HistoryRecallService
 from aegis_pa.runtime.loop import _detect_missing_required_tool
 from aegis_pa.sandbox.code_container import IsolatedFileAnalyzer, register_file_analysis_tools
 from aegis_pa.sdk import AegisHarness
-from aegis_pa.tenancy import tenant_scope
+from aegis_pa.tenancy import TenantContext, tenant_scope
 
 
 async def test_first_open_concurrent_and_legacy_chat_migration(tmp_path: Path) -> None:
@@ -150,25 +150,6 @@ def test_explicit_recall_requires_a_search_even_for_negative_answers() -> None:
         available_tool_names={"memory_search"},
     ) == "memory_search"
 
-def _workbench(tmp_path: Path, redis_url: str = ""):
-    cfg = Settings(
-        _env_file=None, DATABASE_URL=f"sqlite+aiosqlite:///{tmp_path / 'app.db'}",
-        REDIS_URL=redis_url, AEGIS_EXECUTION_MODE="distributed" if redis_url else "inline",
-        AEGIS_SESSION_SECRET=secrets.token_urlsafe(32), AEGIS_AUTH_PASSPHRASE=secrets.token_hex(16),
-        AEGIS_ENTERPRISE_MODE=True, AEGIS_ENABLE_INLINE_SCHEDULER=False,
-        AEGIS_ENABLE_LOCAL_MAIL_CAL_SANDBOX=True, HARNESS_MAX_TOKENS_PER_RUN=0,
-        MODEL_DECISION_ENABLED=False, AEGIS_L3_WARM_POOL_SIZE=0,
-    )
-    cfg.workspace_dir = tmp_path
-    cfg.mcp_lock_path = tmp_path / "mcp-lock.json"
-    return create_app(cfg)
-
-
-def _auth(app, tenant: str) -> dict[str, str]:
-    token = create_tenant_token(app.state.settings.aegis_session_secret, tenant_id=tenant, user_id="owner")
-    return {"Authorization": f"Bearer {token}"}
-
-
 async def test_scoped_workbench_and_legacy_main_idempotency(tmp_path: Path) -> None:
     app = _workbench(tmp_path)
     async with app.router.lifespan_context(app), httpx.AsyncClient(
@@ -197,6 +178,8 @@ async def test_scoped_workbench_and_legacy_main_idempotency(tmp_path: Path) -> N
         duplicate = (await client.post("main/message", headers=a, json={**payload, "main_session_id": sid})).json()
         assert first["accepted"] and first["status"] == "handoff_only" and first["handoff"]["has_policy_w3"]
         assert duplicate["idempotent_replay"] and first["content"] == duplicate["content"]
+        changed = await client.post(f"sessions/{sid}/messages", headers=a, json={**payload, "content": "查明天天气"})
+        assert changed.status_code == 409
         assert not first["handoff"]["blocked_items"][0]["action_links"]
         with tenant_scope(tenant_id="alpha", user_id="owner"):
             branch = await h.tree_store.get_branch_path(sid)
@@ -216,6 +199,28 @@ async def test_read_ten_thousand_nodes_with_equal_timestamps(tmp_path: Path) -> 
             ])
         await h.tree_store.update_session(sid, active_head_id="m09999")
         assert len(await h.tree_store.get_branch_path(sid)) == 10000
+        summary = await h.tree_store.cas_commit_compaction(
+            session_id=sid, expected_version=0, parent_id="m09999", cut_node_id="m09989",
+            summary_text="早期访谈摘要",
+        )
+        full = await h.tree_store.get_branch_path(sid)
+        compact = await h.tree_store.get_context_path(sid)
+        assert len(full) == 10001 and len(compact) == 11 and compact[0]["id"] == summary["id"]
+        assert await h.tree_store.get_recent_branch(sid, limit=8) == full[-8:]
+        left, right = (h.projector.project(
+            session_id=sid, branch_nodes=path, tools_schema=[], now=instant,
+        )[0] for path in (full, compact))
+        assert left == right
+        fork = await h.tree_store.fork_branch_session(parent_session_id=sid, fork_node_id=summary["id"])
+        assert await h.tree_store.get_context_path(fork["id"]) == compact
+        await h.tree_store.switch_head(sid, "m09950")
+        stale = await h.tree_store.cas_commit_compaction(
+            session_id=sid, expected_version=1, parent_id=summary["id"], cut_node_id="m09991",
+            summary_text="旧分支的异步摘要",
+        )
+        assert stale is None
+        assert (await h.tree_store.get_session(sid))["active_head_id"] == "m09950"
+        assert (await h.tree_store.get_session(sid))["compaction_version"] == 1
         history = HistoryRecallService(db=h.db)
         match = (await history.search(query="虹桥接机时间", session_id=sid))["matches"][0]
         result = await history.read(session_id=sid, node_id=match["node_id"], before=2, after=2)
@@ -232,7 +237,7 @@ async def test_cancel_revokes_real_calendar_card_and_replay(tmp_path: Path) -> N
         sid = (await h.tree_store.create_session(
             "周例会", session_kind="task", parent_session_id=main["id"], task_status="WAITING_APPROVAL",
         ))["id"]
-        args = {"summary": "项目评审", "start_time": "2027-02-01T15:00:00+08:00", "duration_minutes": 30}
+        args = {"summary": "项目评审", "start_time": "2027-02-01T15:00:00+08:00", "end_time": "2027-02-01T15:30:00+08:00"}
         action = compute_action_id(sid, "turn_1", "calendar_create_event", args)
         await h.hitl_manager.create_or_get_pending(
             action_id=action, session_id=sid, turn_id="turn_1", tool_call_id="call_1",
@@ -381,3 +386,162 @@ def test_transit_directions_are_not_hotel_entities() -> None:
     answer = "静安寺附近\n| 上海百乐门精品酒店 | 地铁2/7/14号线静安寺站 |"
     assert verify_entity_value_binding(evidence, answer, ["静安"])[0]
     assert verify_entity_value_binding(evidence, answer, ["静安"])[1] == "single-entity or no multi-entity anchors"
+
+async def test_disambiguate_before_resolving_a_question(tmp_path: Path) -> None:
+    async with await AegisHarness.create(workspace_dir=tmp_path) as h:
+        h.settings.harness_max_tokens_per_run = 0
+        main = (await h.orchestrator.get_or_create_main_session())["id"]
+        ids = {}
+        for city in ("广州", "北京"):
+            sid = (await h.tree_store.create_session(
+                city + "行程", parent_session_id=main, task_goal=city + "行程",
+                session_kind="task", task_status="RUNNING",
+            ))["id"]
+            ids[city] = sid
+            await h.orchestrator.ask_user_from_task(task_session_id=sid, question=f"{city}行程哪天出发？")
+        ambiguous = await h.send_main("明天上午九点")
+        assert ambiguous["status"] == "clarify_task_target"
+        assert len(await h.suspension_manager.list_suspensions()) == 2
+        active = await h.orchestrator.list_active_tasks(main)
+        for prompt in ("先不要取消，继续查", "帮我查取消政策", "如何取消北京行程？", "另外帮我查封邮件"):
+            assert h.orchestrator.classify_interruption(prompt, active)["kind"] == "new_question"
+        reply = await h.send_main("广州行程明天上午九点")
+        assert reply["task_session_id"] == ids["广州"]
+        remaining, = await h.suspension_manager.list_suspensions()
+        assert remaining["task_session_id"] == ids["北京"]
+        assert (await h.tree_store.get_session(ids["北京"]))["task_status"] == "WAITING_USER"
+
+
+async def test_authorization_state_and_concurrent_resume_are_scoped(tmp_path: Path) -> None:
+    app = _workbench(tmp_path, os.environ.get("AEGIS_TEST_REDIS_URL", ""))
+    async with app.router.lifespan_context(app):
+        h = app.state
+        # Exercise one-time PKCE state handling without exchanging any Google code.
+        ctx = TenantContext("acme", "alice", "laptop", "vip")
+        with tenant_scope(ctx):
+            key, challenge = await h.google_oauth._begin_authorization("read")
+        results = await asyncio.gather(
+            *(h.google_oauth._consume_authorization(key) for _ in range(4)), return_exceptions=True,
+        )
+        assert sum(isinstance(r, ValueError) for r in results) == 3
+        (owner, verifier), = [r for r in results if isinstance(r, tuple)]
+        assert owner == ctx and verifier != challenge
+        with tenant_scope(owner):
+            assert (await h.google_oauth.get_status()).owner == ctx
+        # Use an independent, local application for the continuation to avoid an external grant.
+    local = _workbench(tmp_path)
+    async with local.router.lifespan_context(local):
+        h = local.state
+        for identity in (ctx, TenantContext()):
+            with tenant_scope(identity):
+                main = await h.orchestrator.get_or_create_main_session()
+                await h.suspension_manager.suspend(
+                    session_id=main["id"], reason="WAITING_AUTH", required_capability="gmail_read",
+                    resume_payload={"original_message": "整理日程和邮件", "required_capabilities": ["gmail_read", "calendar_read"]},
+                )
+        assert not await h.orchestrator.resume_suspended_by_auth(["gmail_read"], tenant=owner)
+        scopes = ["gmail_read", "calendar_read"]
+        replies = await asyncio.gather(*(h.orchestrator.resume_suspended_by_auth(scopes, tenant=owner) for _ in range(4)))
+        assert sum(map(len, replies)) == 1
+        assert len(await h.suspension_manager.list_suspensions()) == 1
+        assert not await h.suspension_manager.list_suspensions(tenant=owner)
+
+
+async def test_approval_resume_survives_backpressure_and_duplicate_delivery(tmp_path: Path) -> None:
+    redis_url = os.environ.get("AEGIS_TEST_REDIS_URL")
+    if not redis_url:
+        pytest.skip("Requires AEGIS_TEST_REDIS_URL")
+    app = _workbench(tmp_path, redis_url)
+    async with app.router.lifespan_context(app):
+        h = app.state
+        broker = DistributedTaskBroker(
+            redis_cp=h.redis_cp, queue_name=f"resume_{secrets.token_hex(8)}", max_pending_per_tenant=1,
+        )
+        h.runtime.task_broker = broker
+        h.settings.dispatch_backoff_seconds = 0.25
+        with tenant_scope(tenant_id="team", user_id="booker"):
+            main = (await h.orchestrator.get_or_create_main_session())["id"]
+            sid = (await h.tree_store.create_session(
+                "项目评审", session_kind="task", parent_session_id=main, task_status="WAITING_APPROVAL",
+            ))["id"]
+            args = {"summary": "项目评审", "start_time": "2030-02-01T15:00:00+08:00", "end_time": "2030-02-01T15:30:00+08:00"}
+            action = compute_action_id(sid, "turn_1", "calendar_create_event", args)
+            await h.hitl_manager.create_or_get_pending(
+                action_id=action, session_id=sid, turn_id="turn_1", tool_call_id="call_1",
+                tool_name="calendar_create_event", risk_level="W2", args=args,
+                taint_state=TurnTaintState(), toxic_flow=False,
+            )
+            await broker.enqueue(job_type="run_turn", session_id=main, payload={"user_message": "先处理前一项"})
+            decision = await h.runtime.resolve_approval(action, auto_resume=True)
+            assert decision["action"]["status"] == "SUCCEEDED"
+            assert decision["resumed_run"]["status"] == "resume_pending"
+            resume_id = decision["resume_run_id"]
+            assert (await h.tree_store.get_session(sid))["task_status"] == "QUEUED"
+            duplicate = await h.runtime.resolve_approval(action, auto_resume=True)
+            assert duplicate["idempotent_replay"] and not duplicate["resumed_run"]
+            count = select(func.count()).select_from(LocalCalendarEventRecord).where(
+                LocalCalendarEventRecord.tenant_id == "team", LocalCalendarEventRecord.user_id == "booker",
+            )
+            async with h.db.session() as db:
+                assert await db.scalar(count) == 1
+                assert (await db.get(RunExecutionRecord, resume_id)).status == "RESUME_PENDING"
+        worker = HarnessWorker(broker=broker, runtime=h.runtime)
+        await worker.process_one()
+        assert await h.runtime.continuations.retry_pending() == 0
+        await asyncio.sleep(0.27)
+        assert sum(await asyncio.gather(*(h.runtime.continuations.retry_pending() for _ in range(4)))) == 1
+        assert (await worker.process_one())["job_id"] == resume_id
+        assert await worker.process_one() is None
+        async with h.db.admin_session() as db:
+            assert await db.scalar(count) == 1
+            assert (await db.get(RunExecutionRecord, resume_id)).status == "FAILED"
+        with tenant_scope(tenant_id="team", user_id="booker"):
+            assert (await h.tree_store.get_session(sid))["task_status"] == "FAILED"
+            assert len(await h.delivery_outbox.list_deliveries(session_id=main)) == 1
+
+async def test_manual_recovery_and_resume_are_scoped_to_current_owner(tmp_path: Path) -> None:
+    app = _workbench(tmp_path)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://local/api/",
+    ) as client:
+        h = app.state
+        sessions = {}
+        for tenant in ("alpha", "beta"):
+            with tenant_scope(tenant_id=tenant, user_id="owner"):
+                parent = await h.orchestrator.get_or_create_main_session()
+                task = await h.tree_store.create_session(
+                    "行程", session_kind="task", task_status="RUNNING", parent_session_id=parent["id"],
+                    task_run_id=f"pending_{tenant}",
+                )
+                sessions[tenant] = task["id"]
+        a = _auth(app, "alpha")
+        target = sessions["beta"]
+        for endpoint in ("cancel", "resume"):
+            assert (await client.post(f"sessions/{target}/{endpoint}", headers=a)).status_code == 404
+        result = await client.post("recovery/reconcile?force_stale=true", headers=a)
+        repaired, = result.json()["recovery"]["repaired_runs"]
+        assert repaired["session_id"] == sessions["alpha"]
+        with tenant_scope(tenant_id="beta", user_id="owner"):
+            assert (await h.tree_store.get_session(target))["task_status"] == "RUNNING"
+        endpoint = f"sessions/{sessions['alpha']}/resume"
+        attempts = await asyncio.gather(*(client.post(endpoint, headers=a) for _ in range(3)))
+        assert sorted(r.status_code for r in attempts) == [200, 409, 409]
+
+
+async def test_main_ordinal_resolves_only_the_displayed_choices(tmp_path: Path) -> None:
+    async with await AegisHarness.create(workspace_dir=tmp_path) as h:
+        h.settings.harness_max_tokens_per_run = 0
+        sid = (await h.orchestrator.get_or_create_main_session())["id"]
+        await h.tree_store.append_node(
+            session_id=sid, parent_id=None, node_type="user", role="user",
+            content="巴蜀川菜馆和锦里火锅店我都想去。",
+        )
+        ask = await h.send_main("那家几点关门？")
+        assert ask["status"] == "needs_clarification"
+        assert ask["options"] == ["巴蜀川菜馆", "锦里火锅店"]
+        reply = await h.send_main("第二家", message_id="second")
+        assert reply["plan"]["resolved_entity"] == "锦里火锅店"
+        assert reply["plan"]["selected_domains"] == ["web_research"]
+        assert not await h.suspension_manager.list_suspensions()
+        duplicate = await h.send_main("第二家", message_id="second")
+        assert duplicate["idempotent_replay"] and duplicate["run_id"] == reply["run_id"]

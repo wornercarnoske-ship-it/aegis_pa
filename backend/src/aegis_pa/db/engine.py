@@ -144,6 +144,7 @@ class DatabaseManager:
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                 ],
                 "turn_idempotency": [
+                    ("request_hash", "VARCHAR(64)"),
                     ("owner_host", "VARCHAR(128) DEFAULT ''"),
                     ("owner_pid", "INTEGER DEFAULT 0"),
                 ],
@@ -159,6 +160,11 @@ class DatabaseManager:
                 ],
                 "run_executions": [
                     ("plan_json", "TEXT"),
+                    ("resume_json", "TEXT"),
+                    ("dispatch_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                    ("dispatch_failures", "INTEGER NOT NULL DEFAULT 0"),
+                    ("dispatch_error", "VARCHAR(64) NOT NULL DEFAULT ''"),
+                    ("next_dispatch_at", "TIMESTAMP WITH TIME ZONE" if self.is_postgres else "DATETIME"),
                     ("queue_deadline", "TIMESTAMP WITH TIME ZONE" if self.is_postgres else "DATETIME"),
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
@@ -233,6 +239,18 @@ class DatabaseManager:
                 "ON session_nodes (tenant_id, user_id, session_id, created_at, id)"
             ))
 
+            # A branch page checks for a second child per visible node. Match
+            # the complete owner + parent key instead of scanning the history index.
+            await conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_session_nodes_children "
+                "ON session_nodes (tenant_id, user_id, session_id, parent_id, id)"
+            ))
+            await conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_run_dispatch_due ON run_executions (status, next_dispatch_at, heartbeat_at)"
+            ))
+            await conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_run_owner_status ON run_executions (tenant_id, user_id, status, started_at)"
+            ))
             # Older releases labelled every ordinary chat "main". Keep the oldest resident
             # head per user (the previous lookup order) and preserve all other chats and nodes.
             if self.is_postgres:

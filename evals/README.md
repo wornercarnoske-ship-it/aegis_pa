@@ -60,7 +60,8 @@ PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py \
 - D2 多源任务经过主会话的规划器和注册表。为计时与判分，评测会等待任务完成或进入审批状态。报告记录首轮工具清单，并按相同权限下的完整工具清单对照统计字节数。
 - D7 在线模式包含直接由策略处理的请求。D7-14 要求沙箱实际合并三份文件，并检查每个月的金额与环比。D8 的 200 会话压测使用模拟模型响应，衡量队列与调度开销。
 - 运行 D8、`offline-all` 或 `full` 前，将 `AEGIS_TEST_DATABASE_URL` 和 `AEGIS_TEST_REDIS_URL` 指向独立的测试 PostgreSQL 和 Redis。缺少测试 Redis 地址时，跨进程投递回归会跳过，汇总报告不会标为全通过。另行运行 `tests/test_live_*.py` 时请使用独立的 `DATABASE_URL`、`REDIS_URL` 和 `WORKSPACE_DIR`，邮件日历沙箱测试会重置样本。
-- [可靠性回归](../backend/tests/test_pa_reliability.py)覆盖主会话双入口去重、重复投递、取消后的旧审批卡、子进程异常退出、一万条同时间戳消息的定位和多厂商请求转换。前缀断言检查发给模型的消息结构，不统计供应商实际缓存命中率。
+- [可靠性回归](../backend/tests/test_pa_reliability.py)覆盖主会话双入口去重与冲突、澄清消歧、队列满载后的续跑、取消后的旧审批卡、授权状态的一次性消费、租户范围内的手动恢复、分支压缩、一万条同时间戳消息的定位和多厂商请求转换。前缀断言检查发给模型的消息结构，不统计供应商实际缓存命中率。
+- [执行引擎与工作台回归](../backend/tests/test_execution_workbench.py)在隔离 Redis 中验证满载退避、人工接管、并发重投、告警解除和 HTTP 429 重试。另覆盖分支游标、同时间戳翻页、旧 API 兼容与预算终止事件顺序。
 - 用 `--ledger` 和 `--report-dir` 指定独立账本与报告目录。定向重试单独保存，完整通过率取同一批次的报告。
 
 ### 按维度或切分定向抽测

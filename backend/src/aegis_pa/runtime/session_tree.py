@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import desc, select, text, update
+from sqlalchemy import JSON, Text, case, cast, desc, func, literal, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -58,6 +58,21 @@ class SessionTreeStore:
         self.stateless_mode = stateless_mode
         self.events_jsonl = workspace_dir / "events.jsonl"
 
+    @staticmethod
+    async def lock_session(
+        sess: AsyncSession, session_id: Any, *, tenant: TenantContext | None = None,
+    ) -> SessionRecord | None:
+        # All transitions lock the session before any action or continuation.
+        # SQLite ignores FOR UPDATE, so acquire its write lock at the same point.
+        ctx = tenant or get_tenant_context()
+        scope = (
+            SessionRecord.id == session_id, SessionRecord.tenant_id == ctx.tenant_id,
+            SessionRecord.user_id == ctx.user_id,
+        )
+        if sess.get_bind().dialect.name == "sqlite":
+            await sess.execute(update(SessionRecord).where(*scope).values(updated_at=SessionRecord.updated_at))
+        return await sess.scalar(select(SessionRecord).where(*scope).with_for_update())
+
     async def create_session(
         self,
         title: str = "新对话",
@@ -101,6 +116,7 @@ class SessionTreeStore:
                     run_id=task_run_id, session_id=sid, tenant_id=ctx.tenant_id, user_id=ctx.user_id,
                     device_id=ctx.device_id, status="QUEUED" if queue_deadline else "PREPARING",
                     owner_host=socket.gethostname(), pid=os.getpid(), queue_deadline=queue_deadline,
+                    dispatch_attempts=1 if queue_deadline else 0,
                     plan_json=json.dumps(plan, ensure_ascii=False) if plan else None,
                 ))
         return self._session_dict(rec)
@@ -294,6 +310,34 @@ class SessionTreeStore:
             self._append_jsonl(node_dict)
         return node_dict
 
+    async def append_exchange(
+        self, session_id: str, user_text: str, assistant_text: str, *,
+        details: dict[str, Any] | None = None, tenant: TenantContext | None = None,
+    ) -> None:
+        """Commit both sides of a direct orchestration response together."""
+        ctx = tenant or get_tenant_context()
+        common = {"tenant_id": ctx.tenant_id, "user_id": ctx.user_id, "session_id": session_id}
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            session = await self.lock_session(sess, session_id, tenant=ctx)
+            if not session:
+                raise KeyError(session_id)
+            user = SessionNodeRecord(
+                **common, id=f"node_{uuid.uuid4().hex[:12]}", parent_id=session.active_head_id,
+                node_type="user", role="user", content=user_text, provenance="owner_direct",
+            )
+            reply = SessionNodeRecord(
+                **common, id=f"node_{uuid.uuid4().hex[:12]}", parent_id=user.id,
+                node_type="assistant", role="assistant", content=assistant_text, provenance="orchestrator",
+                details_json=json.dumps(details, ensure_ascii=False) if details else None,
+            )
+            await self.persist_node(sess, user, advance_head=False)
+            await sess.flush()
+            await self.persist_node(sess, reply)
+            await sess.flush()
+        if not self.stateless_mode:
+            self._append_jsonl(self._node_dict(user))
+            self._append_jsonl(self._node_dict(reply))
+
     async def persist_node(
         self, sess: AsyncSession, rec: SessionNodeRecord, *, advance_head: bool = True
     ) -> None:
@@ -391,59 +435,94 @@ class SessionTreeStore:
         *,
         tenant: TenantContext | None = None,
     ) -> list[dict[str, Any]]:
-        """Reconstruct ordered root -> head ancestor chain via SQL WITH RECURSIVE CTE.
+        """Keep the complete, immutable path available for history reads and replay."""
+        return await self._walk_path(session_id, head_id, tenant or get_tenant_context())
 
-        For zero-copy `branch` sessions rooted at `(parent_session_id, fork_node_id)`,
-        automatically prepends the parent's ancestor path up to `fork_node_id` without duplicating nodes.
-        """
-        ctx = tenant or get_tenant_context()
-        smeta = await self.get_session(session_id, tenant=ctx)
-        if smeta is None:
-            return []
+    async def get_recent_branch(
+        self, session_id: str, head_id: str | None = None, *, limit: int = 10,
+        tenant: TenantContext | None = None,
+    ) -> list[dict[str, Any]]:
+        return await self._walk_path(session_id, head_id, tenant or get_tenant_context(), limit=limit)
 
-        parent_prefix: list[dict[str, Any]] = []
-        if smeta.get("session_kind") == "branch" and smeta.get("parent_session_id") and smeta.get("fork_node_id"):
-            parent_prefix = await self.get_branch_path(
-                str(smeta["parent_session_id"]),
-                str(smeta["fork_node_id"]),
-                tenant=ctx,
-            )
+    async def get_context_path(
+        self, session_id: str, head_id: str | None = None, *, tenant: TenantContext | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return the current summary and the raw tail on this specific branch."""
+        path = await self._walk_path(session_id, head_id, tenant or get_tenant_context(), compact=True)
+        summary = next((n for n in reversed(path) if n["node_type"] == "compaction"), None)
+        if not summary:
+            return path
+        # Put the prior summary first so a new cut in the raw tail inherits it.
+        return [summary] + [n for n in path if n["node_type"] != "compaction"]
 
+    async def _walk_path(
+        self, session_id: str, head_id: str | None, ctx: TenantContext, *,
+        compact: bool = False, limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        reverse_path: list[dict[str, Any]] = []
+        visited: set[str] = set()
+        stop_id = None
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            target_head = head_id if head_id is not None else smeta.get("active_head_id")
-            if not target_head:
-                return parent_prefix
+            while session_id and session_id not in visited:
+                visited.add(session_id)
+                session = await sess.scalar(select(SessionRecord).where(
+                    SessionRecord.id == session_id, SessionRecord.tenant_id == ctx.tenant_id,
+                    SessionRecord.user_id == ctx.user_id,
+                ))
+                if session is None:
+                    break
+                cursor = head_id if head_id is not None else session.active_head_id
+                if cursor and cursor != stop_id:
+                    remaining = limit - len(reverse_path) if limit is not None else None
+                    if remaining is not None and remaining <= 0:
+                        break
+                    stmt = self._ancestor_query(session, cursor, compact, stop_id, remaining)
+                    rows = {n.id: n for n in await sess.scalars(stmt)}
+                    while cursor in rows and cursor != stop_id:
+                        node = rows.pop(cursor)
+                        item = self._node_dict(node)
+                        reverse_path.append(item)
+                        if compact and stop_id is None and node.node_type == "compaction":
+                            stop_id = (item.get("meta") or {}).get("cut_node_id")
+                        cursor = node.parent_id
+                if (stop_id and cursor == stop_id) or (limit is not None and len(reverse_path) >= limit):
+                    break
+                if session.session_kind != "branch" or not session.fork_node_id:
+                    break
+                session_id, head_id = session.parent_session_id, session.fork_node_id
+        reverse_path.reverse()
+        return reverse_path
 
-            # UNION on node identity bounds malformed cycles without imposing a depth
-            # limit or expanding the full branch into an IN list of bind parameters.
-            # Join scope from the current row so SQLite uses the parent PK for
-            # each step instead of scanning every node in this session per step.
-            columns = (SessionNodeRecord.id, SessionNodeRecord.parent_id, SessionNodeRecord.session_id,
-                       SessionNodeRecord.tenant_id, SessionNodeRecord.user_id)
-            chain = select(*columns).where(
-                SessionNodeRecord.id == target_head, SessionNodeRecord.session_id == session_id,
-                SessionNodeRecord.tenant_id == ctx.tenant_id, SessionNodeRecord.user_id == ctx.user_id,
-            ).cte("chain", recursive=True)
-            chain = chain.union(
-                select(*columns).select_from(chain)
-                .join(SessionNodeRecord, chain.c.parent_id == SessionNodeRecord.id)
-                .where(
-                    SessionNodeRecord.session_id == chain.c.session_id, SessionNodeRecord.tenant_id == chain.c.tenant_id,
-                    SessionNodeRecord.user_id == chain.c.user_id,
-                )
-            )
-            rows = await sess.scalars(select(SessionNodeRecord).join(chain, chain.c.id == SessionNodeRecord.id))
-            by_id = {n.id: n for n in rows}
-            own_path = []
-            while target_head in by_id:
-                node = by_id.pop(target_head)
-                own_path.append(self._node_dict(node))
-                target_head = node.parent_id
-            own_path.reverse()
-            if not parent_prefix:
-                return own_path
-            seen = {n["id"] for n in parent_prefix}
-            return parent_prefix + [n for n in own_path if n["id"] not in seen]
+    def _ancestor_query(
+        self, session: SessionRecord, head: str, compact: bool, inherited_cut: str | None, limit: int | None,
+    ):
+        # Only carry identifiers through recursion. Scope follows the current row so
+        # SQLite can use the parent PK. UNION bounds cycles for unbounded reads.
+        n = SessionNodeRecord
+        keys = (n.id, n.parent_id, n.session_id, n.tenant_id, n.user_id)
+        initial, step = [], []
+        if limit is not None:
+            initial.append(literal(1).label("depth"))
+        if compact:
+            cut = (func.json_extract_path_text(cast(n.meta_json, JSON), "cut_node_id")
+                   if self.db.is_postgres else func.json_extract(n.meta_json, "$.cut_node_id"))
+            boundary = case((n.node_type == "compaction", cut))
+            initial.append(func.coalesce(literal(inherited_cut, Text), boundary).label("cut"))
+        chain = select(*keys, *initial).where(
+            n.id == head, n.session_id == session.id, n.tenant_id == session.tenant_id,
+            n.user_id == session.user_id,
+        ).cte("chain", recursive=True)
+        filters = [n.session_id == chain.c.session_id, n.tenant_id == chain.c.tenant_id, n.user_id == chain.c.user_id]
+        if limit is not None:
+            step.append(chain.c.depth + 1)
+            filters.append(chain.c.depth < limit)
+        if compact:
+            step.append(func.coalesce(chain.c.cut, boundary))
+            filters.append(or_(chain.c.cut.is_(None), chain.c.parent_id != chain.c.cut))
+        chain = chain.union(
+            select(*keys, *step).select_from(chain).join(n, chain.c.parent_id == n.id).where(*filters)
+        )
+        return select(n).join(chain, chain.c.id == n.id)
 
     async def get_full_tree(
         self,
@@ -476,7 +555,18 @@ class SessionTreeStore:
             )
             all_nodes = [self._node_dict(n) for n in nodes_res.scalars().all()]
 
-        active_path = await self.get_branch_path(session_id, srec.active_head_id, tenant=ctx)
+        # Reuse the nodes from this read. Only a fork needs an additional parent path.
+        nodes_by_id = {n["id"]: n for n in all_nodes}
+        cursor = srec.active_head_id
+        active_path = []
+        while cursor in nodes_by_id:
+            node = nodes_by_id.pop(cursor)
+            active_path.append(node)
+            cursor = node["parent_id"]
+        active_path.reverse()
+        if srec.session_kind == "branch" and srec.parent_session_id and srec.fork_node_id:
+            parent_path = await self.get_branch_path(srec.parent_session_id, srec.fork_node_id, tenant=ctx)
+            active_path = parent_path + active_path
         active_ids = {n["id"] for n in active_path}
         return {
             "session": self._session_dict(srec),
@@ -486,12 +576,18 @@ class SessionTreeStore:
         }
 
     async def switch_head(
+        self, session_id: str, target_node_id: str | None, *, tenant: TenantContext | None = None,
+    ) -> dict[str, Any]:
+        await self.move_head(session_id, target_node_id, tenant=tenant)
+        return await self.get_full_tree(session_id, tenant=tenant)
+
+    async def move_head(
         self,
         session_id: str,
         target_node_id: str | None,
         *,
         tenant: TenantContext | None = None,
-    ) -> dict[str, Any]:
+    ) -> None:
         """Zero-copy branch switch: move active_head_id to any existing node (or None for root)."""
         ctx = tenant or get_tenant_context()
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
@@ -522,7 +618,6 @@ class SessionTreeStore:
             srec.active_head_id = target_node_id
             srec.updated_at = datetime.now(timezone.utc)
             await sess.flush()
-        return await self.get_full_tree(session_id, tenant=ctx)
 
     async def cas_commit_compaction(
         self,
@@ -534,8 +629,15 @@ class SessionTreeStore:
         cut_node_id: str,
         tenant: TenantContext | None = None,
     ) -> dict[str, Any] | None:
-        """CAS-protected compaction commit so concurrent turns never overwrite newer state."""
+        """Commit the summary, version and head atomically only on the original branch."""
         ctx = tenant or get_tenant_context()
+        node = SessionNodeRecord(
+            id=f"node_{uuid.uuid4().hex[:12]}", session_id=session_id,
+            tenant_id=ctx.tenant_id, user_id=ctx.user_id, parent_id=parent_id,
+            node_type="compaction", role="system", content=summary_text,
+            provenance="system_compaction",
+            meta_json=json.dumps({"cut_node_id": cut_node_id, "compaction_version": expected_version + 1}),
+        )
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             res = await sess.execute(
                 update(SessionRecord)
@@ -543,24 +645,20 @@ class SessionTreeStore:
                     SessionRecord.id == session_id,
                     SessionRecord.tenant_id == ctx.tenant_id,
                     SessionRecord.user_id == ctx.user_id,
+                    SessionRecord.active_head_id == parent_id,
                     SessionRecord.compaction_version == expected_version,
                 )
-                .values(compaction_version=expected_version + 1)
+                .values(compaction_version=expected_version + 1, active_head_id=node.id)
             )
             if (res.rowcount or 0) == 0:
                 return None
 
-        return await self.append_node(
-            session_id=session_id,
-            parent_id=parent_id,
-            node_type="compaction",
-            role="system",
-            content=summary_text,
-            provenance="system_compaction",
-            meta={"cut_node_id": cut_node_id, "compaction_version": expected_version + 1},
-            advance_head=True,
-            tenant=ctx,
-        )
+            await self.persist_node(sess, node, advance_head=False)
+            await sess.flush()
+        result = self._node_dict(node)
+        if not self.stateless_mode:
+            self._append_jsonl(result)
+        return result
 
     def _append_jsonl(self, payload: dict[str, Any]) -> None:
         try:

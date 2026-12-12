@@ -124,7 +124,7 @@ class StructuredCompactor:
             older_nodes.append(n)
             if n["id"] == safe_cut_node_id:
                 break
-        if not older_nodes:
+        if not older_nodes or older_nodes[-1]["id"] != safe_cut_node_id:
             return CompactionOutcome(committed=False, cut_node_id=safe_cut_node_id)
 
         source_chars = sum(len(str(n.get("content") or "")) for n in older_nodes)

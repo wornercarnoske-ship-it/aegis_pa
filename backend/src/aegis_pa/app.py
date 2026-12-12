@@ -41,6 +41,7 @@ from aegis_pa.runtime.capabilities import CapabilityRegistry
 from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.runtime.history_tools import HistoryRecallService, register_history_recall_tools
 from aegis_pa.runtime.loop import AgentRuntime
+from aegis_pa.runtime.history_pages import HistoryPages
 from aegis_pa.runtime.preflight import PreflightPlanner
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.subagent import SubAgentDispatcher, register_subagent_tool
@@ -239,6 +240,7 @@ def create_app(
         app.state.db = db
         app.state.redis_cp = redis_cp
         app.state.tree_store = tree_store
+        app.state.history_pages = HistoryPages(tree_store, cfg.aegis_session_secret)
         app.state.projector = projector
         app.state.tool_registry = tool_registry
         app.state.llm_router = llm_router
@@ -271,11 +273,13 @@ def create_app(
 
         async def reconcile_expired_leases() -> None:
             while True:
-                await asyncio.sleep(15)
                 try:
+                    await runtime.continuations.observe_backlog()
+                    await runtime.continuations.retry_pending()
                     await recovery_manager.repair_interrupted_runs()
                 except Exception:
                     logger.exception("Background recovery failed")
+                await asyncio.sleep(min(5.0, max(1.0, cfg.dispatch_backoff_seconds)))
 
         lease_monitor = asyncio.create_task(reconcile_expired_leases())
 

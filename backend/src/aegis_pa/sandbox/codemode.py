@@ -76,10 +76,14 @@ def register_codemode_tool(registry: ToolRegistry, sandbox: ScriptSandbox) -> No
 
     async def codemode_run(args: dict[str, Any]) -> ToolOutcome:
         code = str(args.get("code") or "").strip()
-        if not code:
-            return ToolOutcome(content="请提供要在 L1 Monty 沙箱中执行的 Python 编排代码。", ok=False)
-        if len(code) > 8_000:
-            return ToolOutcome(content="Codemode 代码超过 8000 字符上限，请精简编排逻辑。", ok=False)
+        if not code or len(code) > 8_000:
+            reason = ("请提供要在 L1 Monty 沙箱中执行的 Python 编排代码。" if not code
+                      else "Codemode 代码超过 8000 字符上限，请精简编排逻辑。")
+            return ToolOutcome(
+                content=reason, ok=False,
+                details={"card_type": "codemode", "ok": False, "error": reason,
+                         "subcalls": [], "subcalls_count": 0, "elapsed_ms": 0.0, "raw_subcall_chars": 0},
+            )
 
         subcall_logs: list[dict[str, Any]] = []
         raw_subcall_chars = 0
@@ -104,9 +108,14 @@ def register_codemode_tool(registry: ToolRegistry, sandbox: ScriptSandbox) -> No
                 raise PermissionError(
                     f"Codemode L1 sandbox ONLY allows R0 read-only tools; blocked '{spec.name}' ({spec.risk_level})"
                 )
+            # Reserve the slot before yielding. Parallel calls must share the same limit.
+            log = {"tool": spec.name, "ok": False, "provenance": spec.provenance}
+            subcall_logs.append(log)
             st = time.perf_counter()
-            outcome = await spec.handler(dict(tool_args or {}))
-            dur = round((time.perf_counter() - st) * 1000, 1)
+            try:
+                outcome = await spec.handler(dict(tool_args or {}))
+            finally:
+                log["latency_ms"] = round((time.perf_counter() - st) * 1000, 1)
             raw_subcall_chars += len(outcome.content) + len(json.dumps(outcome.details, ensure_ascii=False, default=str))
 
             prov = outcome.provenance or spec.provenance
@@ -115,9 +124,7 @@ def register_codemode_tool(registry: ToolRegistry, sandbox: ScriptSandbox) -> No
             if prov in TurnTaintState.PRIVATE_PROVENANCES:
                 saw_private = True
 
-            subcall_logs.append(
-                {"tool": spec.name, "ok": outcome.ok, "latency_ms": dur, "provenance": prov}
-            )
+            log.update(ok=outcome.ok, provenance=prov)
             return {
                 "ok": outcome.ok,
                 "content": outcome.content,
@@ -143,9 +150,12 @@ def register_codemode_tool(registry: ToolRegistry, sandbox: ScriptSandbox) -> No
                     "card_type": "codemode",
                     "ok": False,
                     "error": str(exc),
+                    "subcalls_count": len(subcall_logs),
                     "subcalls": subcall_logs,
+                    "raw_subcall_chars": raw_subcall_chars,
+                    "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
                 },
-                provenance="harness_policy",
+                provenance="public_web" if saw_untrusted else ("private_email" if saw_private else "harness_policy"),
                 ok=False,
             )
 
@@ -175,6 +185,7 @@ def register_codemode_tool(registry: ToolRegistry, sandbox: ScriptSandbox) -> No
             content="\n\n".join(parts),
             details={
                 "card_type": "codemode",
+                "ok": True,
                 "elapsed_ms": elapsed_ms,
                 "subcalls_count": len(subcall_logs),
                 "subcalls": subcall_logs,
@@ -201,7 +212,10 @@ def register_codemode_tool(registry: ToolRegistry, sandbox: ScriptSandbox) -> No
                         "type": "string",
                         "description": (
                             "要在 Monty 沙箱运行的 Python 代码片段，最后一行表达式作为返回值。"
-                            "可用异步原语 `await call_tool(name, args_dict)` 和同步原语 `list_readonly_tools()`。"
+                            "用 import asyncio 和 await asyncio.gather 并发调用 await call_tool(name, args_dict)。"
+                            "每次返回字典，顶层只有 ok、content、details、cached。先检查 r['ok']，"
+                            "结构化字段在 r['details'] 中，例如 stock_quote 的 price，fx_convert 的 rate 和 converted。"
+                            "值缺失时应报告缺失原因，避免对空值做计算或格式化。可用 list_readonly_tools() 查询只读工具。"
                         ),
                     }
                 },

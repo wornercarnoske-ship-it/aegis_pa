@@ -15,6 +15,9 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "./api";
+import { useHistoryPages } from "./useHistoryPages";
+import { ConversationTimeline } from "./components/ConversationTimeline";
+import { DispatchQueue } from "./components/DispatchQueue";
 import { ApprovalCard } from "./components/ApprovalCard";
 import { ConnectorDialog } from "./components/ConnectorDialog";
 import { HarnessInspector } from "./components/HarnessInspector";
@@ -33,14 +36,13 @@ import type {
   ProjectionStats,
   SessionItem,
   SessionNode,
-  SessionTreeData,
   TaskDelivery,
   TaskStatus,
   TaintState,
 } from "./types";
 
 const taskLabels: Record<TaskStatus, string> = {
-  IDLE: "待开始", QUEUED: "排队中", RUNNING: "执行中", WAITING_USER: "等你补充", WAITING_AUTH: "等待授权",
+  NEEDS_ATTENTION: "等待接管", IDLE: "待开始", QUEUED: "排队中", RUNNING: "执行中", WAITING_USER: "等你补充", WAITING_AUTH: "等待授权",
   WAITING_APPROVAL: "待审批", SUCCEEDED: "已完成", TIMED_OUT: "已超时", FAILED: "未完成", CANCELLED: "已取消",
 };
 
@@ -63,16 +65,15 @@ export default function App() {
   // Workbench state
   const [health, setHealth] = useState<HealthData | null>(null);
   const [googleStatus, setGoogleStatus] = useState<GoogleOAuthStatus | null>(null);
-  const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [tasks, setTasks] = useState<SessionItem[]>([]);
   const [deliveryQueue, setDeliveryQueue] = useState<TaskDelivery[]>([]);
   const acking = useRef(new Set<string>());
   const activeId = useRef<string | null>(null);
   const refreshSeq = useRef(0);
+  const finishedRun = useRef<string | null>(null);
   const lastSubmission = useRef<{ sid: string; text: string; id: string } | null>(null);
   const [sending, setSending] = useState(false);
-  const [tree, setTree] = useState<SessionTreeData | null>(null);
   const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
   const [actions, setActions] = useState<ApprovalAction[]>([]);
   const [showInspector, setShowInspector] = useState(true);
@@ -95,7 +96,8 @@ export default function App() {
   const [inputText, setInputText] = useState("");
   const [forkParentNode, setForkParentNode] = useState<SessionNode | null>(null);
   const [composerFeedback, setComposerFeedback] = useState("");
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const [branchRevision, setBranchRevision] = useState(0);
+  const { tree, setTree, sessions, setSessions, cursor, busy, more, refreshPages, resetHistory } = useHistoryPages(setComposerFeedback);
 
   const loadWorkspace = useCallback(async () => {
     const { session } = await api.openMainSession();
@@ -114,21 +116,25 @@ export default function App() {
       api.listSessions(), api.listTasks(sid),
     ]);
     if (sid !== activeId.current || seq !== refreshSeq.current) return;
-    setTree(t);
+    refreshPages(t, sRes);
     setInspector(insp);
     setActions(actRes.actions);
     setTasks(childRes.tasks);
-    setSessions((prev) => {
-      const main = prev.find((s) => s.session_kind === "main");
-      return main && !sRes.sessions.some((s) => s.id === main.id) ? [main, ...sRes.sessions] : sRes.sessions;
-    });
-    setIsRunning(t.is_running);
-  }, []);
+    // Replace the streaming tail and persisted answer in the same React commit.
+    // Clearing it earlier briefly collapses the list and loses the reader's scroll anchor.
+    const running = t.is_running && (!t.active_run_id || t.active_run_id !== finishedRun.current);
+    setIsRunning(running);
+    if (!running) {
+      setStreamText("");
+      setStreamReasoning("");
+      setLiveTools([]);
+    }
+  }, [refreshPages]);
 
   // ACK only after React has received the persisted node. A lost ACK is retried on reconnect.
   useEffect(() => {
     if (!tree || tree.session.id !== activeSessionId) return;
-    const visible = new Set(tree.nodes.map((node) => node.id));
+    const visible = new Set([...tree.nodes, ...tree.active_path].map((node) => node.id));
     for (const item of deliveryQueue) {
       const id = item.delivery_id;
       if (item.session_id !== activeSessionId || !visible.has(item.payload.node_id ?? "") || acking.current.has(id)) continue;
@@ -175,17 +181,29 @@ export default function App() {
     if (!authenticated || !activeSessionId) return;
     let cancelled = false;
     activeId.current = activeSessionId;
+    finishedRun.current = null;
     setTree(null);
     setActions([]);
     setTasks([]);
     setIsRunning(false);
     setComposerFeedback("");
     setDeliveryQueue([]);
-    const sync = () => refreshSession(activeSessionId).catch(() => {
-      if (!cancelled) setComposerFeedback("无法刷新会话，请重试。");
-    });
+    let timer: number | undefined;
+    let connected = false;
+    const sync = () => {
+      if (cancelled || timer !== undefined) return;
+      // Several events can describe the same committed transaction.
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        refreshSession(activeSessionId).catch(() => {
+          if (cancelled) return;
+          if (finishedRun.current) setIsRunning(false);
+          setComposerFeedback("无法刷新会话，请重试。");
+        });
+      }, 48);
+    };
     const receive = (items: TaskDelivery[]) => {
-      if (cancelled) return;
+      if (cancelled || items.length === 0) return;
       setDeliveryQueue((prev) => {
         const unique = new Map(prev.map((item) => [item.delivery_id, item]));
         for (const item of items) unique.set(item.delivery_id, item);
@@ -203,12 +221,14 @@ export default function App() {
     setGuardAlerts([]);
     setForkParentNode(null);
 
-    refreshSession(activeSessionId).catch(() => {});
+    sync();
 
     const es = new EventSource(`/api/sessions/${activeSessionId}/events`);
     es.onopen = () => {
       if (cancelled) return;
       setSseConnected(true);
+      if (connected) sync();
+      connected = true;
       api.replayDeliveries(activeSessionId)
         .then(({ replayed }) => receive(replayed))
         .catch(() => { if (!cancelled) setComposerFeedback("任务回执同步失败，请重新连接。"); });
@@ -237,6 +257,7 @@ export default function App() {
     onEvent("task_session_completed", () => void sync());
 
     onEvent("run_start", () => {
+      finishedRun.current = null;
       setIsRunning(true);
       setStreamText("");
       setStreamReasoning("");
@@ -320,7 +341,7 @@ export default function App() {
 
     onEvent("steering_injected", () => {
       setComposerFeedback("实时插话已注入当前轮次。");
-      refreshSession(activeSessionId).catch(() => {});
+      sync();
     });
 
     onEvent("followup_queued", () => {
@@ -328,51 +349,45 @@ export default function App() {
     });
 
     onEvent("node_created", () => {
-      refreshSession(activeSessionId).catch(() => {});
+      sync();
     });
 
     onEvent("approval_required", () => {
       setComposerFeedback("检测到 W2 高风险操作，请在对话流中的审批卡片确认或拒绝。");
-      refreshSession(activeSessionId).catch(() => {});
+      sync();
     });
 
     onEvent("approval_resolved", () => {
-      refreshSession(activeSessionId).catch(() => {});
+      sync();
     });
 
     onEvent("approval_undone", () => {
       setComposerFeedback("已完成一键撤销。");
-      refreshSession(activeSessionId).catch(() => {});
+      sync();
     });
 
     onEvent("run_done", (d) => {
       if (d.status && !["completed", "awaiting_approval", "cancelled"].includes(String(d.status))) {
         setComposerFeedback(`本次请求未完成（${String(d.status)}）`);
       }
-      setIsRunning(false);
-      setStreamText("");
-      setStreamReasoning("");
-      setLiveTools([]);
-      refreshSession(activeSessionId).catch(() => {});
+      finishedRun.current = String(d.run_id ?? "");
+      sync();
     });
 
     onEvent("run_error", (d) => {
       setIsRunning(false);
       setComposerFeedback(`运行出错：${String(d.error ?? "unknown")}`);
-      refreshSession(activeSessionId).catch(() => {});
+      sync();
     });
 
     return () => {
       cancelled = true;
       activeId.current = null;
+      if (timer !== undefined) window.clearTimeout(timer);
       es.close();
       setSseConnected(false);
     };
   }, [authenticated, activeSessionId, refreshSession]);
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [tree?.active_path.length, streamText, liveTools.length]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -397,9 +412,18 @@ export default function App() {
 
   const handleSwitchHead = async (nodeId: string) => {
     if (!activeSessionId) return;
-    const updated = await api.switchHead(activeSessionId, nodeId);
-    setTree(updated);
-    setForkParentNode(null);
+    const seq = ++refreshSeq.current;
+    try {
+      const updated = await api.switchHead(activeSessionId, nodeId);
+      if (activeId.current !== activeSessionId) return;
+      if (seq !== refreshSeq.current) { await refreshSession(activeSessionId); return; }
+      setTree(prev => ({...updated, nodes: prev?.nodes ?? updated.nodes,
+        nodes_cursor: prev ? prev.nodes_cursor : updated.nodes_cursor}));
+      setBranchRevision(v => v + 1);
+      setForkParentNode(null);
+    } catch (error) {
+      setComposerFeedback(`切换分支失败，${(error as Error).message}`);
+    }
   };
 
   const handleModelChange = async (newModel: string) => {
@@ -430,6 +454,7 @@ export default function App() {
         if (["interrupted", "failed", "deadline_exceeded"].includes(reply.status)) {
           setComposerFeedback("本次请求未完成，请核对执行记录后再试。");
         }
+        if (["resume_pending", "needs_attention"].includes(reply.status)) setComposerFeedback("回复已记录，请查看任务队列。");
         if (reply.status === "in_progress") setComposerFeedback("这条消息正在处理。");
         await refreshSession(activeSessionId).catch(() => setComposerFeedback("已发送，请刷新查看结果。"));
         return;
@@ -481,6 +506,8 @@ export default function App() {
     });
     if (res.idempotent_replay) {
       setComposerFeedback("幂等锁命中：该操作此前已处理，已阻止重复执行。");
+    } else if (res.resume_pending) {
+      setComposerFeedback("审批已处理，后续任务等待投递。请查看任务队列。");
     } else if (res.resumed) {
       setIsRunning(true);
       setComposerFeedback(decision === "approve" ? "已批准执行并自动续跑汇总。" : "已拒绝执行并通知模型收口。");
@@ -577,6 +604,9 @@ export default function App() {
         )}
         activeSessionId={activeSessionId}
         tree={tree}
+        moreSessions={Boolean(cursor)}
+        onMore={view => void more(view)}
+        loading={busy}
         health={health}
         googleStatus={googleStatus}
         isRunning={isRunning}
@@ -637,7 +667,7 @@ export default function App() {
               type="button"
               onClick={async () => {
                 await api.logout();
-                setSessions([]);
+                resetHistory();
                 setActiveSessionId(null);
                 setTree(null);
                 lastSubmission.current = null;
@@ -651,6 +681,10 @@ export default function App() {
           </div>
         </header>
 
+        <DispatchQueue onChanged={() => {
+          if (activeSessionId) void refreshSession(activeSessionId).catch(() => setComposerFeedback("请刷新会话查看队列更新。"));
+        }}
+          onOpenSession={setActiveSessionId} />
         {tree?.session.session_kind === "task" && tree.session.parent_session_id && (
           <div className="flex items-center gap-3 border-b border-[var(--border-hairline)] bg-white px-5 py-2 text-xs">
             <button type="button" className="font-medium text-[var(--accent)]"
@@ -661,7 +695,7 @@ export default function App() {
         {tasks.length > 0 && (
           <section aria-label="后台任务" className="max-h-36 shrink-0 overflow-y-auto border-b border-[var(--border-hairline)] bg-white px-4 py-2">
             <div className="mx-auto max-w-3xl space-y-1">
-              {tasks.filter((task, i) => i < 3 || task.task_status.startsWith("WAITING") || ["RUNNING", "QUEUED"].includes(task.task_status)).map((task) => (
+              {tasks.filter((task, i) => i < 3 || task.task_status.startsWith("WAITING") || ["RUNNING", "QUEUED", "NEEDS_ATTENTION"].includes(task.task_status)).map((task) => (
                 <div key={task.id} className="flex items-center gap-3 text-xs">
                   <button type="button" onClick={() => setActiveSessionId(task.id)}
                     className="flex min-w-0 flex-1 items-center gap-3 rounded-md bg-[var(--bg-subtle)] px-3 py-2 text-left hover:bg-[var(--accent-soft)]">
@@ -669,7 +703,7 @@ export default function App() {
                     <span className="min-w-0 flex-1 truncate">{task.task_goal || task.title}</span>
                     <span className="shrink-0">{task.task_status === "WAITING_APPROVAL" ? "查看审批" : "查看任务"}</span>
                   </button>
-                  {(task.task_status.startsWith("WAITING") || ["RUNNING", "QUEUED"].includes(task.task_status)) && (
+                  {(task.task_status.startsWith("WAITING") || ["RUNNING", "QUEUED", "NEEDS_ATTENTION"].includes(task.task_status)) && (
                     <button type="button" aria-label={`取消任务 ${task.task_goal || task.title}`}
                       className="rounded px-2 py-1 text-red-700 hover:bg-red-50"
                       onClick={() => api.cancelTask(task.id).then(({ cancelled }) => {
@@ -684,11 +718,11 @@ export default function App() {
           </section>
         )}
 
-        {/* Scrollable conversation stage */}
-        <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-8">
-          <div className="mx-auto max-w-3xl space-y-4">
-            {(!tree || tree.active_path.length === 0) && !isRunning && (
-              <section className="space-y-4 py-8">
+        {!tree ? (
+          <div role="status" className="flex-1 p-6 text-sm text-[var(--text-muted)]">正在载入会话…</div>
+        ) : tree.active_path.length === 0 && !isRunning && !actions.length ? (
+          <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-8">
+              <section className="mx-auto max-w-3xl space-y-4 py-8">
                 <h2 className="text-lg font-semibold text-[var(--text-primary)]">
                   今天想让我帮你处理什么？
                 </h2>
@@ -708,10 +742,14 @@ export default function App() {
                   ))}
                 </div>
               </section>
-            )}
-
-            {/* Historical active branch nodes */}
-            {(tree?.active_path ?? []).map((node) => {
+          </div>
+        ) : (
+          <ConversationTimeline
+            key={`${activeSessionId}-${branchRevision}`}
+            nodes={tree.active_path} tasks={tasks}
+            loading={Boolean(busy.path)} hasEarlier={Boolean(tree.path_cursor)} loadEarlier={() => void more("path")}
+            hasTail={isRunning || actions.some(a => a.risk_level === "W2")} streaming={isRunning}
+            renderNode={(node) => {
               if (node.node_type === "compaction") {
                 return (
                   <div
@@ -815,8 +853,7 @@ export default function App() {
                 );
               }
               return null;
-            })}
-
+            }}>
             {/* Live running tool trace + streaming tokens */}
             {isRunning && (
               <div className="space-y-2.5">
@@ -878,9 +915,8 @@ export default function App() {
                 />
               ))}
 
-            <div ref={bottomRef} />
-          </div>
-        </div>
+          </ConversationTimeline>
+        )}
 
         {/* Bottom accessible composer form */}
         <div className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 sm:px-8">

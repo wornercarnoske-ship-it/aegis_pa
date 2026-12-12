@@ -1,4 +1,4 @@
-export type TaskStatus = "IDLE" | "QUEUED" | "RUNNING" | "WAITING_USER" | "WAITING_AUTH" |
+export type TaskStatus = "NEEDS_ATTENTION" | "IDLE" | "QUEUED" | "RUNNING" | "WAITING_USER" | "WAITING_AUTH" |
   "WAITING_APPROVAL" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "TIMED_OUT";
 
 export interface TaskDelivery {
@@ -40,9 +40,48 @@ export interface SessionNode {
   created_at: string;
 }
 
+export interface NodePreview {
+  id: string;
+  parent_id: string | null;
+  node_type: string;
+  role: SessionNode["role"];
+  tool_name: string | null;
+  content: string;
+  branch_point: boolean;
+  has_calls: boolean;
+  created_at: string;
+}
+
+export interface DispatchItem {
+  run_id: string;
+  session_id: string;
+  title: string;
+  status: "RESUME_PENDING" | "DISPATCHING" | "QUEUED" | "NEEDS_ATTENTION";
+  attempts: number;
+  failures: number;
+  last_error: string;
+  wait_seconds: number;
+  next_retry_at: string | null;
+}
+
+export interface DispatchSnapshot {
+  count: number;
+  alert: boolean;
+  attention: number;
+  retrying: number;
+  retries_24h: number;
+  oldest_seconds: number;
+  warn_seconds: number;
+  warn_count: number;
+  max_attempts: number;
+  items: DispatchItem[];
+}
+
 export interface SessionTreeData {
+  path_cursor: string | null;
+  nodes_cursor: string | null;
   session: SessionItem;
-  nodes: SessionNode[];
+  nodes: NodePreview[];
   active_path: SessionNode[];
   active_node_ids: string[];
   is_running: boolean;

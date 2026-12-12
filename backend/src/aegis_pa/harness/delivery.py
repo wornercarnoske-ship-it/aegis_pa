@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import socket
@@ -38,12 +39,20 @@ class TurnIdempotencyManager:
         *,
         session_id: str,
         message_id: str,
+        user_message: str | None = None,
+        parent_node_id: str | None = None,
         tenant: TenantContext | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Atomically claim `message_id`. Returns `(record_dict, is_duplicate)`."""
         ctx = tenant or get_tenant_context()
         pk = scoped_key(f"msg:{message_id}", ctx)
+        # Scheduling options may differ between the two APIs. Bind the key to
+        # the actual message and branch, without retaining a second plaintext copy.
+        digest = hashlib.sha256(json.dumps(
+            [session_id, parent_node_id, user_message], ensure_ascii=False, separators=(",", ":"),
+        ).encode()).hexdigest() if user_message is not None else None
         rec = TurnIdempotencyRecord(
+            request_hash=digest,
             id=pk,
             tenant_id=ctx.tenant_id,
             user_id=ctx.user_id,
@@ -61,6 +70,19 @@ class TurnIdempotencyManager:
                 existing = await sess.get(TurnIdempotencyRecord, pk)
                 if existing is None:
                     raise
+                if existing.session_id != session_id or (existing.request_hash and existing.request_hash != digest):
+                    raise ValueError("message_id 已用于另一条消息或会话分支，请使用新的 ID")
+                if existing.status == "NOT_ADMITTED":
+                    # Redis declined admission *before* publishing. Only one matching
+                    # retry can reacquire the key, even when clients retry together.
+                    owner = await sess.scalar(update(TurnIdempotencyRecord).where(
+                        TurnIdempotencyRecord.id == pk, TurnIdempotencyRecord.status == "NOT_ADMITTED",
+                        TurnIdempotencyRecord.tenant_id == ctx.tenant_id, TurnIdempotencyRecord.user_id == ctx.user_id,
+                    ).values(status="IN_PROGRESS", owner_host=socket.gethostname(), owner_pid=os.getpid(),
+                             response_json=None, updated_at=datetime.now(UTC)).returning(TurnIdempotencyRecord))
+                    if owner:
+                        return self._to_dict(owner), False
+                    await sess.refresh(existing)
                 return self._to_dict(existing), True
 
     async def heartbeat(self, record_id: str) -> None:
@@ -101,6 +123,7 @@ class TurnIdempotencyManager:
         *,
         message_id: str,
         error: str,
+        not_admitted: bool = False,
         tenant: TenantContext | None = None,
     ) -> dict[str, Any] | None:
         ctx = tenant or get_tenant_context()
@@ -109,7 +132,7 @@ class TurnIdempotencyManager:
             rec = await sess.get(TurnIdempotencyRecord, pk, with_for_update=True)
             if rec is None or rec.status != "IN_PROGRESS":
                 return None
-            rec.status = "FAILED"
+            rec.status = "NOT_ADMITTED" if not_admitted else "FAILED"
             rec.response_json = json.dumps({"error": error[:500]}, ensure_ascii=False)
             rec.updated_at = datetime.now(timezone.utc)
             await sess.flush()
@@ -189,6 +212,7 @@ class DeliveryOutboxManager:
                 "cost_budget_exceeded": "已达到费用上限，任务未完成。",
                 "step_budget_exceeded": "已达到执行步数上限，任务未完成。",
                 "truncated_tool_call_aborted": "工具参数被截断，任务未完成。",
+                "tool_error_limit": "连续三步工具调用失败，请检查连接器或输入参数。",
                 "grounding_failed": "未取得可核实的工具结果，任务未完成。",
             }.get(status, f"任务未完成（{status}）。")
         handoff = None

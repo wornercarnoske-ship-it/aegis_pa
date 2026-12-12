@@ -14,9 +14,10 @@ from sqlalchemy import desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import ActionExecutionRecord, SessionRecord, TaskSuspensionRecord
+from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord, SessionRecord, TaskSuspensionRecord
 from aegis_pa.harness.observability import METRIC_TOOL_CALLS_TOTAL
 from aegis_pa.harness.safety import TurnTaintState
+from aegis_pa.runtime.continuations import stage_continuation
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry
 from aegis_pa.tenancy import get_tenant_context
@@ -53,22 +54,9 @@ class HITLApprovalManager:
         self.owner_host = socket.gethostname()
         self.instance_id = instance_id or f"{self.owner_host}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
-    @staticmethod
-    async def _lock_session(sess: AsyncSession, session_id: Any) -> SessionRecord | None:
-        # All decision paths acquire the session before touching the action.
-        # SQLite ignores FOR UPDATE, so acquire its write lock at the same point.
-        ctx = get_tenant_context()
-        scope = (
-            SessionRecord.id == session_id, SessionRecord.tenant_id == ctx.tenant_id,
-            SessionRecord.user_id == ctx.user_id,
-        )
-        if sess.get_bind().dialect.name == "sqlite":
-            await sess.execute(update(SessionRecord).where(*scope).values(updated_at=SessionRecord.updated_at))
-        return await sess.scalar(select(SessionRecord).where(*scope).with_for_update())
-
     async def _lock_action_session(self, sess: AsyncSession, action_id: str) -> SessionRecord | None:
         ctx = get_tenant_context()
-        return await self._lock_session(sess, select(ActionExecutionRecord.session_id).where(
+        return await SessionTreeStore.lock_session(sess, select(ActionExecutionRecord.session_id).where(
             ActionExecutionRecord.action_id == action_id, ActionExecutionRecord.tenant_id == ctx.tenant_id,
             ActionExecutionRecord.user_id == ctx.user_id,
         ).scalar_subquery())
@@ -76,12 +64,12 @@ class HITLApprovalManager:
     async def cancel_task(self, session_id: str, summary: str) -> bool:
         ctx = get_tenant_context()
         async with self.db.session() as sess:
-            task = await self._lock_session(sess, session_id)
+            task = await SessionTreeStore.lock_session(sess, session_id)
             if task is None or task.session_kind != "task":
                 raise KeyError(session_id)
             if task.task_status == "CANCELLED":
                 return True
-            if task.task_status not in ("RUNNING", "QUEUED", "WAITING_USER", "WAITING_AUTH", "WAITING_APPROVAL"):
+            if task.task_status not in ("RUNNING", "QUEUED", "NEEDS_ATTENTION", "WAITING_USER", "WAITING_AUTH", "WAITING_APPROVAL"):
                 return False
             actions = (await sess.scalars(select(ActionExecutionRecord).where(
                 ActionExecutionRecord.tenant_id == ctx.tenant_id, ActionExecutionRecord.user_id == ctx.user_id,
@@ -99,6 +87,11 @@ class HITLApprovalManager:
                 TaskSuspensionRecord.tenant_id == ctx.tenant_id, TaskSuspensionRecord.user_id == ctx.user_id,
                 TaskSuspensionRecord.task_session_id == session_id, TaskSuspensionRecord.status == "SUSPENDED",
             ).values(status="CANCELLED"))
+            await sess.execute(update(RunExecutionRecord).where(
+                RunExecutionRecord.session_id == session_id,
+                RunExecutionRecord.tenant_id == ctx.tenant_id, RunExecutionRecord.user_id == ctx.user_id,
+                RunExecutionRecord.status.in_(("RESUME_PENDING", "DISPATCHING", "NEEDS_ATTENTION", "QUEUED", "PREPARING")),
+            ).values(status="CANCELLED", resume_json=None, next_dispatch_at=None, finished_at=datetime.now(timezone.utc)))
             task.task_status = "CANCELLED"
             task.result_summary = summary
             task.pending_question_json = None
@@ -150,7 +143,7 @@ class HITLApprovalManager:
 
         ctx = get_tenant_context()
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            task = await self._lock_session(sess, session_id)
+            task = await SessionTreeStore.lock_session(sess, session_id)
             if task is not None and task.task_status == "CANCELLED":
                 raise TaskCancelledError(session_id)
             existing = (
@@ -240,6 +233,7 @@ class HITLApprovalManager:
         action_id: str,
         *,
         edited_args: dict[str, Any] | None = None,
+        auto_resume: bool = False,
     ) -> dict[str, Any]:
         """Atomically claim PENDING_APPROVAL -> EXECUTING and execute idempotently."""
         now_utc = datetime.now(timezone.utc)
@@ -337,12 +331,12 @@ class HITLApprovalManager:
                 METRIC_TOOL_CALLS_TOTAL.labels(tool=tool_name, risk_level=risk_level, status="error").inc()
                 new_status, undo_ref = "FAILED", None
             # Keep EXECUTING on persistence failures after the external call.
-            return await self._finalize_action(action_id, new_status, result_payload, undo_ref)
+            return await self._finalize_action(action_id, new_status, result_payload, undo_ref, auto_resume=auto_resume)
         finally:
             hb_task.cancel()
             await asyncio.gather(hb_task, return_exceptions=True)
 
-    async def reject_action(self, action_id: str, reason: str = "用户拒绝执行") -> dict[str, Any]:
+    async def reject_action(self, action_id: str, reason: str = "用户拒绝执行", *, auto_resume: bool = False) -> dict[str, Any]:
         ctx = get_tenant_context()
         async with self.db.session() as sess:
             await self._lock_action_session(sess, action_id)
@@ -363,7 +357,7 @@ class HITLApprovalManager:
             rec = await sess.scalar(select(ActionExecutionRecord).where(*scope))
             if rec is None:
                 raise KeyError(f"Action not found: {action_id}")
-            return await self._record_decision(sess, rec, replay=changed.rowcount != 1)
+            return await self._record_decision(sess, rec, replay=changed.rowcount != 1, auto_resume=auto_resume)
 
     async def undo_action(self, action_id: str) -> dict[str, Any]:
         ctx = get_tenant_context()
@@ -447,6 +441,7 @@ class HITLApprovalManager:
         status: str,
         result_payload: dict[str, Any],
         undo_ref: dict[str, Any] | None,
+        *, auto_resume: bool = False,
     ) -> dict[str, Any]:
         async with self.db.session() as sess:
             await self._lock_action_session(sess, action_id)
@@ -461,10 +456,10 @@ class HITLApprovalManager:
                 rec.undo_ref_json = json.dumps(undo_ref, ensure_ascii=False, default=str)
             rec.updated_at = datetime.now(timezone.utc)
             await sess.flush()
-            return await self._record_decision(sess, rec, replay=False)
+            return await self._record_decision(sess, rec, replay=False, auto_resume=auto_resume)
 
     async def _record_decision(
-        self, sess: AsyncSession, rec: ActionExecutionRecord, *, replay: bool
+        self, sess: AsyncSession, rec: ActionExecutionRecord, *, replay: bool, auto_resume: bool = False
     ) -> dict[str, Any]:
         out = self._to_dict(rec)
         out["idempotent_replay"] = replay
@@ -480,6 +475,11 @@ class HITLApprovalManager:
                 ActionExecutionRecord.status.in_(("PENDING_APPROVAL", "EXECUTING")),
             )
         )
+        if auto_resume and not replay and out["pending_remaining"] == 0:
+            previous, _, step = rec.turn_id.rpartition("_s")
+            out["resume_run_id"] = await stage_continuation(
+                sess, session_id=rec.session_id, previous_run_id=previous if step.isdigit() else None,
+            )
         return out
 
     @staticmethod

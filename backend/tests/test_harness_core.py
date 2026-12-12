@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from pathlib import Path
 from typing import Any
@@ -177,6 +176,8 @@ async def test_session_tree_recursive_cte_and_zero_copy_branching(offline_env) -
 
     full = await tree.get_full_tree(sid)
     assert len(full["nodes"]) == 4
+    assert n3a["id"] in full["active_node_ids"] and n3b["id"] not in full["active_node_ids"]
+    assert [node["id"] for node in full["active_path"]] == [n1["id"], n2["id"], n3a["id"]]
 
 
 async def test_prefix_cache_5_turn_stability_and_observation_masking(offline_env) -> None:

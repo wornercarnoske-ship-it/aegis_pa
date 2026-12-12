@@ -645,6 +645,17 @@ class RedisControlPlane:
             return None
         return json.loads(raw)
 
+    async def cache_take(self, key: str) -> Any | None:
+        """Atomically consume short-lived single-use state on Redis or the local broker."""
+        full_key = f"pa:cache:{key}"
+        if self._client is not None and self._connected:
+            raw = await self._client.getdel(full_key)
+            return json.loads(raw) if raw is not None else None
+        hit = self._broker.cache.pop(full_key, None)
+        if hit is None or time.time() >= hit[0]:
+            return None
+        return json.loads(hit[1])
+
     async def cache_set(self, key: str, value: Any, ttl_seconds: int) -> None:
         full_key = f"pa:cache:{key}"
         raw = json.dumps(value, ensure_ascii=False, default=str)

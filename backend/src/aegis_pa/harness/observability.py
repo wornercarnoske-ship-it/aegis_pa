@@ -11,7 +11,7 @@ from typing import Any, Iterator
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 
 from aegis_pa.tenancy import ctx_device_id, ctx_tenant_id, ctx_user_id
 
@@ -19,6 +19,10 @@ ctx_session_id: ContextVar[str] = ContextVar("aegis_session_id", default="")
 ctx_run_id: ContextVar[str] = ContextVar("aegis_run_id", default="")
 
 # Prometheus metrics
+METRIC_DISPATCH_BACKLOG = Gauge("aegis_dispatch_backlog", "Unstarted dispatches in the database", ["status"])
+METRIC_DISPATCH_OLDEST = Gauge("aegis_dispatch_oldest_seconds", "Age of the oldest unstarted dispatch")
+METRIC_DISPATCH_ALERT = Gauge("aegis_dispatch_alert", "At least one owner has a backlog alert")
+METRIC_DISPATCH_FAILURES = Counter("aegis_dispatch_failures_total", "Failed continuation submissions", ["reason"])
 METRIC_RUNS_TOTAL = Counter(
     "aegis_runs_total",
     "Total agent runs",

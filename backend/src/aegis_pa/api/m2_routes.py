@@ -13,7 +13,7 @@ from sqlalchemy import delete, select
 from aegis_pa.api.auth import require_local_auth
 from aegis_pa.connectors.sandbox_seed import seed_local_sandbox_data
 from aegis_pa.db.models import LocalCalendarEventRecord, LocalEmailRecord, TrustedContactRecord
-from aegis_pa.tenancy import get_tenant_context, scoped_key, tenant_scope
+from aegis_pa.tenancy import get_tenant_context, scoped_key
 
 logger = logging.getLogger(__name__)
 
@@ -73,39 +73,32 @@ async def decide_approval(
             decision=body.decision,
             edited_args=body.edited_args,
             reason=body.reason,
-            auto_resume=False,
+            auto_resume=body.auto_resume,
+            defer_resume=state.runtime.task_broker is None,
         )
     except KeyError:
         raise HTTPException(status_code=404, detail="审批单不存在")
 
     updated = resolved["action"]
     is_replay = bool(resolved["idempotent_replay"])
-    session_id = updated["session_id"]
+    resume_id = resolved["resume_run_id"]
+    result = resolved["resumed_run"]
+    if resume_id and state.runtime.task_broker is None:
+        async def _bg_resume() -> None:
+            try:
+                await state.runtime.continuations.deliver(resume_id)
+            except Exception:
+                logger.exception("Auto-resume failed for %s", resume_id)
 
-    # Check if all pending W2 approvals in this turn are now resolved -> auto resume loop
-    resumed = False
-    if body.auto_resume and not is_replay and resolved["pending_remaining"] == 0:
-        resumed = True
-        ctx = get_tenant_context()
-        if state.settings.aegis_execution_mode == "distributed" and getattr(state, "task_broker", None) is not None:
-            await state.task_broker.enqueue(
-                job_type="resume_approvals",
-                session_id=session_id,
-                tenant=ctx,
-            )
-        else:
-            async def _bg_resume() -> None:
-                with tenant_scope(ctx):
-                    try:
-                        await state.runtime.resume_after_approvals(session_id)
-                    except Exception as exc:
-                        logger.exception("Auto-resume after approval failed: %s", exc)
+        task = asyncio.create_task(_bg_resume())
+        state.background_tasks.add(task)
+        task.add_done_callback(state.background_tasks.discard)
 
-            task = asyncio.create_task(_bg_resume())
-            state.background_tasks.add(task)
-            task.add_done_callback(state.background_tasks.discard)
-
-    return {"action": updated, "idempotent_replay": is_replay, "resumed": resumed}
+    pending = (result or {}).get("status") in ("resume_pending", "needs_attention")
+    return {
+        "action": updated, "idempotent_replay": is_replay, "resumed": bool(resume_id) and not pending,
+        "resume_run_id": resume_id, "resume_pending": pending,
+    }
 
 
 @m2_router.post("/approvals/{action_id}/undo", dependencies=[Depends(require_local_auth)])
@@ -165,13 +158,13 @@ async def google_oauth_callback(
         if orchestrator is not None and status.connected:
             granted = [k for k, v in (status.capabilities or {}).items() if v]
             if granted:
-                bg = asyncio.create_task(orchestrator.resume_suspended_by_auth(granted))
+                bg = asyncio.create_task(orchestrator.resume_suspended_by_auth(granted, tenant=status.owner))
                 request.app.state.background_tasks.add(bg)
                 bg.add_done_callback(request.app.state.background_tasks.discard)
         return RedirectResponse(url=f"/?google_oauth=connected&account={acct}")
     except Exception as exc:
-        logger.exception("Google OAuth callback error: %s", exc)
-        return RedirectResponse(url=f"/?google_oauth=error&msg={urllib.parse.quote(str(exc)[:180])}")
+        logger.warning("Google OAuth callback failed (%s)", type(exc).__name__)
+        return RedirectResponse(url="/?google_oauth=error&msg=authorization_failed")
 
 
 @m2_router.post("/connectors/google/disconnect", dependencies=[Depends(require_local_auth)])
