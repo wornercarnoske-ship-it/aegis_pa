@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import time
-from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Literal
 
@@ -17,6 +16,7 @@ from aegis_pa.harness.safety import (
 )
 from aegis_pa.llm.router import ToolCallItem
 from aegis_pa.runtime.context_projector import ContextProjector
+from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -104,20 +104,36 @@ class ToolRegistry:
     def __init__(self, projector: ContextProjector) -> None:
         self._specs: dict[str, ToolSpec] = {}
         self._projector = projector
-        self._write_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._write_locks = tuple(asyncio.Lock() for _ in range(256))
+        self._tenant_tools: dict[str, dict[str, ToolSpec]] = {}
+
+    def register_scoped(self, spec: ToolSpec) -> None:
+        self._tenant_tools.setdefault(get_tenant_context().namespace, {})[spec.name] = spec
+
+    def remove_scoped(self, names: list[str], namespace: str) -> None:
+        tools = self._tenant_tools.get(namespace, {})
+        for name in names:
+            tools.pop(name, None)
+        if not tools:
+            self._tenant_tools.pop(namespace, None)
+
+    def write_lock(self, spec: ToolSpec) -> asyncio.Lock:
+        key = (get_tenant_context().namespace, spec.category, spec.name)
+        return self._write_locks[hash(key) % len(self._write_locks)]
 
     def register(self, spec: ToolSpec) -> None:
         self._specs[spec.name] = spec
 
     def get_spec(self, name: str) -> ToolSpec | None:
-        return self._specs.get(name)
+        return self._tenant_tools.get(get_tenant_context().namespace, {}).get(name) or self._specs.get(name)
 
     def list_specs(self, *, granted_google_caps: dict[str, bool] | None = None, local_sandbox_enabled: bool = True) -> list[ToolSpec]:
         # Deterministic alphabetical order guarantees Prefix Cache byte stability.
         # Dynamic scope gating: hide Google-only tools when user declined that scope (unless local sandbox provides them).
         out: list[ToolSpec] = []
-        for k in sorted(self._specs.keys()):
-            spec = self._specs[k]
+        visible = self._specs | self._tenant_tools.get(get_tenant_context().namespace, {})
+        for k in sorted(visible):
+            spec = visible[k]
             if spec.required_google_capability and not local_sandbox_enabled:
                 if not (granted_google_caps or {}).get(spec.required_google_capability, False):
                     continue
@@ -171,7 +187,7 @@ class ToolRegistry:
                     PreparedCall(
                         index=idx,
                         tool_call=tc,
-                        spec=self._specs.get(tc.name),
+                        spec=self.get_spec(tc.name),
                         parsed_args={},
                         action_id=compute_action_id(session_id, turn_id, tc.name, {"raw": tc.arguments}),
                         blocked_reason=f"Invalid JSON arguments: {exc}. Please retry with valid JSON object.",
@@ -195,7 +211,7 @@ class ToolRegistry:
                 )
                 continue
 
-            spec = self._specs.get(tc.name)
+            spec = self.get_spec(tc.name)
             if spec is None:
                 prepared.append(
                     PreparedCall(
@@ -204,7 +220,7 @@ class ToolRegistry:
                         spec=None,
                         parsed_args=parsed,
                         action_id=action_id,
-                        blocked_reason=f"Unknown tool '{tc.name}'. Available tools: {', '.join(sorted(self._specs))}.",
+                        blocked_reason=f"Unknown tool '{tc.name}'. Available tools: {', '.join([s.name for s in self.list_specs()])}.",
                     )
                 )
                 continue
@@ -296,8 +312,7 @@ class ToolRegistry:
                     if spec.risk_level == "R0":
                         outcome = await spec.handler(item.parsed_args)
                     else:
-                        lock_key = f"{spec.category}:{spec.name}"
-                        async with self._write_locks[lock_key]:
+                        async with self.write_lock(spec):
                             outcome = await spec.handler(item.parsed_args)
             except Exception as exc:
                 # Error-as-data self-healing: never crash loop; give structured feedback

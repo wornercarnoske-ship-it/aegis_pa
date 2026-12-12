@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -24,7 +25,7 @@ def validate_tenant_identifier(value: str, *, field_name: str = "identifier", al
         if allow_empty:
             return ""
         raise ValueError(f"{field_name} cannot be empty")
-    if not _VALID_IDENT_RE.fullmatch(cleaned):
+    if cleaned in (".", "..") or not _VALID_IDENT_RE.fullmatch(cleaned):
         raise ValueError(f"Invalid {field_name}: '{cleaned[:32]}' (must match ^[A-Za-z0-9._:@-]{{1,64}}$)")
     return cleaned
 
@@ -56,7 +57,8 @@ class TenantContext:
 
     @property
     def namespace(self) -> str:
-        return f"{self.tenant_id}:{self.user_id}"
+        # Escape separators so different (tenant, user) tuples cannot alias one another.
+        return f"{self.tenant_id.replace(':', '%3A')}:{self.user_id.replace(':', '%3A')}"
 
     @property
     def priority_weight(self) -> int:
@@ -84,12 +86,13 @@ def get_tenant_context() -> TenantContext:
     )
 
 
-def scoped_key(base_key: str, ctx: TenantContext | None = None) -> str:
-    """Namespace primary keys by tenant/user while keeping default/default 100% backward compatible."""
+def scoped_key(base_key: str, ctx: TenantContext | None = None, *, limit: int = 256) -> str:
+    """Preserve default IDs and bound the encoded key for its database column."""
     effective = ctx or get_tenant_context()
-    if effective.is_default:
-        return base_key
-    return f"{effective.tenant_id}:{effective.user_id}:{base_key}"
+    raw = base_key if effective.is_default else f"{effective.namespace}:{base_key}"
+    if len(raw) <= limit:
+        return raw
+    return "sha_" + hashlib.sha256(raw.encode()).hexdigest()[:limit - 4]
 
 
 @contextmanager

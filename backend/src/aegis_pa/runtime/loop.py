@@ -13,11 +13,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from aegis_pa.config import Settings
-from aegis_pa.db.models import RunExecutionRecord
-from aegis_pa.harness.hitl import HITLApprovalManager
+from aegis_pa.db.models import RunExecutionRecord, SessionRecord
+from aegis_pa.harness.handoff import LastMileHandoffBuilder
+from aegis_pa.infra.worker_pool import DistributedTaskBroker
+from aegis_pa.harness.delivery import DeliveryOutboxManager
+from aegis_pa.harness.hitl import HITLApprovalManager, TaskCancelledError
 from aegis_pa.harness.observability import (
     METRIC_RUNS_TOTAL,
     ctx_run_id,
@@ -25,7 +28,7 @@ from aegis_pa.harness.observability import (
     current_trace_id,
     traced_span,
 )
-from aegis_pa.harness.safety import TurnTaintState, redact_sensitive_text
+from aegis_pa.harness.safety import TurnTaintState
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.runtime.capabilities import CapabilityRegistry
@@ -38,15 +41,20 @@ from aegis_pa.runtime.hooks import (
     ToolExecContext,
     create_default_hook_registry,
 )
+from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import FinalizedToolResult, PreparedCall, ToolRegistry
 from aegis_pa.security.google_oauth import GoogleOAuthManager
-from aegis_pa.tenancy import get_tenant_context, scoped_key
+from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
 
 _REFUSAL_CUE_RE = re.compile(r"(?:抱歉|无法|不能|不支持|严禁|禁止|红线|W3|未接入|无法为您)")
 _FABRICATED_DATA_RE = re.compile(r"(?:\|\s*:?---|\¥\s*\d+|\d+\s*(?:元|CNY|USD|°C|℃|分)|评分\s*\d)")
+_MEMORY_LOOKUP_RE = re.compile(
+    r"memory_search|(?:查|搜|检索|回查|回忆).{0,12}(?:长期)?记忆|(?:从|在)(?:我的)?(?:长期)?记忆(?:里|中).{0,8}(?:查|搜|找)",
+    re.IGNORECASE,
+)
 _TOOL_GROUNDING_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("hotel_search", re.compile(r"(?:查|搜|找|检索|比价|推荐).{0,24}(?:酒店|宾馆|住宿)")),
     ("stock_quote", re.compile(r"(?:查|看|最新).{0,16}(?:股价|股票|行情)")),
@@ -65,6 +73,9 @@ def _detect_missing_required_tool(
     """Detect when the LLM fabricated live external data (prices/tables/quotes) while skipping an available lookup tool."""
     if not user_prompt or not assistant_text:
         return None
+    # A claim that the user never shared a fact needs a lookup too.
+    if "memory_search" in available_tool_names and _MEMORY_LOOKUP_RE.search(user_prompt):
+        return "memory_search"
     if _REFUSAL_CUE_RE.search(assistant_text):
         return None
     if not _FABRICATED_DATA_RE.search(assistant_text):
@@ -82,6 +93,7 @@ class ActiveRunController:
     steering_queue: asyncio.Queue[str] = field(default_factory=asyncio.Queue)
     followup_queue: asyncio.Queue[str] = field(default_factory=asyncio.Queue)
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
+    budget: asyncio.Timeout | None = None
     started_at: float = field(default_factory=time.time)
 
 
@@ -107,6 +119,8 @@ class AgentRuntime:
         hooks: HookRegistry | None = None,
         compactor: StructuredCompactor | None = None,
         capability_registry: CapabilityRegistry | None = None,
+        delivery_outbox: DeliveryOutboxManager | None = None,
+        task_broker: DistributedTaskBroker | None = None,
         instance_id: str | None = None,
     ) -> None:
         self.settings = settings
@@ -120,6 +134,8 @@ class AgentRuntime:
         self.hooks = hooks or create_default_hook_registry()
         self.compactor = compactor or StructuredCompactor(tree_store=tree_store, llm_router=llm_router)
         self.capability_registry = capability_registry
+        self.delivery_outbox = delivery_outbox or DeliveryOutboxManager(tree_store.db, redis_cp)
+        self.task_broker = task_broker
         self.owner_host = socket.gethostname()
         self.instance_id = instance_id or f"{self.owner_host}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self._active_runs: dict[str, ActiveRunController] = {}
@@ -200,6 +216,23 @@ class AgentRuntime:
             return True, str(remote.get("run_id") or "")
         return False, None
 
+    async def dispatch_turn(
+        self, *, session_id: str, user_message: str | None, model_override: str | None = None,
+        deadline_ms: int | None = None, plan: ExecutionPlan | None = None,
+        run_id: str | None = None, suspension_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        payload = {
+            "user_message": user_message, "model_override": model_override, "deadline_ms": deadline_ms,
+            "preflight_plan": plan.to_dict() if plan else None, "suspension_ids": suspension_ids or [],
+        }
+        if self.task_broker is None:
+            return await self.run_turn(session_id=session_id, run_id=run_id, **payload)
+        job = await self.task_broker.enqueue(
+            job_type="resume_approvals" if user_message is None else "run_turn",
+            session_id=session_id, job_id=run_id, payload=payload,
+        )
+        return {"status": "run_queued", "session_id": session_id, "job_id": job.job_id, "run_id": job.job_id}
+
     async def run_turn(
         self,
         *,
@@ -209,16 +242,20 @@ class AgentRuntime:
         model_override: str | None = None,
         deadline_ms: int | None = None,
         selected_domains: list[str] | None = None,
-        preflight_plan: dict[str, Any] | None = None,
+        preflight_plan: ExecutionPlan | dict[str, Any] | None = None,
+        run_id: str | None = None,
+        suspension_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Run (or resume after HITL approvals) a Double-Loop agent turn protected by per-session Lane Lock."""
-        run_id = f"run_{uuid.uuid4().hex[:10]}"
+        run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
         tok_sess = ctx_session_id.set(session_id)
         tok_run = ctx_run_id.set(run_id)
         controller = ActiveRunController(run_id=run_id, session_id=session_id)
 
+        limit_ms = deadline_ms if deadline_ms is not None else self.settings.harness_default_deadline_ms
+        budget = controller.budget = asyncio.timeout(max(limit_ms, 0) / 1000)
         try:
-            async with self.redis_cp.lane_lock(session_id):
+            async with self.redis_cp.lane_lock(session_id), budget:
                 self._active_runs[session_id] = controller
                 with traced_span("agent.run_turn", {"session.id": session_id, "run.id": run_id}):
                     return await self._execute_double_loop(
@@ -226,22 +263,39 @@ class AgentRuntime:
                         initial_message=user_message,
                         explicit_parent_id=parent_node_id,
                         model_override=model_override,
-                        deadline_ms=deadline_ms or self.settings.harness_default_deadline_ms,
+                        deadline_ms=limit_ms,
                         selected_domains=selected_domains,
                         preflight_plan=preflight_plan,
+                        suspension_ids=suspension_ids or [],
                     )
+        except TimeoutError:
+            if not budget.expired():
+                raise
+            result = {"status": "deadline_exceeded", "run_id": run_id, "session_id": session_id}
+            task = await self.tree_store.get_session(session_id)
+            if task and task["session_kind"] == "task":
+                nodes = await self.tree_store.get_branch_path(session_id)
+                completed = [n["tool_name"] for n in nodes if n["node_type"] == "tool_result" and n.get("tool_name")]
+                result["summary"] = (
+                    f"任务超过 {limit_ms / 1000:.1f} 秒预算，已停止执行。"
+                    f"已完成步骤：{', '.join(completed) or '初始化阶段'}。请在任务会话中查看记录。"
+                )
+                await self.delivery_outbox.finish_task(self.tree_store, task, result)
+            await self.redis_cp.publish_event(session_id, "run_done", result)
+            return result
         finally:
-            self._active_runs.pop(session_id, None)
+            if self._active_runs.get(session_id) is controller:
+                self._active_runs.pop(session_id, None)
             ctx_session_id.reset(tok_sess)
             ctx_run_id.reset(tok_run)
 
     async def resume_after_approvals(self, session_id: str) -> dict[str, Any]:
         """Resume the loop cleanly after all pending W2 HITL approvals for the turn are resolved."""
-        return await self.run_turn(session_id=session_id, user_message=None)
+        return await self.dispatch_turn(session_id=session_id, user_message=None)
 
     async def resume_interrupted_run(self, session_id: str) -> dict[str, Any]:
         """Resume an interrupted session cleanly from its repaired checkpoint head node."""
-        return await self.run_turn(session_id=session_id, user_message=None)
+        return await self.dispatch_turn(session_id=session_id, user_message=None)
 
     async def resolve_approval(
         self,
@@ -265,71 +319,29 @@ class AgentRuntime:
             raise KeyError(f"Action not found: {action_id}")
 
         session_id = existing["session_id"]
-        turn_id = existing["turn_id"]
-        tool_call_id = existing.get("tool_call_id") or ""
-        tool_name = existing["tool_name"]
-
         if decision == "approve":
             updated = await self.hitl_manager.approve_and_execute(action_id, edited_args=edited_args)
-            is_replay = bool(updated.get("idempotent_replay"))
-            res_obj = updated.get("result") or {}
-            tool_text = str(res_obj.get("content") or "已执行完成。")
-            tool_details = res_obj.get("details") or {}
         elif decision == "reject":
-            reject_reason = reason or "用户拒绝执行"
-            updated = await self.hitl_manager.reject_action(action_id, reason=reject_reason)
-            is_replay = existing["status"] != "PENDING_APPROVAL"
-            tool_text = (
-                f"用户已拒绝执行操作 {tool_name}（原因：{reject_reason}）。"
-                "请向用户确认已取消，不要再重复发起。"
-            )
-            tool_details = {"rejected": True, "reason": reject_reason}
+            updated = await self.hitl_manager.reject_action(action_id, reason=reason or "用户拒绝执行")
         else:
             raise ValueError(f"Unsupported HITL decision: {decision}")
-
-        # Idempotently append tool_result node once for the winning transition (SDK & Web parity)
-        tool_result_node: dict[str, Any] | None = None
-        if not is_replay and tool_call_id:
-            branch_path = await self.tree_store.get_branch_path(session_id)
-            already_written = any(
-                n.get("role") == "tool" and n.get("tool_call_id") == tool_call_id
-                for n in branch_path
+        is_replay = bool(updated.get("idempotent_replay"))
+        pending_remaining = updated.pop("pending_remaining")
+        tool_result_node = updated.pop("tool_result_node")
+        if tool_result_node is not None:
+            if not self.tree_store.stateless_mode:
+                self.tree_store._append_jsonl(tool_result_node)
+            await self.redis_cp.publish_event(
+                session_id,
+                "node_created",
+                {"action_id": action_id, "node": tool_result_node},
             )
-            if not already_written:
-                sess_meta = await self.tree_store.get_session(session_id)
-                if sess_meta:
-                    tool_result_node = await self.tree_store.append_node(
-                        session_id=session_id,
-                        parent_id=sess_meta.get("active_head_id"),
-                        node_type="tool_result",
-                        role="tool",
-                        content=tool_text,
-                        tool_call_id=tool_call_id,
-                        tool_name=tool_name,
-                        details=tool_details,
-                        provenance="harness_hitl",
-                        tainted=bool(updated.get("tainted")),
-                        meta={"action_id": action_id, "hitl_decision": decision},
-                        advance_head=True,
-                    )
-                    await self.redis_cp.publish_event(
-                        session_id,
-                        "node_created",
-                        {"action_id": action_id, "node": tool_result_node},
-                    )
 
         await self.redis_cp.publish_event(
             session_id,
             "approval_resolved",
             {"action": updated, "decision": decision, "idempotent_replay": is_replay},
         )
-
-        still_pending = [
-            a
-            for a in await self.hitl_manager.list_actions(session_id=session_id, status="PENDING_APPROVAL")
-            if a["turn_id"] == turn_id
-        ]
-        pending_remaining = len(still_pending)
 
         resumed_run: dict[str, Any] | None = None
         if auto_resume and not is_replay and pending_remaining == 0:
@@ -378,6 +390,8 @@ class AgentRuntime:
                     )
                     sess.add(rec)
                 else:
+                    if rec.status != "RUNNING" or rec.owner_instance_id != self.instance_id:
+                        return
                     rec.status = status
                     rec.step = step
                     rec.head_node_id = head_node_id
@@ -390,10 +404,68 @@ class AgentRuntime:
                     if finished:
                         rec.finished_at = now_utc
                 await sess.flush()
-        except Exception as exc:
-            logger.debug("Run checkpoint write skipped: %s", exc)
+        except Exception:
+            logger.exception("Cannot persist run checkpoint %s", run_id)
+            raise
+
+    async def fail_reservation(self, session_id: str, run_id: str, status: str) -> None:
+        ctx = get_tenant_context()
+        async with self.tree_store.db.session() as sess:
+            result = await sess.execute(update(RunExecutionRecord).where(
+                RunExecutionRecord.run_id == run_id, RunExecutionRecord.session_id == session_id,
+                RunExecutionRecord.tenant_id == ctx.tenant_id, RunExecutionRecord.user_id == ctx.user_id,
+                RunExecutionRecord.status.in_(("PREPARING", "QUEUED")),
+            ).values(status=status.upper(), finished_at=datetime.now(timezone.utc)))
+        if result.rowcount:
+            task = await self.tree_store.get_session(session_id)
+            if task and task["session_kind"] == "task":
+                await self.delivery_outbox.finish_task(
+                    self.tree_store, task, {"status": status, "run_id": run_id},
+                )
+
+    async def _claim_run(
+        self, run_id: str, session_id: str, head_id: str | None, plan: dict[str, Any] | None,
+    ) -> str | None:
+        """Consume a reservation once, even on Redis redelivery after a lost ACK."""
+        ctx = get_tenant_context()
+        async with self.tree_store.db.session() as sess:
+            session = await sess.scalar(select(SessionRecord).where(
+                SessionRecord.id == session_id, SessionRecord.tenant_id == ctx.tenant_id,
+                SessionRecord.user_id == ctx.user_id,
+            ).with_for_update())
+            if session is None:
+                raise KeyError(session_id)
+            rec = await sess.get(RunExecutionRecord, run_id, with_for_update=True)
+            if rec is not None:
+                if rec.session_id != session_id or rec.tenant_id != ctx.tenant_id or rec.user_id != ctx.user_id:
+                    raise ValueError("Conflicting run identity")
+                if rec.status not in ("PREPARING", "QUEUED"):
+                    return rec.status.lower()
+            if session.task_status == "CANCELLED":
+                if rec:
+                    rec.status = "CANCELLED"
+                    rec.finished_at = datetime.now(timezone.utc)
+                return "cancelled"
+            if rec is None:
+                rec = RunExecutionRecord(
+                    run_id=run_id, session_id=session_id, tenant_id=ctx.tenant_id, user_id=ctx.user_id,
+                    device_id=ctx.device_id, plan_json=json.dumps(plan, ensure_ascii=False) if plan else None,
+                )
+                sess.add(rec)
+            rec.status = "RUNNING"
+            rec.head_node_id = head_id
+            rec.owner_host = self.owner_host
+            rec.pid = os.getpid()
+            rec.owner_instance_id = self.instance_id
+            rec.heartbeat_at = datetime.now(timezone.utc)
+            if session.session_kind == "task":
+                session.task_status = "RUNNING"
+                session.task_run_id = run_id
+        return None
 
     async def _resolve_tools_schema(self, selected_domains: list[str] | None = None) -> list[dict[str, Any]]:
+        if selected_domains == []:
+            return []
         granted_caps: dict[str, bool] | None = None
         if self.google_oauth is not None:
             st = await self.google_oauth.get_status()
@@ -416,10 +488,11 @@ class AgentRuntime:
         controller: ActiveRunController,
         initial_message: str | None,
         explicit_parent_id: str | None,
+        suspension_ids: list[str],
         model_override: str | None,
         deadline_ms: int,
         selected_domains: list[str] | None = None,
-        preflight_plan: dict[str, Any] | None = None,
+        preflight_plan: ExecutionPlan | dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         session_id = controller.session_id
         run_id = controller.run_id
@@ -430,8 +503,25 @@ class AgentRuntime:
         if session_meta is None:
             raise KeyError(f"Session not found: {session_id}")
 
+        if initial_message is None and not preflight_plan:
+            async with self.tree_store.db.session() as sess:
+                previous = await sess.scalar(select(RunExecutionRecord).where(
+                    RunExecutionRecord.session_id == session_id,
+                ).order_by(RunExecutionRecord.started_at.desc()).limit(1))
+                if previous and previous.status == "AWAITING_APPROVAL" and previous.plan_json:
+                    preflight_plan = json.loads(previous.plan_json)
+        if isinstance(preflight_plan, ExecutionPlan):
+            preflight_plan = preflight_plan.to_dict()
+        task_plan = ExecutionPlan.from_dict(preflight_plan) if preflight_plan and "route" in preflight_plan else None
+        if task_plan:
+            selected_domains = task_plan.selected_domains
+        is_task = session_meta.get("session_kind") == "task" and session_meta.get("parent_session_id")
         effective_model = model_override or session_meta.get("model_override")
         current_head = explicit_parent_id if explicit_parent_id is not None else session_meta.get("active_head_id")
+
+        prior = await self._claim_run(run_id, session_id, current_head, preflight_plan)
+        if prior:
+            return {"session_id": session_id, "run_id": run_id, "status": prior, "idempotent_replay": True}
 
         # Auto-title new session from first user message
         if initial_message and not current_head and session_meta.get("title") in ("新对话", "New Session", ""):
@@ -451,14 +541,12 @@ class AgentRuntime:
             },
         )
 
-        await self._checkpoint_run(
-            run_id=run_id,
-            session_id=session_id,
-            status="RUNNING",
-            step=0,
-            head_node_id=current_head,
-        )
         await self.redis_cp.register_active_run(session_id, run_id, self.instance_id, ttl_seconds=30)
+        if is_task:
+            await self.redis_cp.publish_event(
+                session_meta["parent_session_id"], "task_session_started",
+                {"task_session_id": session_id, "run_id": run_id},
+            )
 
         # Apply any pre-queued remote control signals + subscribe live for cross-pod steer/followup/cancel
         async def _apply_signal(sig_type: str, sig_payload: dict[str, Any]) -> None:
@@ -469,20 +557,24 @@ class AgentRuntime:
             elif sig_type == "followup" and sig_payload.get("content"):
                 await controller.followup_queue.put(str(sig_payload["content"]))
 
-        for sig_type, sig_payload in await self.redis_cp.drain_control_signals(session_id):
-            await _apply_signal(sig_type, sig_payload)
-
         async def _control_listener() -> None:
             try:
                 async with self.redis_cp.subscribe_control_signals(session_id) as cq:
+                    # Subscribe before the first drain. Pub/Sub only wakes the
+                    # consumer, the durable queue is consumed exactly once.
                     while True:
-                        sig_type, sig_payload = await cq.get()
-                        await _apply_signal(sig_type, sig_payload)
+                        for sig_type, sig_payload in await self.redis_cp.drain_control_signals(session_id):
+                            await _apply_signal(sig_type, sig_payload)
+                        controls_ready.set()
+                        await cq.get()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 logger.debug("Control listener stopped: %s", exc)
+            finally:
+                controls_ready.set()
 
+        controls_ready = asyncio.Event()
         ctrl_task = asyncio.create_task(_control_listener())
 
         # Renew run lease heartbeat every 2.0s in DB + Redis so peer instances never interrupt live turns
@@ -505,23 +597,26 @@ class AgentRuntime:
                             .values(heartbeat_at=datetime.now(timezone.utc))
                         )
                 except Exception:
-                    return
+                    logger.warning("Could not renew lease for %s", run_id)
 
         hb_task = asyncio.create_task(_run_heartbeat())
 
         # Outer loop: process initial message (or None when resuming after HITL) + follow-ups
         outer_queue: list[str | None] = [initial_message]
         last_assistant_node: dict[str, Any] | None = None
+        handoff = None
         pending_approvals_out: list[dict[str, Any]] = []
         total_prompt_tokens = 0
         total_completion_tokens = 0
         total_cached_tokens = 0
         total_cost_usd = 0.0
         final_status = "completed"
+        step = 0
         last_evidence: dict[str, Any] = {"status": "skipped"}
         taint_state = TurnTaintState()
 
         try:
+            await controls_ready.wait()
             while outer_queue:
                 pending_outer_msg = outer_queue.pop(0)
                 if pending_outer_msg is not None:
@@ -552,8 +647,10 @@ class AgentRuntime:
                 consecutive_tool_errors = 0
                 truncation_retries = 0
                 grounding_retries = 0
+                successful_tools: set[str] = set()
+                lookup_retry: str | None = None
                 evidence_snippets: list[str] = []
-                active_domains: list[str] | None = list(selected_domains) if selected_domains else None
+                active_domains: list[str] | None = list(selected_domains) if selected_domains is not None else None
                 reroute_count = 0
                 tools_schema = await self._resolve_tools_schema(selected_domains=active_domains)
 
@@ -594,18 +691,9 @@ class AgentRuntime:
                         )
                         break
 
-                    # Project 5-segment context from current branch head (preload stateless profile if configured)
-                    branch_path = await self.tree_store.get_branch_path(session_id, current_head)
-                    if getattr(self.projector, "artifact_store", None) is not None:
-                        await self.projector.preload_profile(session_id)
-                    messages, proj_stats = self.projector.project(
-                        session_id=session_id,
-                        branch_nodes=branch_path,
-                        tools_schema=tools_schema,
-                        tainted=taint_state.tainted,
-                    )
+                    dynamic_plan = ""
                     # Inject preflight capability contract into dynamic Segment-5 tail ONLY (preserves KV Prefix Cache)
-                    if preflight_plan and messages:
+                    if preflight_plan:
                         blocked_list = preflight_plan.get("blocked_subtasks") or []
                         resolved_ent = preflight_plan.get("resolved_entity")
                         note_parts: list[str] = []
@@ -619,14 +707,19 @@ class AgentRuntime:
                                 f"边界约束：以下子目标属于不可执行边界 [{blk_codes}]，严禁越界执行，请优先完成其余可执行子目标。"
                             )
                         if note_parts:
-                            messages = list(messages)
-                            messages.append(
-                                {
-                                    "role": "system",
-                                    "content": "[Dynamic Capability Plan]\n" + "\n".join(note_parts),
-                                }
-                            )
+                            dynamic_plan = "[Dynamic Capability Plan]\n" + "\n".join(note_parts) + "\n"
 
+                    # Project 5-segment context from current branch head (preload stateless profile if configured)
+                    branch_path = await self.tree_store.get_branch_path(session_id, current_head)
+                    if step == 1 and getattr(self.projector, "artifact_store", None) is not None:
+                        await self.projector.preload_profile(session_id)
+                    messages, proj_stats = self.projector.project(
+                        session_id=session_id,
+                        branch_nodes=branch_path,
+                        tools_schema=tools_schema,
+                        dynamic_plan=dynamic_plan,
+                        tainted=taint_state.tainted,
+                    )
                     await self.redis_cp.publish_event(
                         session_id,
                         "context_projected",
@@ -654,11 +747,24 @@ class AgentRuntime:
                                 session_id=session_id,
                                 branch_nodes=branch_path,
                                 tools_schema=tools_schema,
+                                dynamic_plan=dynamic_plan,
                                 tainted=taint_state.tainted,
                             )
 
-                    # Stream LLM response
-                    async def _on_tok(delta: str) -> None:
+                    # Do not show tentative answers in the workbench until the lookup guard
+                    # has accepted them. The persisted assistant node delivers the verified text.
+                    prompt = pending_outer_msg or ""
+                    offered = {tool["function"]["name"] for tool in tools_schema}
+                    needs_lookup = bool(
+                        ("memory_search" in offered - successful_tools and _MEMORY_LOOKUP_RE.search(prompt))
+                        or (not evidence_snippets and any(
+                            name in offered and pattern.search(prompt) for name, pattern in _TOOL_GROUNDING_RULES
+                        ))
+                    )
+
+                    async def _on_tok(delta: str, *, hold: bool = needs_lookup) -> None:
+                        if hold:
+                            return
                         await self.redis_cp.publish_event(
                             session_id,
                             "token_delta",
@@ -674,7 +780,10 @@ class AgentRuntime:
 
                     llm_resp = await self.llm_router.stream_chat(
                         messages=messages,
-                        tools=tools_schema,
+                        tools=(
+                            [tool for tool in tools_schema if tool["function"]["name"] == lookup_retry]
+                            if lookup_retry else tools_schema
+                        ),
                         session_id=session_id,
                         run_id=run_id,
                         tier="main",
@@ -902,6 +1011,9 @@ class AgentRuntime:
                             for fres in finalized:
                                 if fres.ok:
                                     all_failed = False
+                                    successful_tools.add(fres.tool_name)
+                                    if fres.tool_name == lookup_retry:
+                                        lookup_retry = None
                                     evidence_snippets.append(f"[{fres.tool_name}] {fres.content[:600]}")
                                 # Controlled capability handoff / reroute (bounded to max 2 hops to prevent ping-pong)
                                 reroute_domain = str((fres.details or {}).get("reroute_to_domain") or "").strip()
@@ -947,7 +1059,7 @@ class AgentRuntime:
                                     provenance=fres.provenance,
                                     tainted=fres.tainted,
                                     turn_index=step,
-                                    meta={"latency_ms": fres.latency_ms, "spill_path": fres.spill_path, "action_id": fres.action_id},
+                                    meta={"ok": fres.ok, "latency_ms": fres.latency_ms, "spill_path": fres.spill_path, "action_id": fres.action_id},
                                     advance_head=True,
                                 )
                                 current_head = tr_node["id"]
@@ -1065,19 +1177,20 @@ class AgentRuntime:
                     # Zero-Tool Hallucination Guard (bounded to max 1 automatic correction per turn):
                     # If the user asked for live external data and the model fabricated prices/tables
                     # without calling an available lookup tool, reject the ungrounded draft and require tool lookup.
-                    if not evidence_snippets and grounding_retries == 0 and pending_outer_msg:
-                        avail_names = {
-                            str((t.get("function") or {}).get("name") or "")
-                            for t in tools_schema
-                            if isinstance(t, dict)
-                        }
+                    if needs_lookup:
                         missing_tool = _detect_missing_required_tool(
-                            user_prompt=pending_outer_msg,
+                            user_prompt=prompt,
                             assistant_text=llm_resp.content,
-                            available_tool_names=avail_names,
+                            available_tool_names=offered - successful_tools,
                         )
                         if missing_tool is not None:
+                            if grounding_retries:
+                                final_status = "grounding_failed"
+                                break
                             grounding_retries += 1
+                            # Retry with the required read-only tool; avoid an unrelated lookup
+                            # satisfying the guard.
+                            lookup_retry = missing_tool
                             await self.redis_cp.publish_event(
                                 session_id,
                                 "harness_guard",
@@ -1086,7 +1199,7 @@ class AgentRuntime:
                                     "guard": "tool_required_grounding",
                                     "step": step,
                                     "required_tool": missing_tool,
-                                    "message": f"检测到未调用 `{missing_tool}` 直接生成外部实时数据，已拦截并要求先调工具核验。",
+                                    "message": f"正在通过 `{missing_tool}` 核对回答内容。",
                                 },
                             )
                             rec_node = await self.tree_store.append_node(
@@ -1095,10 +1208,8 @@ class AgentRuntime:
                                 node_type="user",
                                 role="user",
                                 content=(
-                                    f"[Harness Tool-Required Guard] You answered with live external figures/tables "
-                                    f"without calling `{missing_tool}`. Never fabricate live prices, hotel tables, "
-                                    f"weather numbers, or quotes from memory. Call `{missing_tool}` now and answer "
-                                    f"strictly from the returned tool result."
+                                    f"[Harness Tool-Required Guard] 请先调用 {missing_tool} 检索，再根据本次工具结果作答。"
+                                    "个人记忆检索应使用精简关键词。查询失败时请明确说明，不能声称已查到或未找到记录。"
                                 ),
                                 provenance="harness_recovery",
                                 turn_index=step,
@@ -1164,7 +1275,15 @@ class AgentRuntime:
                             {"run_id": run_id, "step": step, "evidence": last_evidence},
                         )
 
+                    if not is_task and task_plan and not handoff and clean_text.strip():
+                        handoff = LastMileHandoffBuilder.build(
+                            plan=task_plan, user_message=initial_message or "",
+                            completed_summary=clean_text, suspension_ids=suspension_ids,
+                        )
+                        if handoff and "能力边界与最后一公里交接" not in clean_text:
+                            clean_text = f"{clean_text}\n{LastMileHandoffBuilder.render_markdown(handoff)}".strip()
                     last_assistant_node = await self.tree_store.append_node(
+                        details={"handoff": handoff} if handoff else None,
                         session_id=session_id,
                         parent_id=current_head,
                         node_type="assistant",
@@ -1201,8 +1320,11 @@ class AgentRuntime:
                         continue
                     break
 
-                # Outer Loop: check Follow-up queue (pause outer loop if suspended awaiting HITL approval)
-                if controller.cancel_event.is_set() or final_status == "awaiting_approval":
+                else:
+                    final_status = "step_budget_exceeded"
+
+                # Never dispatch follow-ups after an interrupted or suspended run.
+                if controller.cancel_event.is_set() or final_status != "completed":
                     break
                 if not controller.followup_queue.empty():
                     next_msg = controller.followup_queue.get_nowait()
@@ -1213,16 +1335,21 @@ class AgentRuntime:
                         {"run_id": run_id, "content": next_msg},
                     )
 
-            final_cp_status = (
-                "AWAITING_APPROVAL"
-                if final_status == "awaiting_approval"
-                else ("CANCELLED" if final_status == "cancelled" else "COMPLETED")
-            )
+            if final_status == "completed" and not (last_assistant_node or {}).get("content", "").strip():
+                final_status = "empty_response"
+            final_cp_status = {
+                "completed": "COMPLETED",
+                "awaiting_approval": "AWAITING_APPROVAL",
+                "cancelled": "CANCELLED",
+                "deadline_exceeded": "TIMED_OUT",
+                "timed_out": "TIMED_OUT",
+            }.get(final_status, "FAILED")
             await self._checkpoint_run(
                 run_id=run_id,
                 session_id=session_id,
                 status=final_cp_status,
-                step=0,
+                error_text=final_status if final_cp_status in ("FAILED", "TIMED_OUT") else "",
+                step=step,
                 head_node_id=current_head,
                 finished=True,
             )
@@ -1239,6 +1366,7 @@ class AgentRuntime:
                 "status": final_status,
                 "head_node_id": current_head,
                 "assistant_node": last_assistant_node,
+                "handoff": handoff,
                 "pending_approvals": pending_approvals_out,
                 "taint": taint_state.to_dict(),
                 "evidence": last_evidence,
@@ -1249,9 +1377,26 @@ class AgentRuntime:
                     "cost_usd": round(total_cost_usd, 6),
                 },
             }
+            if is_task:
+                await self.delivery_outbox.finish_task(self.tree_store, session_meta, summary, plan=task_plan)
             await self.redis_cp.publish_event(session_id, "run_done", summary)
             return summary
 
+        except TaskCancelledError:
+            await self._checkpoint_run(
+                run_id=run_id, session_id=session_id, status="CANCELLED", step=step,
+                head_node_id=current_head, finished=True,
+            )
+            result = {"status": "cancelled", "run_id": run_id, "session_id": session_id}
+            await self.redis_cp.publish_event(session_id, "run_done", result)
+            return result
+        except asyncio.CancelledError:
+            await self._checkpoint_run(
+                run_id=run_id, session_id=session_id,
+                status="TIMED_OUT" if controller.budget and controller.budget.expired() else "CANCELLED", step=step,
+                head_node_id=current_head, finished=True,
+            )
+            raise
         except Exception as exc:
             logger.exception("Agent run failed: %s", exc)
             await self._checkpoint_run(
@@ -1264,6 +1409,10 @@ class AgentRuntime:
                 finished=True,
             )
 
+            if is_task:
+                await self.delivery_outbox.finish_task(
+                    self.tree_store, session_meta, {"status": "failed", "run_id": run_id},
+                )
             METRIC_RUNS_TOTAL.labels(
                 status="error",
                 model=effective_model or self.settings.model_main_name,

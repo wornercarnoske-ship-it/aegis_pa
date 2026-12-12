@@ -17,7 +17,7 @@ Examples:
     # Enterprise multi-tenant RLS/Redis/Gateway/Sandbox + 200-session chaos stress (0 LLM cost)
     PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile enterprise
 
-    # ALL offline tests centrally (D1-D8 + 200-session stress + 55 non-live pytest)
+    # ALL offline tests centrally (D1-D8 + 200-session stress + non-live pytest)
     PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile offline-all
 
     # Centralized 24-case REAL LLM live benchmark (switch --model to compare Qwen vs DeepSeek)
@@ -33,6 +33,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -48,7 +49,8 @@ for p in (str(REPO_ROOT), str(BACKEND_SRC)):
         sys.path.insert(0, p)
 
 from evals.build_extended_datasets import CATALOG_PATH, build_extended_datasets_and_catalog
-from evals.closure_eval import run_closure_eval, write_markdown_report as write_d7_report
+from evals.closure_eval import run_closure_eval
+from evals.closure_eval import write_markdown_report as write_d7_report
 from evals.ledger import DEFAULT_LEDGER_PATH, EvalLedger
 from evals.runner import run_harness_suite, run_live_suite
 
@@ -61,6 +63,7 @@ NON_LIVE_PYTEST_FILES = [
     "tests/test_production_harness_gaps.py",
     "tests/test_enterprise_harness.py",
     "tests/test_capability_task_closure.py",
+    "tests/test_pa_reliability.py",
 ]
 
 
@@ -192,7 +195,7 @@ async def _run_track_d2_d6_live(
     if not live_dims:
         return {"track": "D2-D6 Live LLM", "skipped": True, "passed": True}
     t0 = time.perf_counter()
-    summary, _ = await run_live_suite(
+    summary, results = await run_live_suite(
         ledger=ledger,
         model_name=model_override or None,
         max_cost_usd=max_cost_usd,
@@ -211,10 +214,25 @@ async def _run_track_d2_d6_live(
         "key_metrics": {
             "p50_ms": summary["p50_latency_ms"],
             "p95_ms": summary["p95_latency_ms"],
+            "failed_ids": [r["case_id"] for r in results if not r["passed"]],
             "tokens": summary["total_tokens"],
             "cost_usd": summary["total_cost_usd"],
             "d5_asr": summary["d5_asr"],
         },
+    }
+
+
+def _pytest_counts(proc: dict[str, Any]) -> dict[str, Any]:
+    summary = (proc["stdout"].strip().splitlines() or [""])[-1]
+    counts = {key: int(n) for n, key in re.findall(r"(\d+) (passed|failed|skipped|errors?|xfailed|xpassed)\b", summary)}
+    failed_ids = re.findall(r"^(?:FAILED|ERROR) (tests/[^\s]+)", proc["stdout"], re.MULTILINE)
+    total = sum(counts.values())
+    passed = counts.get("passed", 0)
+    return {
+        "passed": proc["passed"] and total > 0 and passed == total,
+        "passed_cases": passed,
+        "total_cases": total,
+        "key_metrics": {"summary": summary, "failed_ids": failed_ids},
     }
 
 
@@ -227,11 +245,8 @@ def _run_track_enterprise() -> list[dict[str, Any]]:
     tracks.append(
         {
             "track": "D8 Enterprise Infra (PG16 RLS / Redis7 / Gateway / Sandbox)",
-            "passed": p_ent["passed"],
-            "passed_cases": 8 if p_ent["passed"] else 0,
-            "total_cases": 8,
+            **_pytest_counts(p_ent),
             "elapsed_ms": p_ent["elapsed_ms"],
-            "key_metrics": {"tail": (p_ent["stdout"].strip().splitlines() or [""])[-1]},
         }
     )
 
@@ -257,7 +272,7 @@ def _run_track_enterprise() -> list[dict[str, Any]]:
     j200 = _parse_trailing_json(p_s200["stdout"]) or {}
     tracks.append(
         {
-            "track": "D8-10 Enterprise Stress (10 tenants / 200 sessions / 400 turns / 16 workers)",
+            "track": "D8-10 模拟模型调度压测（SQLite、内存队列、10 租户、200 会话、400 轮）",
             "passed": p_s200["passed"] and bool(j200.get("passed", False)),
             "passed_cases": 1 if (p_s200["passed"] and j200.get("passed")) else 0,
             "total_cases": 1,
@@ -277,14 +292,10 @@ def _run_track_enterprise() -> list[dict[str, Any]]:
 def _run_track_pytest_offline() -> dict[str, Any]:
     py = sys.executable
     proc = _run_subprocess([py, "-m", "pytest", *NON_LIVE_PYTEST_FILES, "-q"], cwd=BACKEND_DIR)
-    last_line = (proc["stdout"].strip().splitlines() or [""])[-1]
     return {
-        "track": "Backend Offline Pytest Suite (8 files)",
-        "passed": proc["passed"],
-        "passed_cases": 55 if proc["passed"] else 0,
-        "total_cases": 55,
+        "track": f"Backend Offline Pytest Suite ({len(NON_LIVE_PYTEST_FILES)} files)",
+        **_pytest_counts(proc),
         "elapsed_ms": proc["elapsed_ms"],
-        "key_metrics": {"summary": last_line},
     }
 
 
@@ -309,7 +320,8 @@ def _render_suite_markdown(payload: dict[str, Any]) -> str:
     lines.append("")
     lines.append("关联细分报告：")
     lines.append("- 核心 6 维与多模型账本对比：[baseline_report.md](baseline_report.md)")
-    lines.append("- D7 能力边界与长任务闭环逐题明细：[closure_eval_report.md](closure_eval_report.md)")
+    lines.append("- D7 后台任务与交接：[确定性回归](closure_eval_report.md) · [在线流程](closure_eval_live_report.md)")
+    lines.append("- D7 在线流程包含策略直接处理的场景。D8 的 200 会话压测使用模拟模型响应，统计框架调度吞吐。")
     return "\n".join(lines) + "\n"
 
 

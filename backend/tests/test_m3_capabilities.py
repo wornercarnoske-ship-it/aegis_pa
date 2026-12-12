@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import sys
 from pathlib import Path
@@ -11,11 +10,13 @@ import pytest
 
 from aegis_pa.connectors.mcp_client import MCPManager, MCPSchemaPinningError
 from aegis_pa.db.engine import DatabaseManager
+from aegis_pa.db.models import MCPServerRecord
+from aegis_pa.tenancy import scoped_key, tenant_scope
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.embeddings import LocalEmbeddingService
 from aegis_pa.llm.router import DecisionResult, LLMResponse, LLMUsage
 from aegis_pa.memory.dreaming import DreamingEngine
-from aegis_pa.memory.store import MemoryStore, register_memory_tools
+from aegis_pa.memory.store import MemoryStore
 from aegis_pa.proactive.routines import RoutineScheduler
 from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.runtime.session_tree import SessionTreeStore
@@ -318,7 +319,9 @@ for line in sys.stdin:
     projector = ContextProjector(workspace_dir=tmp_path)
     registry = ToolRegistry(projector=projector)
     lock_file = tmp_path / "mcp-lock.json"
-    mgr = MCPManager(lock_path=lock_file, tool_registry=registry)
+    db = DatabaseManager(f"sqlite+aiosqlite:///{tmp_path / 'mcp.db'}")
+    await db.init_schema()
+    mgr = MCPManager(lock_path=lock_file, tool_registry=registry, db=db)
 
     try:
         # 1) Unpinned server without allow_initial_pin MUST be rejected
@@ -350,6 +353,22 @@ for line in sys.stdin:
         out = await spec.handler({"a": 19, "b": 23})
         assert out.ok and "sum=42" in out.content
 
+        # Two tenants use the same logical server name and separate live sessions.
+        with tenant_scope(tenant_id="team", user_id="owner"):
+            assert not mgr.list_status() and registry.get_spec(spec.name) is None
+            await mgr.connect_server(
+                name="calc_srv", transport="stdio", command_or_url=sys.executable,
+                args=[str(server_script), str(desc_file)], allow_initial_pin=True,
+            )
+            other = registry.get_spec(spec.name)
+            assert other and other is not spec
+            assert "sum=32" in (await other.handler({"a": 13, "b": 19})).content
+            async with db.session() as session:
+                row = await session.get(MCPServerRecord, scoped_key("calc_srv", limit=64))
+                assert row.alias == "calc_srv" and row.tenant_id == "team" and row.pin_json
+            await mgr.disconnect_server("calc_srv")
+            assert registry.get_spec(spec.name) is None
+        assert registry.get_spec(spec.name) is spec
         # Disconnect cleanly -> verify child PID is completely gone (zero zombie)
         await mgr.disconnect_server("calc_srv")
         with pytest.raises(ProcessLookupError):
@@ -370,6 +389,7 @@ for line in sys.stdin:
         assert statuses["calc_srv"]["status"] == "BLOCKED_RUG_PULL"
     finally:
         await mgr.close_all()
+        await db.close()
 
 
 # ---- 5. L3 Zero-Secret Isolated CSV Analyzer + Async Sub-Agent ----

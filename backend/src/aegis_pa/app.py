@@ -74,8 +74,10 @@ def create_app(
         )
         await db.init_schema()
 
-        redis_cp = RedisControlPlane(cfg.redis_url, use_memory_fallback=redis_use_memory_fallback)
-        await redis_cp.connect()
+        redis_cp = RedisControlPlane(cfg.redis_url, use_memory_fallback=redis_use_memory_fallback and cfg.aegis_execution_mode != "distributed")
+        if not await redis_cp.connect() and cfg.aegis_execution_mode == "distributed":
+            await db.close()
+            raise RuntimeError("Distributed execution requires Redis")
 
         if cfg.aegis_artifact_backend == "s3" and cfg.aegis_s3_endpoint_url and cfg.aegis_s3_bucket:
             artifact_store: DatabaseArtifactStore | S3CompatibleArtifactStore = S3CompatibleArtifactStore(
@@ -164,6 +166,7 @@ def create_app(
         register_history_recall_tools(tool_registry, history_recall)
 
         capability_registry = CapabilityRegistry(tool_registry=tool_registry)
+        capability_registry.validate_builtin_tools()
         preflight_planner = PreflightPlanner(
             capability_registry=capability_registry,
             llm_router=llm_router,
@@ -174,7 +177,7 @@ def create_app(
         gap_ledger = CapabilityGapLedger(db=db)
 
         mcp_manager = MCPManager(
-            lock_path=cfg.mcp_lock_path,
+            lock_path=cfg.mcp_lock_path, db=db,
             tool_registry=tool_registry,
             enterprise_mode=cfg.aegis_enterprise_mode,
             allow_stdio=cfg.aegis_mcp_allow_stdio,
@@ -194,7 +197,7 @@ def create_app(
 
         hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry, instance_id=instance_id)
         recovery_manager = CrashRecoveryManager(
-            db=db, tree_store=tree_store, tool_registry=tool_registry, instance_id=instance_id
+            db=db, tree_store=tree_store, tool_registry=tool_registry, delivery_outbox=delivery_outbox, instance_id=instance_id
         )
         task_broker = DistributedTaskBroker(
             redis_cp=redis_cp,
@@ -217,6 +220,8 @@ def create_app(
             hitl_manager=hitl_manager,
             google_oauth=google_oauth,
             capability_registry=capability_registry,
+            delivery_outbox=delivery_outbox,
+            task_broker=task_broker if cfg.aegis_execution_mode == "distributed" else None,
             instance_id=instance_id,
         )
         orchestrator = ResidentSessionOrchestrator(
@@ -264,6 +269,16 @@ def create_app(
         app.state.runtime = runtime
         app.state.background_tasks: set[asyncio.Task[object]] = set()
 
+        async def reconcile_expired_leases() -> None:
+            while True:
+                await asyncio.sleep(15)
+                try:
+                    await recovery_manager.repair_interrupted_runs()
+                except Exception:
+                    logger.exception("Background recovery failed")
+
+        lease_monitor = asyncio.create_task(reconcile_expired_leases())
+
         logger.info(
             "Aegis-PA backend initialized (db=%s, embeddings=%s)",
             "postgresql" if db.is_postgres else "sqlite",
@@ -272,6 +287,8 @@ def create_app(
         try:
             yield
         finally:
+            lease_monitor.cancel()
+            await asyncio.gather(lease_monitor, return_exceptions=True)
             await orchestrator.close()
             await routines.stop()
             await subagent_dispatcher.close()

@@ -15,6 +15,7 @@ from aegis_pa.api.auth import (
     COOKIE_NAME,
     clear_auth_cookie,
     require_local_auth,
+    resolve_authenticated_tenant,
     set_auth_cookie,
     verify_session_token,
 )
@@ -53,13 +54,14 @@ class SendMessageRequest(BaseModel):
     mode: Literal["send", "steer", "followup"] = "send"
     parent_node_id: str | None = None
     model_override: str | None = None
-    message_id: str | None = None
+    message_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class MainMessageRequest(BaseModel):
+    parent_node_id: str | None = None
     content: str = Field(min_length=1, max_length=32_000)
     main_session_id: str | None = None
-    message_id: str | None = None
+    message_id: str | None = Field(default=None, min_length=1, max_length=128)
     model_override: str | None = None
     allow_task_spawn: bool = True
     force_spawn_task: bool = False
@@ -115,6 +117,12 @@ async def health(request: Request, probe_models: bool = Query(default=False)) ->
 @router.get("/auth/status")
 async def auth_status(request: Request) -> dict[str, Any]:
     settings = request.app.state.settings
+    if settings.aegis_enterprise_mode:
+        try:
+            await resolve_authenticated_tenant(request, None)
+        except HTTPException:
+            return {"authenticated": False, "auth_required": True}
+        return {"authenticated": True, "auth_required": True}
     if not settings.aegis_auth_passphrase:
         return {"authenticated": True, "auth_required": False}
     cookie_val = request.cookies.get(COOKIE_NAME)
@@ -125,6 +133,8 @@ async def auth_status(request: Request) -> dict[str, Any]:
 @router.post("/auth/login")
 async def auth_login(body: LoginRequest, request: Request, response: Response) -> dict[str, Any]:
     settings = request.app.state.settings
+    if settings.aegis_enterprise_mode:
+        raise HTTPException(status_code=401, detail="Bearer tenant token required in enterprise mode")
     if settings.aegis_auth_passphrase and not hmac.compare_digest(
         body.passphrase, settings.aegis_auth_passphrase
     ):
@@ -222,6 +232,16 @@ async def post_message(
         ok = await state.runtime.enqueue_followup(session_id, body.content)
         if ok:
             return {"accepted": True, "action": "followup_queued", "run_id": active_run_id}
+
+    if sess["session_kind"] == "main":
+        result = await send_main_message(MainMessageRequest(
+            content=body.content, main_session_id=session_id, message_id=body.message_id,
+            model_override=body.model_override, parent_node_id=body.parent_node_id,
+        ), request, str(x_deadline_ms) if x_deadline_ms is not None else None)
+        return {
+            **result, "session_id": session_id, "action": result["status"],
+            "accepted": result["status"] not in ("failed", "interrupted", "deadline_exceeded"),
+        }
 
     # If user hits Enter while running in "send" mode, seamlessly steer the active run
     if is_running and body.mode == "send":
@@ -385,20 +405,19 @@ async def get_inspector_snapshot(session_id: str, request: Request) -> dict[str,
 
 @router.get("/workspace/memory", dependencies=[Depends(require_local_auth)])
 async def get_workspace_memory(request: Request) -> dict[str, Any]:
-    settings = request.app.state.settings
-    mem_path = settings.workspace_dir / "MEMORY.md"
-    agents_path = settings.workspace_dir / "AGENTS.md"
+    store = request.app.state.artifact_store
     return {
-        "memory_md": mem_path.read_text(encoding="utf-8") if mem_path.exists() else "",
-        "agents_md": agents_path.read_text(encoding="utf-8") if agents_path.exists() else "",
+        "memory_md": await store.get_text("MEMORY.md") or "",
+        "agents_md": await store.get_text("AGENTS.md") or "",
     }
 
 
 @router.put("/workspace/memory", dependencies=[Depends(require_local_auth)])
 async def update_workspace_memory(body: UpdateMemoryRequest, request: Request) -> dict[str, Any]:
     state = request.app.state
-    mem_path = state.settings.workspace_dir / "MEMORY.md"
-    mem_path.write_text(body.content, encoding="utf-8")
+    saved, _ = await state.artifact_store.put_text("MEMORY.md", body.content)
+    if not saved:
+        raise HTTPException(status_code=409, detail="画像已被更新，请刷新后重试")
     state.projector.invalidate_profile_cache()
     return {"saved": True, "chars": len(body.content)}
 
@@ -428,6 +447,11 @@ async def list_capability_gaps(
     return {"gaps": gaps}
 
 
+@router.post("/main/session", dependencies=[Depends(require_local_auth)])
+async def open_main_session(request: Request) -> dict[str, Any]:
+    return {"session": await request.app.state.orchestrator.get_or_create_main_session()}
+
+
 @router.post("/main/message", dependencies=[Depends(require_local_auth)])
 async def send_main_message(
     body: MainMessageRequest,
@@ -435,10 +459,12 @@ async def send_main_message(
     x_deadline_ms: str | None = Header(default=None, alias="X-Deadline-Ms"),
 ) -> dict[str, Any]:
     deadline_ms = _parse_deadline_header(x_deadline_ms)
+    await request.app.state.mcp_manager.sync_current_tenant()
     try:
         return await request.app.state.orchestrator.handle_main_turn(
             user_message=body.content,
             main_session_id=body.main_session_id,
+            parent_node_id=body.parent_node_id,
             message_id=body.message_id,
             deadline_ms=deadline_ms,
             model_override=body.model_override,
@@ -446,6 +472,10 @@ async def send_main_message(
             force_spawn_task=body.force_spawn_task,
             task_timeout_seconds=body.task_timeout_seconds,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except BackpressureError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": str(int(exc.retry_after_seconds))}) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
@@ -515,12 +545,12 @@ async def resolve_suspension(
     if susp is None:
         raise HTTPException(status_code=404, detail="Suspension not found")
     resumed_run = None
-    if body.auto_resume:
+    if body.auto_resume and not susp["idempotent_replay"]:
         payload = susp.get("resume_payload") or {}
         orig = str(payload.get("original_message") or "")
         sid = str(payload.get("main_session_id") or susp["session_id"])
         if orig:
-            resumed_run = await state.runtime.run_turn(
+            resumed_run = await state.runtime.dispatch_turn(
                 session_id=sid,
                 user_message=f"[挂起条件已补齐：{json.dumps(body.resolution, ensure_ascii=False)}] {orig}",
             )

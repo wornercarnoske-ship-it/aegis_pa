@@ -293,6 +293,25 @@ class EvalLedger:
                     f"| ${c['cost_usd']:.5f} | {note} |"
                 )
 
+            routed = [row for row in live_cases if (row.get("details") or {}).get("full_bytes")]
+            if routed:
+                full = sum(row["details"]["full_bytes"] for row in routed)
+                selected = sum(row["details"]["routed_bytes"] for row in routed)
+                lines.extend([
+                    "",
+                    "### D2 首轮工具目录",
+                    "",
+                    (f"按相同权限下的紧凑 JSON 计算，{len(routed)} 题工具定义共 {full:,} 字节，"
+                    f"按需加载后共 {selected:,} 字节，减少 {1-selected/full:.2%}。此处只统计工具定义的 UTF-8 字节数。"),
+                    "",
+                    "| 题目 | 首轮工具数 / 全量 | 首轮实际提供的工具 |",
+                    "|---|---:|---|",
+                ])
+                for row in routed:
+                    info = row["details"]
+                    names = info["first_tools"]
+                    lines.append(f"| {row['case_id']} | {len(names)} / {info['all_tools_count']} | {', '.join(names)} |")
+
         lines.extend(
             [
                 "",

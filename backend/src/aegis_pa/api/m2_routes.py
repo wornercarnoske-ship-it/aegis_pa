@@ -67,6 +67,7 @@ async def decide_approval(
 ) -> dict[str, Any]:
     state = request.app.state
     try:
+        await state.mcp_manager.sync_current_tenant()
         resolved = await state.runtime.resolve_approval(
             action_id,
             decision=body.decision,

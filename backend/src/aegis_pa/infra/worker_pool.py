@@ -186,32 +186,27 @@ class DistributedTaskBroker:
 
         r = self._redis
         if r is not None:
-            t_pend = int(await r.get(self._tenant_pending_key(ctx.tenant_id)) or 0)
-            if t_pend >= self.max_pending_per_tenant:
-                METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status="rejected_tenant_cap").inc()
-                raise BackpressureError(
-                    f"Tenant '{ctx.tenant_id}' queue saturated ({t_pend}/{self.max_pending_per_tenant})",
-                    retry_after_seconds=2.0,
-                    tenant_id=ctx.tenant_id,
-                )
-            g_pend = int(await r.get(self._total_pending_key()) or 0)
-            if g_pend >= self.max_total_pending:
-                METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status="rejected_global_cap").inc()
-                raise BackpressureError(
-                    f"Cluster job backlog saturated ({g_pend}/{self.max_total_pending})",
-                    retry_after_seconds=3.0,
-                    tenant_id=ctx.tenant_id,
-                )
-
             skey = self._stream_key(ctx.tenant_id)
             await self._ensure_group(skey)
-            entry_id = await r.xadd(skey, {"job": env.to_json()}, maxlen=5000, approximate=True)
+            # Publish and account atomically. Never trim unacknowledged stream entries.
+            entry_id = await r.eval("""
+                if tonumber(redis.call('get', KEYS[1]) or 0) >= tonumber(ARGV[1]) then return -1 end
+                if tonumber(redis.call('get', KEYS[2]) or 0) >= tonumber(ARGV[2]) then return -2 end
+                local id = redis.call('xadd', KEYS[3], '*', 'job', ARGV[3])
+                redis.call('sadd', KEYS[4], ARGV[4])
+                redis.call('set', KEYS[5], ARGV[5], 'EX', 3600)
+                redis.call('incr', KEYS[1])
+                redis.call('incr', KEYS[2])
+                return id
+            """, 5, self._tenant_pending_key(ctx.tenant_id), self._total_pending_key(), skey,
+                self._active_tenants_key(), self._tenant_weight_key(ctx.tenant_id),
+                self.max_pending_per_tenant, self.max_total_pending, env.to_json(), ctx.tenant_id, ctx.priority_weight)
+            if entry_id in (-1, -2):
+                scope = "tenant" if entry_id == -1 else "global"
+                METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status=f"rejected_{scope}_cap").inc()
+                raise BackpressureError(f"{scope} queue saturated", tenant_id=ctx.tenant_id)
             env.stream_entry_id = str(entry_id)
             env.stream_key = skey
-            await r.sadd(self._active_tenants_key(), ctx.tenant_id)
-            await r.set(self._tenant_weight_key(ctx.tenant_id), str(ctx.priority_weight), ex=3600)
-            await r.incr(self._tenant_pending_key(ctx.tenant_id))
-            await r.incr(self._total_pending_key())
             METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status="enqueued").inc()
             return env
 
@@ -312,20 +307,21 @@ class DistributedTaskBroker:
     async def ack(self, env: JobEnvelope, result: dict[str, Any] | None = None) -> None:
         r = self._redis
         if r is not None:
-            if env.stream_key and env.stream_entry_id:
-                await r.xack(env.stream_key, self.GROUP_NAME, env.stream_entry_id)
-            t_cur = await r.decr(self._tenant_pending_key(env.tenant_id))
-            if t_cur < 0:
-                await r.set(self._tenant_pending_key(env.tenant_id), "0")
-            g_cur = await r.decr(self._total_pending_key())
-            if g_cur < 0:
-                await r.set(self._total_pending_key(), "0")
-            if result is not None:
-                await r.set(
-                    f"pa:jobs:res:{env.job_id}",
-                    json.dumps(result, ensure_ascii=False, default=str),
-                    ex=3600,
-                )
+            acknowledged = await r.eval("""
+                if redis.call('xack', KEYS[1], ARGV[1], ARGV[2]) == 0 then return 0 end
+                redis.call('xdel', KEYS[1], ARGV[2])
+                if redis.call('decr', KEYS[2]) <= 0 then
+                    redis.call('del', KEYS[2])
+                    redis.call('srem', KEYS[4], ARGV[3])
+                end
+                if redis.call('decr', KEYS[3]) < 0 then redis.call('set', KEYS[3], 0) end
+                if ARGV[4] ~= '' then redis.call('set', KEYS[5], ARGV[4], 'EX', 3600) end
+                return 1
+            """, 5, env.stream_key, self._tenant_pending_key(env.tenant_id), self._total_pending_key(),
+                self._active_tenants_key(), f"pa:jobs:res:{env.job_id}", self.GROUP_NAME,
+                env.stream_entry_id, env.tenant_id, json.dumps(result, ensure_ascii=False, default=str) if result else "")
+            if not acknowledged:
+                return
             METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status="acked").inc()
             return
 
@@ -335,7 +331,7 @@ class DistributedTaskBroker:
                 self._mem.results[env.job_id] = result
             METRIC_QUEUE_JOBS_TOTAL.labels(queue=self.queue_name, status="acked").inc()
 
-    async def reclaim_stale_jobs(self, *, worker_id: str, min_idle_ms: int = 30_000) -> list[JobEnvelope]:
+    async def reclaim_stale_jobs(self, *, worker_id: str, min_idle_ms: int = 30_000, limit: int = 20) -> list[JobEnvelope]:
         """Use Redis Stream XAUTOCLAIM (or memory lease expiry) to recover jobs abandoned by dead workers."""
         reclaimed: list[JobEnvelope] = []
         r = self._redis
@@ -351,7 +347,7 @@ class DistributedTaskBroker:
                         worker_id,
                         min_idle_time=max(1, int(min_idle_ms)),
                         start_id="0-0",
-                        count=20,
+                        count=max(1, limit - len(reclaimed)),
                     )
                     # redis-py returns (next_start_id, entries, deleted_ids)
                     entries = res[1] if isinstance(res, (list, tuple)) and len(res) >= 2 else []
@@ -360,6 +356,8 @@ class DistributedTaskBroker:
                             reclaimed.append(
                                 JobEnvelope.from_json(fields["job"], stream_entry_id=str(eid), stream_key=skey)
                             )
+                    if len(reclaimed) >= limit:
+                        break
                 except Exception as exc:
                     logger.debug("xautoclaim notice on %s: %s", skey, exc)
             return reclaimed
@@ -370,6 +368,8 @@ class DistributedTaskBroker:
                 if claimed_at <= cutoff:
                     self._mem.inflight[jid] = (env, worker_id, time.time())
                     reclaimed.append(env)
+                    if len(reclaimed) >= limit:
+                        break
         return reclaimed
 
     async def get_job_result(self, job_id: str) -> dict[str, Any] | None:
@@ -390,11 +390,15 @@ class HarnessWorker:
         runtime: Any,
         worker_id: str | None = None,
         stale_reclaim_ms: int = 30_000,
+        recovery: Any | None = None,
+        mcp_manager: Any | None = None,
     ) -> None:
         self.broker = broker
         self.runtime = runtime
         self.worker_id = worker_id or f"worker_{uuid.uuid4().hex[:8]}"
         self.stale_reclaim_ms = stale_reclaim_ms
+        self.recovery = recovery
+        self.mcp_manager = mcp_manager
         self._stop_event = asyncio.Event()
         self._last_reclaim_at = 0.0
 
@@ -403,7 +407,7 @@ class HarnessWorker:
         env: JobEnvelope | None = None
         if reclaim_stale:
             stale = await self.broker.reclaim_stale_jobs(
-                worker_id=self.worker_id, min_idle_ms=self.stale_reclaim_ms
+                worker_id=self.worker_id, min_idle_ms=self.stale_reclaim_ms, limit=1
             )
             if stale:
                 env = stale[0]
@@ -419,18 +423,28 @@ class HarnessWorker:
             tier=env.tier,
         )
         with tenant_scope(ctx):
-            if env.job_type == "run_turn":
+            if env.job_type not in ("run_turn", "resume_approvals"):
+                raise ValueError(f"Unsupported worker job_type: {env.job_type}")
+            if self.mcp_manager:
+                await self.mcp_manager.sync_current_tenant()
+            deadline = env.payload.get("deadline_ms")
+            if deadline is not None:
+                deadline -= max(0, int((time.time() - env.enqueued_at) * 1000))
+            if deadline is not None and deadline <= 0:
+                await self.runtime.fail_reservation(env.session_id, env.job_id, "timed_out")
+                res = {"status": "timed_out", "run_id": env.job_id, "session_id": env.session_id}
+                await self.runtime.redis_cp.publish_event(env.session_id, "run_done", res)
+            else:
                 res = await self.runtime.run_turn(
-                    session_id=env.session_id,
+                    session_id=env.session_id, run_id=env.job_id,
                     user_message=env.payload.get("user_message"),
                     parent_node_id=env.payload.get("parent_node_id"),
-                    model_override=env.payload.get("model_override"),
-                    deadline_ms=env.payload.get("deadline_ms"),
+                    model_override=env.payload.get("model_override"), deadline_ms=deadline,
+                    preflight_plan=env.payload.get("preflight_plan"),
+                    suspension_ids=env.payload.get("suspension_ids"),
                 )
-            elif env.job_type == "resume_approvals":
-                res = await self.runtime.resume_after_approvals(env.session_id)
-            else:
-                raise ValueError(f"Unsupported worker job_type: {env.job_type}")
+            if res.get("idempotent_replay") and res["status"] == "running":
+                return None
         await self.broker.ack(env, result=res)
         return {"job_id": env.job_id, "tenant_id": env.tenant_id, "session_id": env.session_id, "result": res}
 
@@ -442,6 +456,8 @@ class HarnessWorker:
                 do_reclaim = (now - self._last_reclaim_at) >= 10.0
                 if do_reclaim:
                     self._last_reclaim_at = now
+                    if self.recovery:
+                        await self.recovery.repair_interrupted_runs()
                 processed = await self.process_one(reclaim_stale=do_reclaim)
                 if processed is None:
                     await asyncio.sleep(poll_interval)

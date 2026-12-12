@@ -7,7 +7,7 @@ import math
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Callable, Awaitable
+from typing import Any, Callable, Awaitable
 
 import httpx
 
@@ -23,7 +23,6 @@ from aegis_pa.harness.observability import (
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.gateway import (
     EndpointPool,
-    TenantQuotaExceededError,
     enforce_tenant_llm_quota,
     stream_with_ttft_and_hedge,
 )

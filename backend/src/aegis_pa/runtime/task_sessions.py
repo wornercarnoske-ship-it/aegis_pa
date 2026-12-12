@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from aegis_pa.harness.delivery import DeliveryOutboxManager, TurnIdempotencyManager
@@ -94,17 +97,10 @@ class ResidentSessionOrchestrator:
         *,
         tenant: TenantContext | None = None,
     ) -> list[dict[str, Any]]:
-        tasks = await self.tree_store.list_sessions(
-            limit=30,
-            session_kind="task",
-            parent_session_id=main_session_id,
-            tenant=tenant,
+        return await self.tree_store.list_sessions(
+            limit=100, session_kind="task", parent_session_id=main_session_id, tenant=tenant,
+            task_status=("QUEUED", "RUNNING", "WAITING_USER", "WAITING_AUTH", "WAITING_APPROVAL"),
         )
-        return [
-            t
-            for t in tasks
-            if t.get("task_status") in ("RUNNING", "WAITING_USER", "WAITING_AUTH", "WAITING_APPROVAL")
-        ]
 
     async def list_all_tasks(
         self,
@@ -197,7 +193,7 @@ class ResidentSessionOrchestrator:
             return {"kind": "new_question", "target_task": None, "ambiguous": False}
 
         # 4) Mid-flight supplement / correction routed to matching running Task Session
-        running = [t for t in active_tasks if t.get("task_status") == "RUNNING"]
+        running = [t for t in active_tasks if t.get("task_status") in ("RUNNING", "QUEUED")]
         if running and _SUPPLEMENT_CUE_RE.search(text_clean):
             target, ambig = self._match_target_task(text_clean, running)
             return {
@@ -255,6 +251,10 @@ class ResidentSessionOrchestrator:
         """Spawn an isolated background Task Session whose execution never blocks `main_session_id`."""
         ctx = tenant or get_tenant_context()
         title = f"任务: {user_message.strip().replace(chr(10), ' ')[:28]}"
+        timeout_s = float(task_timeout_seconds or self.default_task_timeout_seconds)
+        budget_ms = max(1, int(min(timeout_s * 1000, deadline_ms if deadline_ms is not None else timeout_s * 1000)))
+        run_id = f"run_{uuid.uuid4().hex[:16]}"
+        distributed = self.runtime.task_broker is not None
         task_sess = await self.tree_store.create_session(
             title=title,
             model_override=model_override,
@@ -262,7 +262,10 @@ class ResidentSessionOrchestrator:
             root_session_id=main_session_id,
             parent_session_id=main_session_id,
             task_goal=user_message.strip(),
-            task_status="RUNNING",
+            task_status="QUEUED" if distributed else "RUNNING",
+            task_run_id=run_id,
+            queue_deadline=datetime.now(timezone.utc) + timedelta(milliseconds=budget_ms) if distributed else None,
+            plan=plan.to_dict(),
             tenant=ctx,
         )
         task_sid = task_sess["id"]
@@ -278,201 +281,41 @@ class ResidentSessionOrchestrator:
             },
         )
 
-        timeout_s = float(task_timeout_seconds or self.default_task_timeout_seconds)
+        async def dispatch() -> dict[str, Any]:
+            return await self.runtime.dispatch_turn(
+                session_id=task_sid, user_message=user_message, model_override=model_override,
+                deadline_ms=budget_ms, plan=plan, run_id=run_id,
+            )
+
+        if distributed:
+            with tenant_scope(ctx):
+                try:
+                    queued = await dispatch()
+                    return {**task_sess, "job_id": queued["job_id"]}
+                except Exception:
+                    await self.runtime.fail_reservation(task_sid, run_id, "failed")
+                    raise
 
         async def _runner() -> None:
             with tenant_scope(ctx):
                 try:
-                    eff_deadline_ms = int(min(timeout_s * 1000.0, float(deadline_ms or timeout_s * 1000.0)))
-                    res = await asyncio.wait_for(
-                        self.runtime.run_turn(
-                            session_id=task_sid,
-                            user_message=user_message,
-                            model_override=model_override,
-                            deadline_ms=eff_deadline_ms,
-                            selected_domains=plan.selected_domains or None,
-                            preflight_plan=plan.to_dict(),
-                        ),
-                        timeout=timeout_s,
-                    )
-                    status_raw = str(res.get("status") or "completed")
-                    content = _extract_run_content(res)
-                    pending_approvals = res.get("pending_approvals") or []
-
-                    if status_raw == "cancelled":
-                        final_task_status = "CANCELLED"
-                        summary = content or f"后台任务「{title}」已按要求在安全点取消。"
-                    elif status_raw == "awaiting_approval" and pending_approvals:
-                        final_task_status = "WAITING_APPROVAL"
-                        summary = (
-                            f"后台任务「{title}」已完成前置准备，有 {len(pending_approvals)} 项写操作等待您确认审批。"
-                        )
-                    elif status_raw in ("deadline_exceeded", "timed_out"):
-                        final_task_status = "TIMED_OUT"
-                        summary = f"后台任务「{title}」已达时长预算，已完成进度：{content[:260] or '请查看任务详情'}。"
-                    else:
-                        final_task_status = "SUCCEEDED"
-                        summary = content[:420] if content else f"后台任务「{title}」已完成。"
-
-                    handoff = LastMileHandoffBuilder.build(
-                        plan=plan,
-                        user_message=user_message,
-                        completed_summary=summary,
-                    )
-                    if handoff:
-                        summary = summary + LastMileHandoffBuilder.render_markdown(handoff)
-
-                    artifact_refs = [
-                        {
-                            "type": "task_session",
-                            "task_session_id": task_sid,
-                            "run_id": res.get("run_id"),
-                            "status": final_task_status,
-                            "pending_approvals": [a.get("action_id") for a in pending_approvals],
-                        }
-                    ]
-                    await self.tree_store.update_session(
-                        task_sid,
-                        task_status=final_task_status,
-                        result_summary=summary,
-                        artifact_refs=artifact_refs,
-                        tenant=ctx,
-                    )
-                    await self._handoff_result_to_main(
-                        main_session_id=main_session_id,
-                        task_session_id=task_sid,
-                        title=title,
-                        task_status=final_task_status,
-                        summary=summary,
-                        artifact_refs=artifact_refs,
-                        handoff=handoff,
-                        tenant=ctx,
-                    )
-                except asyncio.TimeoutError:
-                    await self.runtime.cancel_run(task_sid)
-                    nodes = await self.tree_store.get_branch_path(task_sid, tenant=ctx)
-                    done_tools = [n.get("tool_name") for n in nodes if n.get("node_type") == "tool_result" and n.get("tool_name")]
-                    summary = (
-                        f"后台任务「{title}」执行超过 {timeout_s:.1f}s 预算已停止。"
-                        f"已完成步骤：{', '.join(done_tools) if done_tools else '初始化阶段'}；未完成步骤可在任务会话中继续。"
-                    )
-                    artifact_refs = [
-                        {"type": "task_session", "task_session_id": task_sid, "status": "TIMED_OUT", "completed_tools": done_tools}
-                    ]
-                    await self.tree_store.update_session(
-                        task_sid,
-                        task_status="TIMED_OUT",
-                        result_summary=summary,
-                        artifact_refs=artifact_refs,
-                        tenant=ctx,
-                    )
-                    await self._handoff_result_to_main(
-                        main_session_id=main_session_id,
-                        task_session_id=task_sid,
-                        title=title,
-                        task_status="TIMED_OUT",
-                        summary=summary,
-                        artifact_refs=artifact_refs,
-                        handoff=None,
-                        tenant=ctx,
-                    )
+                    await dispatch()
                 except asyncio.CancelledError:
                     await self.tree_store.update_session(
-                        task_sid,
-                        task_status="CANCELLED",
-                        result_summary=f"后台任务「{title}」已取消。",
-                        tenant=ctx,
+                        task_sid, task_status="CANCELLED", result_summary="后台任务已取消。", tenant=ctx,
                     )
                     raise
-                except Exception as exc:
-                    logger.warning("Task session %s failed: %s", task_sid, exc)
-                    summary = f"后台任务「{title}」执行失败：{exc}"
-                    await self.tree_store.update_session(
-                        task_sid,
-                        task_status="FAILED",
-                        result_summary=summary,
-                        tenant=ctx,
-                    )
-                    await self._handoff_result_to_main(
-                        main_session_id=main_session_id,
-                        task_session_id=task_sid,
-                        title=title,
-                        task_status="FAILED",
-                        summary=summary,
-                        artifact_refs=[{"type": "task_session", "task_session_id": task_sid, "status": "FAILED"}],
-                        handoff=None,
-                        tenant=ctx,
-                    )
+                except Exception:
+                    logger.exception("Task session %s failed", task_sid)
+                    current = await self.tree_store.get_session(task_sid, tenant=ctx)
+                    if current and current["task_status"] == "RUNNING":
+                        await self.delivery_outbox.finish_task(self.tree_store, task_sess, {"status": "failed", "run_id": run_id})
                 finally:
                     self._bg_tasks.pop(task_sid, None)
 
         bg = asyncio.create_task(_runner())
         self._bg_tasks[task_sid] = bg
         return task_sess
-
-    async def _handoff_result_to_main(
-        self,
-        *,
-        main_session_id: str,
-        task_session_id: str,
-        title: str,
-        task_status: str,
-        summary: str,
-        artifact_refs: list[dict[str, Any]],
-        handoff: dict[str, Any] | None,
-        tenant: TenantContext,
-    ) -> dict[str, Any]:
-        """Write ONLY a concise conclusion + artifact reference back to Main Session, then enqueue delivery."""
-        main_meta = await self.tree_store.get_session(main_session_id, tenant=tenant)
-        head_id = main_meta.get("active_head_id") if main_meta else None
-        concise_node_text = (
-            f"[后台任务回执 | {task_session_id} | {task_status}]\n"
-            f"{summary}\n"
-            f"（完整执行过程已保留在任务会话 `{task_session_id}` 中，如需核对细节可随时追问。）"
-        )
-        node = await self.tree_store.append_node(
-            session_id=main_session_id,
-            parent_id=head_id,
-            node_type="task_handoff",
-            role="assistant",
-            content=concise_node_text,
-            details={
-                "task_session_id": task_session_id,
-                "task_status": task_status,
-                "artifact_refs": artifact_refs,
-                "handoff": handoff,
-            },
-            provenance="task_session_handoff",
-            meta={"task_session_id": task_session_id, "task_status": task_status},
-            advance_head=True,
-            tenant=tenant,
-        )
-        delivery = await self.delivery_outbox.enqueue_delivery(
-            session_id=main_session_id,
-            source_session_id=task_session_id,
-            kind="task_result",
-            title=title,
-            summary=summary[:300],
-            payload={
-                "task_session_id": task_session_id,
-                "task_status": task_status,
-                "node_id": node["id"],
-                "artifact_refs": artifact_refs,
-                "handoff": handoff,
-            },
-            tenant=tenant,
-        )
-        await self.runtime.redis_cp.publish_event(
-            main_session_id,
-            "task_session_completed",
-            {
-                "task_session_id": task_session_id,
-                "task_status": task_status,
-                "node": node,
-                "delivery": delivery,
-            },
-        )
-        return delivery
 
     async def ask_user_from_task(
         self,
@@ -537,23 +380,18 @@ class ResidentSessionOrchestrator:
         """Cancel an active Task Session at a safe point (stops read-only steps immediately, preserves side-effect audit)."""
         ctx = tenant or get_tenant_context()
         tmeta = await self.tree_store.get_session(task_session_id, tenant=ctx)
-        if tmeta is None:
+        if tmeta is None or tmeta["session_kind"] != "task":
             raise KeyError(f"Task session not found: {task_session_id}")
-        signalled = await self.runtime.cancel_run(task_session_id)
         nodes = await self.tree_store.get_branch_path(task_session_id, tenant=ctx)
-        completed_tools = [n.get("tool_name") for n in nodes if n.get("node_type") == "tool_result" and n.get("tool_name")]
-        updated = await self.tree_store.update_session(
-            task_session_id,
-            task_status="CANCELLED",
-            result_summary=(
-                f"任务已取消（已完成只读/前置步骤：{', '.join(completed_tools) if completed_tools else '无'}；"
-                "若有进行中的副作用操作将在安全点停止并留痕）。"
-            ),
-            clear_pending_question=True,
-            tenant=ctx,
-        )
+        completed_tools = [n["tool_name"] for n in nodes if n["node_type"] == "tool_result" and n.get("tool_name")]
+        summary = f"任务已取消，待审批操作已撤销。已完成步骤：{', '.join(completed_tools) or '无'}。"
+        with tenant_scope(ctx):
+            cancelled = await self.runtime.hitl_manager.cancel_task(task_session_id, summary)
+            signalled = cancelled and await self.runtime.cancel_run(task_session_id)
+            updated = await self.tree_store.get_session(task_session_id)
         return {
             "task_session_id": task_session_id,
+            "cancelled": cancelled,
             "signalled": signalled,
             "completed_tools": completed_tools,
             "task": updated,
@@ -563,13 +401,19 @@ class ResidentSessionOrchestrator:
         bg = self._bg_tasks.get(task_session_id)
         if bg is not None:
             await asyncio.wait_for(asyncio.shield(bg), timeout=timeout)
-        return await self.tree_store.get_session(task_session_id)
+        async with asyncio.timeout(timeout):
+            while True:
+                task = await self.tree_store.get_session(task_session_id)
+                if not task or task["task_status"] not in ("QUEUED", "RUNNING"):
+                    return task
+                await asyncio.sleep(0.05)
 
     async def handle_main_turn(
         self,
         *,
         user_message: str,
         main_session_id: str | None = None,
+        parent_node_id: str | None = None,
         message_id: str | None = None,
         deadline_ms: int | None = None,
         model_override: str | None = None,
@@ -583,7 +427,7 @@ class ResidentSessionOrchestrator:
         with tenant_scope(ctx):
             if main_session_id:
                 main_sess = await self.tree_store.get_session(main_session_id, tenant=ctx)
-                if main_sess is None:
+                if main_sess is None or main_sess["session_kind"] == "task":
                     raise KeyError(f"Main session not found: {main_session_id}")
             else:
                 main_sess = await self.get_or_create_main_session(tenant=ctx)
@@ -597,7 +441,15 @@ class ResidentSessionOrchestrator:
                     tenant=ctx,
                 )
                 if is_dup:
+                    if rec["session_id"] != main_sid:
+                        raise ValueError("message_id is already bound to another session")
                     cached = rec.get("response") or {}
+                    if cached.get("status") == "task_spawned" and rec.get("task_session_id"):
+                        current = await self.tree_store.get_session(rec["task_session_id"])
+                        if current:
+                            cached["task"] = current
+                            if current["task_status"] in ("CANCELLED", "FAILED", "TIMED_OUT", "SUCCEEDED"):
+                                cached.update(status=current["task_status"].lower(), content=current["result_summary"])
                     return {
                         **cached,
                         "message_id": message_id,
@@ -606,7 +458,11 @@ class ResidentSessionOrchestrator:
                         "status": cached.get("status") or rec.get("status", "IN_PROGRESS").lower(),
                     }
 
+            lease = asyncio.create_task(self.turn_idempotency.heartbeat(rec["id"])) if message_id else None
             try:
+                if parent_node_id is not None:
+                    async with self.runtime.redis_cp.lane_lock(main_sid):
+                        await self.tree_store.switch_head(main_sid, parent_node_id, tenant=ctx)
                 result = await self._handle_main_turn_inner(
                     main_sid=main_sid,
                     user_message=user_message,
@@ -631,6 +487,10 @@ class ResidentSessionOrchestrator:
                 if message_id:
                     await self.turn_idempotency.fail(message_id=message_id, error=str(exc), tenant=ctx)
                 raise
+            finally:
+                if lease:
+                    lease.cancel()
+                    await asyncio.gather(lease, return_exceptions=True)
 
     async def _handle_main_turn_inner(
         self,
@@ -645,6 +505,7 @@ class ResidentSessionOrchestrator:
         task_timeout_seconds: float | None,
         tenant: TenantContext,
     ) -> dict[str, Any]:
+        started = time.monotonic()
         active_tasks = await self.list_active_tasks(main_sid, tenant=tenant)
         interruption = self.classify_interruption(user_message, active_tasks)
         ikind = interruption["kind"]
@@ -667,10 +528,11 @@ class ResidentSessionOrchestrator:
                 }
             target = interruption["target_task"]
             cancelled = await self.cancel_task_session(target["id"], tenant=tenant)
-            msg = f"已向后台任务「{target['title']}」（{target['id']}）下发安全取消指令，将在当前操作安全点停止并保留已完成记录。"
+            msg = (f"已取消后台任务「{target['title']}」，待审批操作已撤销。"
+                   if cancelled["cancelled"] else "任务已结束或有操作正在执行，未能取消。请查看任务记录。")
             await self._append_main_exchange(main_sid, user_message, msg, tenant=tenant)
             return {
-                "status": "task_cancelled",
+                "status": "task_cancelled" if cancelled["cancelled"] else "task_cancel_blocked",
                 "interruption_kind": "cancel_task",
                 "main_session_id": main_sid,
                 "task_session_id": target["id"],
@@ -696,37 +558,17 @@ class ResidentSessionOrchestrator:
                         resolution={"answer": user_message},
                         tenant=tenant,
                     )
-            await self.tree_store.update_session(
-                task_sid,
-                task_status="RUNNING",
-                clear_pending_question=True,
-                tenant=tenant,
-            )
-            resumed = await self.runtime.run_turn(
+            await self.tree_store.update_session(task_sid, clear_pending_question=True, tenant=tenant)
+            resumed = await self.runtime.dispatch_turn(
                 session_id=task_sid,
                 user_message=f"用户补充确认：{user_message}",
                 deadline_ms=deadline_ms,
                 model_override=model_override,
             )
-            summary = _extract_run_content(resumed) or "已收到您的确认并继续完成任务。"
-            await self.tree_store.update_session(
-                task_sid,
-                task_status="SUCCEEDED",
-                result_summary=summary,
-                tenant=tenant,
-            )
-            await self._handoff_result_to_main(
-                main_session_id=main_sid,
-                task_session_id=task_sid,
-                title=target["title"],
-                task_status="SUCCEEDED",
-                summary=summary,
-                artifact_refs=[{"type": "task_session", "task_session_id": task_sid, "status": "SUCCEEDED"}],
-                handoff=None,
-                tenant=tenant,
-            )
+            current = await self.tree_store.get_session(task_sid, tenant=tenant)
+            summary = (current or {}).get("result_summary") or _extract_run_content(resumed)
             return {
-                "status": "task_resumed_and_completed",
+                "status": "task_resumed_and_completed" if resumed["status"] == "completed" else resumed["status"],
                 "interruption_kind": "answer_task_question",
                 "main_session_id": main_sid,
                 "task_session_id": task_sid,
@@ -751,13 +593,16 @@ class ResidentSessionOrchestrator:
                 }
             target = interruption["target_task"]
             steered = await self.runtime.inject_steering(target["id"], user_message)
+            if not steered and target["task_status"] == "QUEUED":
+                await self.runtime.redis_cp.publish_control_signal(target["id"], "steer", {"content": user_message})
+                steered = True
             msg = (
                 f"已将补充条件转交给后台任务「{target['title']}」（{target['id']}），"
-                "将在当前这批工具执行完成后、下一次模型调用前生效（不会中途打断有副作用操作）。"
-            )
+                "将在下一次模型调用前生效。"
+            ) if steered else "任务已不在运行中，这条补充未生效。"
             await self._append_main_exchange(main_sid, user_message, msg, tenant=tenant)
             return {
-                "status": "task_steered",
+                "status": "task_steered" if steered else "task_ended",
                 "interruption_kind": "supplement_correction",
                 "main_session_id": main_sid,
                 "task_session_id": target["id"],
@@ -772,11 +617,15 @@ class ResidentSessionOrchestrator:
         local_sandbox = bool(self.runtime.settings.enable_local_mail_cal_sandbox)
         plan = await self.preflight.plan(
             user_message=user_message,
-            recent_history=recent_branch,
+            recent_history=recent_branch, session_id=main_sid,
             granted_google_caps=granted_caps,
             local_sandbox_enabled=local_sandbox,
             allow_task_spawn=allow_task_spawn,
         )
+        if deadline_ms is not None:
+            deadline_ms -= int((time.monotonic() - started) * 1000)
+            if deadline_ms <= 0:
+                return {"status": "deadline_exceeded", "main_session_id": main_sid, "message_id": message_id}
         if force_spawn_task and plan.route not in ("suspend_auth", "handoff_only", "clarify"):
             plan.should_spawn_task = True
             if plan.route in ("direct_answer", "single_capability"):
@@ -898,6 +747,7 @@ class ResidentSessionOrchestrator:
                 "main_session_id": main_sid,
                 "task_session_id": task_sess["id"],
                 "task": task_sess,
+                "job_id": task_sess.get("job_id"),
                 "message_id": message_id,
                 "content": ack,
                 "handoff": handoff,
@@ -922,26 +772,12 @@ class ResidentSessionOrchestrator:
             )
             suspensions_mixed.append(susp)
 
-        res = await self.runtime.run_turn(
-            session_id=main_sid,
-            user_message=user_message,
-            model_override=model_override,
-            deadline_ms=deadline_ms,
-            selected_domains=plan.selected_domains or None,
-            preflight_plan=plan.to_dict(),
+        res = await self.runtime.dispatch_turn(
+            session_id=main_sid, user_message=user_message, model_override=model_override,
+            deadline_ms=deadline_ms, plan=plan, suspension_ids=[s["id"] for s in suspensions_mixed],
         )
         content = _extract_run_content(res)
-        handoff = LastMileHandoffBuilder.build(
-            plan=plan,
-            user_message=user_message,
-            completed_summary=content,
-            suspension_ids=[s["id"] for s in suspensions_mixed],
-        )
-        if handoff:
-            handoff_md = LastMileHandoffBuilder.render_markdown(handoff)
-            if "能力边界与最后一公里交接" not in content:
-                content = f"{content}\n{handoff_md}".strip()
-        res["content"] = content
+        handoff = res.get("handoff")
 
         return {
             **res,
@@ -973,16 +809,18 @@ class ResidentSessionOrchestrator:
                     tenant=ctx,
                 )
                 for susp in waiting:
-                    await self.suspension_manager.resolve_suspension(
+                    resolved = await self.suspension_manager.resolve_suspension(
                         susp["id"],
                         resolution={"granted_capability": cap},
                         tenant=ctx,
                     )
+                    if not resolved or resolved.get("idempotent_replay"):
+                        continue
                     payload = susp.get("resume_payload") or {}
                     orig_msg = str(payload.get("original_message") or "")
                     sid = str(payload.get("main_session_id") or susp["session_id"])
                     if orig_msg:
-                        res = await self.runtime.run_turn(
+                        res = await self.runtime.dispatch_turn(
                             session_id=sid,
                             user_message=f"[授权 {cap} 已就绪，自动恢复原任务] {orig_msg}",
                         )
@@ -1006,29 +844,30 @@ class ResidentSessionOrchestrator:
         details: dict[str, Any] | None = None,
         tenant: TenantContext,
     ) -> None:
-        meta = await self.tree_store.get_session(main_sid, tenant=tenant)
-        head = meta.get("active_head_id") if meta else None
-        unode = await self.tree_store.append_node(
-            session_id=main_sid,
-            parent_id=head,
-            node_type="user",
-            role="user",
-            content=user_text,
-            provenance="owner_direct",
-            advance_head=True,
-            tenant=tenant,
-        )
-        await self.tree_store.append_node(
-            session_id=main_sid,
-            parent_id=unode["id"],
-            node_type="assistant",
-            role="assistant",
-            content=assistant_text,
-            details=details,
-            provenance="orchestrator",
-            advance_head=True,
-            tenant=tenant,
-        )
+        async with self.runtime.redis_cp.lane_lock(main_sid):
+            meta = await self.tree_store.get_session(main_sid, tenant=tenant)
+            head = meta.get("active_head_id") if meta else None
+            unode = await self.tree_store.append_node(
+                session_id=main_sid,
+                parent_id=head,
+                node_type="user",
+                role="user",
+                content=user_text,
+                provenance="owner_direct",
+                advance_head=True,
+                tenant=tenant,
+            )
+            await self.tree_store.append_node(
+                session_id=main_sid,
+                parent_id=unode["id"],
+                node_type="assistant",
+                role="assistant",
+                content=assistant_text,
+                details=details,
+                provenance="orchestrator",
+                advance_head=True,
+                tenant=tenant,
+            )
 
     async def close(self) -> None:
         tasks = list(self._bg_tasks.values())

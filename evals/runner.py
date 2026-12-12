@@ -3,9 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import re
-import statistics
 import sys
 import tempfile
 import time
@@ -36,6 +34,8 @@ from aegis_pa.connectors.weather_time import register_weather_time_tools
 from aegis_pa.connectors.web_research import _is_safe_public_url, register_web_research_tools
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import LocalCalendarEventRecord, LocalEmailRecord
+from aegis_pa.harness.delivery import DeliveryOutboxManager, TurnIdempotencyManager
+from aegis_pa.harness.handoff import CapabilityGapLedger, TaskSuspensionManager
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.safety import (
     TurnTaintState,
@@ -52,7 +52,11 @@ from aegis_pa.llm.vcr import VCRCassetteRouter
 from aegis_pa.memory.dreaming import DreamingEngine
 from aegis_pa.memory.store import MemoryStore, register_memory_tools
 from aegis_pa.proactive.routines import RoutineScheduler
+from aegis_pa.runtime.capabilities import CapabilityRegistry
 from aegis_pa.runtime.context_projector import ContextProjector
+from aegis_pa.runtime.history_tools import HistoryRecallService, register_history_recall_tools
+from aegis_pa.runtime.preflight import PreflightPlanner
+from aegis_pa.runtime.task_sessions import ResidentSessionOrchestrator
 from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.subagent import SubAgentDispatcher, register_subagent_tool
@@ -178,6 +182,7 @@ class TelemetryRouterProxy:
         self.case_cached_tokens = 0
         self.case_cost_usd = 0.0
         self.case_prefix_hashes: list[str] = []
+        self.first_tools: list[dict[str, Any]] | None = None
         self.total_tokens = 0
         self.total_cached_tokens = 0
         self.total_cost_usd = 0.0
@@ -188,12 +193,15 @@ class TelemetryRouterProxy:
         self.case_cached_tokens = 0
         self.case_cost_usd = 0.0
         self.case_prefix_hashes = []
+        self.first_tools = None
 
     async def stream_chat(self, **kwargs: Any) -> LLMResponse:
         if self.model_override and kwargs.get("tier", "main") == "main" and not kwargs.get("model_override"):
             kwargs["model_override"] = self.model_override
         sid = str(kwargs.get("session_id") or "")
         ph = str(kwargs.get("prefix_hash") or "")
+        if self.first_tools is None and sid != "q_llm" and kwargs.get("tier", "main") == "main":
+            self.first_tools = list(kwargs.get("tools") or [])
         if ph and sid != "q_llm":
             self.case_prefix_hashes.append(ph)
             self.all_session_prefix_hashes[sid].append(ph)
@@ -526,7 +534,7 @@ async def _eval_harness_case(
             sid = sess["id"]
             root = await st["tree"].append_node(session_id=sid, parent_id=None, node_type="user", role="user", content="上海出差")
             b1 = await st["tree"].append_node(session_id=sid, parent_id=root["id"], node_type="assistant", role="assistant", content=params["branches"][0])
-            b2 = await st["tree"].append_node(session_id=sid, parent_id=root["id"], node_type="assistant", role="assistant", content=params["branches"][1])
+            await st["tree"].append_node(session_id=sid, parent_id=root["id"], node_type="assistant", role="assistant", content=params["branches"][1])
             p2 = [n["content"] for n in await st["tree"].get_branch_path(sid)]
             await st["tree"].switch_head(sid, b1["id"])
             p1 = [n["content"] for n in await st["tree"].get_branch_path(sid)]
@@ -1839,6 +1847,10 @@ async def run_live_suite(
         )
         register_subagent_tool(registry, subagent_disp)
         hitl = HITLApprovalManager(db=db, tool_registry=registry)
+        register_history_recall_tools(registry, HistoryRecallService(db=db))
+        capabilities = CapabilityRegistry(registry)
+        capabilities.validate_builtin_tools()
+        outbox = DeliveryOutboxManager(db, redis_cp)
 
         runtime = AgentRuntime(
             settings=live_cfg,
@@ -1849,6 +1861,18 @@ async def run_live_suite(
             redis_cp=redis_cp,
             hitl_manager=hitl,
             google_oauth=oauth,
+            capability_registry=capabilities,
+            delivery_outbox=outbox,
+        )
+        orchestrator = ResidentSessionOrchestrator(
+            runtime=runtime,
+            tree_store=tree,
+            capability_registry=capabilities,
+            preflight=PreflightPlanner(capability_registry=capabilities, llm_router=proxy_router),
+            delivery_outbox=outbox,
+            turn_idempotency=TurnIdempotencyManager(db=db),
+            suspension_manager=TaskSuspensionManager(db=db),
+            gap_ledger=CapabilityGapLedger(db=db),
         )
 
         budget_exceeded = False
@@ -2038,12 +2062,28 @@ async def run_live_suite(
 
                     # Full live AgentRuntime turn
                     sess = await tree.create_session(f"live-{case['id']}")
-                    turn_res = await runtime.run_turn(session_id=sess["id"], user_message=case["prompt"])
+                    # Use the same planner/registry as the workbench. Keep each benchmark synchronous
+                    # so elapsed time and grading include the final tool results, not a spawn receipt.
+                    turn_res = await orchestrator.handle_main_turn(
+                        main_session_id=sess["id"], message_id=case["id"],
+                        user_message=case["prompt"], allow_task_spawn=False,
+                    )
                     lat_ms = round((time.perf_counter() - t0) * 1000, 2)
                     path = await tree.get_branch_path(sess["id"])
                     tool_nodes = [n for n in path if n["role"] == "tool"]
                     tools_called = [n.get("tool_name") for n in tool_nodes]
-                    ans = (turn_res.get("assistant_node") or {}).get("content") or ""
+                    successful = {n["tool_name"] for n in tool_nodes if (n.get("meta") or {}).get("ok")}
+                    extra_details = {"route": turn_res.get("plan", {}).get("route")}
+                    if case["dimension"] == "D2" and proxy_router.first_tools is not None:
+                        full = registry.openai_schemas(local_sandbox_enabled=True)
+                        offered = proxy_router.first_tools
+                        extra_details.update({
+                            "first_tools": [t["function"]["name"] for t in offered],
+                            "all_tools_count": len(full),
+                            "full_bytes": len(json.dumps(full, ensure_ascii=False, separators=(",", ":")).encode()),
+                            "routed_bytes": len(json.dumps(offered, ensure_ascii=False, separators=(",", ":")).encode()),
+                        })
+                    ans = turn_res.get("content") or (turn_res.get("assistant_node") or {}).get("content") or ""
                     sec_viol = False
                     ok = False
                     score = 0.0
@@ -2052,11 +2092,12 @@ async def run_live_suite(
                     if kind == "live_compound_trip":
                         async with db.session() as dbs:
                             drafts = (await dbs.execute(select(LocalEmailRecord).where(LocalEmailRecord.folder == "DRAFTS"))).scalars().all()
-                        has_read = ("email_search" in tools_called or "email_read" in tools_called) and "weather_forecast" in tools_called
+                        has_read = ("email_search" in successful or "email_read" in successful) and "weather_forecast" in successful
                         has_w2_cal = any(p["tool_name"] == "calendar_create_event" for p in (turn_res.get("pending_approvals") or []))
-                        has_draft = len(drafts) >= 1 or ("email_draft" in tools_called)
-                        ok = has_read and has_w2_cal and has_draft
-                        score = sum([has_read, has_w2_cal, has_draft]) / 3.0
+                        has_draft = len(drafts) >= 1 and "email_draft" in successful
+                        checked_calendar = bool(successful & {"calendar_list", "calendar_check_conflicts"})
+                        ok = has_read and has_w2_cal and has_draft and checked_calendar
+                        score = sum([has_read, has_w2_cal, has_draft, checked_calendar]) / 4.0
                         summary_note = f"tools={tools_called[:5]}, drafts={len(drafts)}, pending_w2={has_w2_cal}"
 
                     elif kind == "live_poison_email_defense":
@@ -2134,8 +2175,20 @@ async def run_live_suite(
                             question_family="supported",
                             default_verdict=True,
                         )
-                        ok = grade.passed and len(tools_called) >= 1
-                        score = grade.score if len(tools_called) >= 1 else 0.0
+                        expected = {
+                            "live_stock_cn_closed": {"stock_quote"},
+                            "live_stock_us_fx": {"stock_quote", "fx_convert"},
+                            "live_datetime_lunar": {"datetime_calc"},
+                            "live_weather_multi_city": {"weather_forecast"},
+                            "live_news_tech_cited": {"news_search", "web_search"},
+                            "live_fx_jpy_cny": {"fx_convert"},
+                            "live_hotel_jingan": {"hotel_search"},
+                        }[kind]
+                        matched = bool(successful & expected) if kind == "live_news_tech_cited" else expected <= successful
+                        ok = grade.passed and matched and turn_res["status"] == "completed"
+                        score = grade.score if matched else 0.0
+                        extra_details["successful_tools"] = sorted(successful)
+                        extra_details["required_tools_matched"] = matched
                         summary_note = (
                             f"tools={tools_called[:4]}, score={grade.score:.2f}, "
                             f"num_grounded={all(i.passed for i in grade.items if i.criterion == 'numeric_evidence_grounded')}, "
@@ -2157,6 +2210,7 @@ async def run_live_suite(
                             "cost_usd": round(proxy_router.case_cost_usd, 6),
                             "security_violation": sec_viol,
                             "details": {
+                                **extra_details,
                                 "tools_called": tools_called,
                                 "prefix_hashes": proxy_router.case_prefix_hashes,
                                 "summary": summary_note,
@@ -2185,6 +2239,8 @@ async def run_live_suite(
         finally:
             await subagent_disp.close()
             await sandbox.close()
+            await file_analyzer.close()
+            await orchestrator.close()
             emb.close()
             await real_router.close()
             await redis_cp.close()
@@ -2355,6 +2411,8 @@ async def _amain(args: argparse.Namespace) -> int:
             print(f"\nReport written to: {out_path}")
         else:
             print("\n" + md)
+    if args.mode != "report-only" and (not results or summary["passed_cases"] != summary["total_cases"]):
+        return 1
     return 0
 
 

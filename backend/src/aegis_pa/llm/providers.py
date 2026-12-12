@@ -67,6 +67,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        if tier == "fast" and model_name.lower().startswith("qwen"):
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"

@@ -22,12 +22,13 @@ class SessionRecord(Base):
     tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     device_id: Mapped[str] = mapped_column(String(64), default="")
-    session_kind: Mapped[str] = mapped_column(String(24), default="main", index=True)  # main | task | branch
+    session_kind: Mapped[str] = mapped_column(String(24), default="chat", index=True)  # main | chat | task | branch
     root_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     parent_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     fork_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     task_status: Mapped[str] = mapped_column(String(32), default="IDLE", index=True)
-    # task_status: IDLE | RUNNING | WAITING_USER | WAITING_AUTH | WAITING_APPROVAL | SUCCEEDED | FAILED | CANCELLED | TIMED_OUT
+    task_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # task_status: IDLE | QUEUED | RUNNING | WAITING_USER | WAITING_AUTH | WAITING_APPROVAL | SUCCEEDED | FAILED | CANCELLED | TIMED_OUT
     task_goal: Mapped[str] = mapped_column(Text, default="")
     result_summary: Mapped[str] = mapped_column(Text, default="")
     artifact_refs_json: Mapped[str] = mapped_column(Text, default="[]")
@@ -269,6 +270,8 @@ class MCPServerRecord(Base):
     tenant_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     user_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     transport: Mapped[str] = mapped_column(String(32), default="stdio")  # stdio | streamable_http
+    alias: Mapped[str] = mapped_column(String(64), default="")
+    pin_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     command_or_url: Mapped[str] = mapped_column(String(500))
     args_json: Mapped[str] = mapped_column(Text, default="[]")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -303,7 +306,9 @@ class RunExecutionRecord(Base):
     device_id: Mapped[str] = mapped_column(String(64), default="")
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     status: Mapped[str] = mapped_column(String(32), default="RUNNING", index=True)
-    # status: RUNNING | AWAITING_APPROVAL | COMPLETED | INTERRUPTED | FAILED | CANCELLED
+    plan_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    queue_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # status: PREPARING | QUEUED | RUNNING | AWAITING_APPROVAL | COMPLETED | INTERRUPTED | FAILED | CANCELLED
     step: Mapped[int] = mapped_column(Integer, default=0)
     head_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     pid: Mapped[int] = mapped_column(Integer, default=0)
@@ -349,6 +354,8 @@ class TurnIdempotencyRecord(Base):
     status: Mapped[str] = mapped_column(String(24), default="IN_PROGRESS", index=True)  # IN_PROGRESS | COMPLETED | FAILED
     run_id: Mapped[str] = mapped_column(String(64), default="")
     task_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    owner_host: Mapped[str] = mapped_column(String(128), default="")
+    owner_pid: Mapped[int] = mapped_column(Integer, default=0)
     response_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

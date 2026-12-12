@@ -13,7 +13,9 @@ from sqlalchemy import desc, select
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import MemoryItemRecord, SessionNodeRecord
 from aegis_pa.harness.safety import TurnTaintState
+from aegis_pa.infra.artifact_store import DatabaseArtifactStore
 from aegis_pa.llm.router import LLMRouter
+from aegis_pa.tenancy import get_tenant_context
 from aegis_pa.memory.store import MemoryStore, is_recall_echo
 from aegis_pa.runtime.context_projector import ContextProjector
 
@@ -74,8 +76,15 @@ class DreamingEngine:
         self.projector = projector
         self.workspace_dir = workspace_dir
         self.llm_router = llm_router
-        self.memory_md = workspace_dir / "MEMORY.md"
-        self.dreams_md = workspace_dir / "DREAMS.md"
+        self.artifacts = projector.artifact_store or DatabaseArtifactStore(db, local_fallback_dir=workspace_dir)
+        self._legacy_files = projector.artifact_store is None and not memory_store.stateless_mode
+
+    async def _save_document(self, key: str, text: str, previous: str | None) -> bool:
+        expected = hashlib.sha256(previous.encode()).hexdigest() if previous is not None else ""
+        saved, _ = await self.artifacts.put_text(key, text, expected_sha256=expected)
+        if saved and self._legacy_files and get_tenant_context().is_default:
+            (self.workspace_dir / key).write_text(text, encoding="utf-8")
+        return saved
 
     async def run_consolidation(
         self,
@@ -86,11 +95,13 @@ class DreamingEngine:
         """Run Light -> REM -> Deep offline consolidation and return audit summary."""
         now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
+        ctx = get_tenant_context()
         # ---- Stage 1: LIGHT (scan recent nodes, apply taint + speaker + recall-echo guards) ----
         async with self.db.session() as sess:
             nodes = (
                 await sess.execute(
                     select(SessionNodeRecord)
+                    .where(SessionNodeRecord.tenant_id == ctx.tenant_id, SessionNodeRecord.user_id == ctx.user_id)
                     .order_by(desc(SessionNodeRecord.created_at))
                     .limit(lookback_nodes)
                 )
@@ -188,7 +199,7 @@ class DreamingEngine:
             "promoted": promoted,
             "superseded_pairs": superseded_pairs,
         }
-        self._append_dreams_audit(summary)
+        await self._append_dreams_audit(summary)
         return summary
 
     async def _extract_longtail_with_llm(self, owner_nodes: list[SessionNodeRecord]) -> list[dict[str, Any]]:
@@ -258,11 +269,14 @@ class DreamingEngine:
 
     async def _deep_merge_memory_md(self) -> bool:
         """Merge active untainted L1_PROFILE memories into MEMORY.md using optimistic SHA256 content lock."""
+        ctx = get_tenant_context()
         async with self.db.session() as sess:
             active_l1 = (
                 await sess.execute(
                     select(MemoryItemRecord)
                     .where(
+                        MemoryItemRecord.tenant_id == ctx.tenant_id,
+                        MemoryItemRecord.user_id == ctx.user_id,
                         MemoryItemRecord.layer == "L1_PROFILE",
                         MemoryItemRecord.status == "active",
                         MemoryItemRecord.tainted.is_(False),
@@ -275,8 +289,8 @@ class DreamingEngine:
         if not active_l1:
             return False
 
-        existing_text = self.memory_md.read_text(encoding="utf-8") if self.memory_md.exists() else "# MEMORY.md\n"
-        before_hash = hashlib.sha256(existing_text.encode("utf-8")).hexdigest()
+        previous = await self.artifacts.get_text("MEMORY.md")
+        existing_text = previous or "# MEMORY.md\n"
 
         marker_start = "<!-- AEGIS_DREAMING_L1_START -->"
         marker_end = "<!-- AEGIS_DREAMING_L1_END -->"
@@ -291,7 +305,7 @@ class DreamingEngine:
         if marker_start in existing_text and marker_end in existing_text:
             updated_text = re.sub(
                 rf"{re.escape(marker_start)}[\s\S]*?{re.escape(marker_end)}",
-                block,
+                lambda _: block,
                 existing_text,
             )
         else:
@@ -300,18 +314,9 @@ class DreamingEngine:
         if updated_text == existing_text:
             return False
 
-        # Optimistic content-hash check before write (prevent clobbering concurrent human edit)
-        current_disk = self.memory_md.read_text(encoding="utf-8") if self.memory_md.exists() else "# MEMORY.md\n"
-        if hashlib.sha256(current_disk.encode("utf-8")).hexdigest() != before_hash:
-            logger.warning("MEMORY.md changed concurrently during Dreaming; skipping write (optimistic lock)")
-            return False
+        return await self._save_document("MEMORY.md", updated_text, previous)
 
-        self.memory_md.write_text(updated_text, encoding="utf-8")
-        return True
-
-    def _append_dreams_audit(self, summary: dict[str, Any]) -> None:
-        if not self.dreams_md.exists():
-            self.dreams_md.write_text("# DREAMS.md (Offline Consolidation Audit Log)\n\n", encoding="utf-8")
+    async def _append_dreams_audit(self, summary: dict[str, Any]) -> None:
         lines = [
             f"## {summary['timestamp']}",
             f"- 扫描节点：{summary['scanned_nodes']} | 新晋升：{summary['promoted_count']} | "
@@ -323,8 +328,12 @@ class DreamingEngine:
         for old_id, new_id in summary["superseded_pairs"]:
             lines.append(f"  - `[~]` 取代链：`{old_id}` -> `{new_id}`")
         lines.append("")
-        with self.dreams_md.open("a", encoding="utf-8") as fh:
-            fh.write("\n".join(lines) + "\n")
+        for _ in range(4):
+            previous = await self.artifacts.get_text("DREAMS.md")
+            audit = (previous or "# DREAMS.md\n\n") + "\n".join(lines) + "\n"
+            if await self._save_document("DREAMS.md", audit, previous):
+                return
+        raise RuntimeError("画像审计记录并发更新，请重试")
 
     @staticmethod
     def _extract_sentence(text_val: str, pat: re.Pattern[str]) -> str:

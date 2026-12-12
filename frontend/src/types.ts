@@ -1,4 +1,18 @@
+export type TaskStatus = "IDLE" | "QUEUED" | "RUNNING" | "WAITING_USER" | "WAITING_AUTH" |
+  "WAITING_APPROVAL" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "TIMED_OUT";
+
+export interface TaskDelivery {
+  delivery_id: string;
+  session_id: string;
+  payload: { node_id?: string };
+}
+
 export interface SessionItem {
+  session_kind: "main" | "chat" | "branch" | "task";
+  parent_session_id: string | null;
+  task_status: TaskStatus;
+  task_goal: string;
+  result_summary: string;
   id: string;
   title: string;
   active_head_id: string | null;
@@ -152,7 +166,7 @@ export interface ApprovalAction {
   risk_level: string;
   args: Record<string, unknown>;
   preview: Record<string, unknown> | null;
-  status: "PENDING_APPROVAL" | "EXECUTING" | "SUCCEEDED" | "FAILED" | "REJECTED" | "UNDONE";
+  status: "PENDING_APPROVAL" | "EXECUTING" | "SUCCEEDED" | "FAILED" | "REJECTED" | "UNDONE" | "FAILED_NEEDS_REVIEW" | "RECOVERABLE_FAILED";
   result: Record<string, unknown> | null;
   can_undo: boolean;
   tainted: boolean;

@@ -9,10 +9,14 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord
+from aegis_pa.db.models import (
+    ActionExecutionRecord, RunExecutionRecord, SessionNodeRecord, SessionRecord, TurnIdempotencyRecord,
+)
+from aegis_pa.harness.delivery import DeliveryOutboxManager
+from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import ToolRegistry
 from aegis_pa.tenancy import tenant_scope
@@ -59,9 +63,11 @@ class CrashRecoveryManager:
         tree_store: SessionTreeStore,
         tool_registry: ToolRegistry,
         instance_id: str | None = None,
+        delivery_outbox: DeliveryOutboxManager | None = None,
     ) -> None:
         self.db = db
         self.tree_store = tree_store
+        self.delivery_outbox = delivery_outbox
         self.tool_registry = tool_registry
         self.owner_host = socket.gethostname()
         self.instance_id = instance_id or f"{self.owner_host}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
@@ -109,51 +115,30 @@ class CrashRecoveryManager:
             return False, f"remote_hb_fresh:{hb_age:.1f}s"
         return False, "unknown_owner_fresh"
 
-    async def _ensure_reconciled_tool_result_node(
-        self,
-        *,
-        session_id: str,
-        tool_call_id: str,
-        tool_name: str,
-        action_id: str,
-        content: str,
-        details: dict[str, Any],
-        tainted: bool,
-    ) -> bool:
-        """Idempotently append a tool_result node if tool_call_id is still unanswered on the active branch."""
-        if not tool_call_id:
-            return False
-        try:
-            path = await self.tree_store.get_branch_path(session_id)
-            if any(n.get("role") == "tool" and n.get("tool_call_id") == tool_call_id for n in path):
-                return False
-            if not any(
-                n.get("role") == "assistant"
-                and any(str(tc.get("id", "")) == tool_call_id for tc in (n.get("tool_calls") or []))
-                for n in path
-            ):
-                return False
-            sess_meta = await self.tree_store.get_session(session_id)
-            if not sess_meta:
-                return False
-            await self.tree_store.append_node(
-                session_id=session_id,
-                parent_id=sess_meta.get("active_head_id"),
-                node_type="tool_result",
-                role="tool",
-                content=content,
-                tool_call_id=tool_call_id,
-                tool_name=tool_name,
-                details=details,
-                provenance="crash_recovery",
-                tainted=tainted,
-                meta={"action_id": action_id, "reconciled": True},
-                advance_head=True,
-            )
-            return True
-        except Exception as exc:
-            logger.debug("Reconciled tool_result writeback skipped for %s: %s", action_id, exc)
-            return False
+    async def repair_missing_receipts(self) -> int:
+        """Backfill legacy terminal actions whose process died before session writeback."""
+        action = ActionExecutionRecord
+        receipt = SessionNodeRecord
+        has_result = select(receipt.id).where(
+            receipt.tenant_id == action.tenant_id,
+            receipt.user_id == action.user_id,
+            receipt.session_id == action.session_id,
+            receipt.tool_call_id == action.tool_call_id,
+            receipt.role == "tool",
+        ).exists()
+        async with self.db.admin_session() as sess:
+            missing = (await sess.scalars(select(action).where(
+                action.risk_level == "W2",
+                action.status.in_(("SUCCEEDED", "REJECTED", "FAILED", "RECOVERABLE_FAILED", "FAILED_NEEDS_REVIEW")),
+                action.tool_call_id != "",
+                ~has_result,
+            ))).all()
+        repaired = 0
+        for row in missing:
+            async with self.db.session(tenant_id=row.tenant_id, user_id=row.user_id) as sess:
+                if await self.tree_store.stage_approval_receipt(sess, row):
+                    repaired += 1
+        return repaired
 
     async def reconcile_stuck_actions(
         self,
@@ -221,7 +206,7 @@ class CrashRecoveryManager:
                     undo_ref = None
 
                 async with self.db.session(tenant_id=rec_tid, user_id=rec_uid) as sess:
-                    target = await sess.get(ActionExecutionRecord, rec.action_id)
+                    target = await sess.get(ActionExecutionRecord, rec.action_id, with_for_update=True)
                     if target is not None and target.status == "EXECUTING":
                         target.status = new_status
                         target.result_json = json.dumps(result_payload, ensure_ascii=False, default=str)
@@ -230,15 +215,7 @@ class CrashRecoveryManager:
                         target.updated_at = datetime.now(timezone.utc)
                         await sess.flush()
 
-                await self._ensure_reconciled_tool_result_node(
-                    session_id=rec.session_id,
-                    tool_call_id=rec.tool_call_id or "",
-                    tool_name=rec.tool_name,
-                    action_id=rec.action_id,
-                    content=str(result_payload["content"]),
-                    details=result_payload.get("details") or {},
-                    tainted=bool(rec.tainted),
-                )
+                        await self.tree_store.stage_approval_receipt(sess, target)
 
             entry = {
                 "action_id": rec.action_id,
@@ -255,6 +232,69 @@ class CrashRecoveryManager:
 
         return reconciled
 
+    async def _repair_claims(self, stale_after_seconds: float, force_stale: bool) -> None:
+        async with self.db.admin_session() as sess:
+            claims = (await sess.scalars(select(TurnIdempotencyRecord).where(
+                TurnIdempotencyRecord.status == "IN_PROGRESS",
+            ))).all()
+            for claim in claims:
+                eligible, _ = self._should_recover(
+                    owner_host=claim.owner_host, owner_pid=claim.owner_pid, owner_instance_id="",
+                    heartbeat_at=claim.updated_at, stale_after_seconds=stale_after_seconds, force_stale=force_stale,
+                )
+                if eligible:
+                    await sess.execute(update(TurnIdempotencyRecord).where(
+                        TurnIdempotencyRecord.id == claim.id, TurnIdempotencyRecord.status == "IN_PROGRESS",
+                        TurnIdempotencyRecord.updated_at == claim.updated_at,
+                    ).values(
+                        status="INTERRUPTED", response_json=json.dumps({"status": "interrupted"}),
+                    ))
+
+    async def _repair_task_receipts(self, stale_after_seconds: float, force_stale: bool) -> None:
+        # A run can commit a terminal checkpoint and die before the delivery transaction.
+        async with self.db.admin_session() as sess:
+            tasks = (await sess.scalars(select(SessionRecord).where(
+                SessionRecord.session_kind == "task", SessionRecord.task_status.in_(("RUNNING", "QUEUED")),
+            ))).all()
+        for task in tasks:
+            with tenant_scope(tenant_id=task.tenant_id, user_id=task.user_id):
+                async with self.db.session() as sess:
+                    query = select(RunExecutionRecord).where(RunExecutionRecord.session_id == task.id)
+                    if task.task_run_id:
+                        query = query.where(RunExecutionRecord.run_id == task.task_run_id)
+                    run = await sess.scalar(query.order_by(RunExecutionRecord.started_at.desc()).limit(1))
+                    if run and run.status in ("PREPARING", "QUEUED", "RUNNING"):
+                        continue
+                    if not run and not force_stale:
+                        then = task.updated_at.replace(tzinfo=timezone.utc)
+                        if (datetime.now(timezone.utc) - then).total_seconds() < stale_after_seconds:
+                            continue
+                    result = {
+                        "run_id": run.run_id if run else f"lost_{task.id}",
+                        "status": run.status.lower() if run else "interrupted",
+                    }
+                    if run and run.status == "COMPLETED" and run.head_node_id:
+                        node = await sess.get(SessionNodeRecord, run.head_node_id)
+                        if node and node.session_id == task.id and node.role == "assistant":
+                            result["assistant_node"] = {"content": node.content}
+                    elif run and run.status == "FAILED" and run.error_text.endswith("_exceeded"):
+                        result["status"] = run.error_text
+                    elif run and run.status in ("AWAITING_APPROVAL", "INTERRUPTED"):
+                        actions = await sess.scalars(select(ActionExecutionRecord.action_id).where(
+                            ActionExecutionRecord.session_id == task.id,
+                            ActionExecutionRecord.status.in_(("PENDING_APPROVAL", "EXECUTING")),
+                        ))
+                        pending = [{"action_id": action} for action in actions]
+                        if pending:
+                            result.update(status="awaiting_approval", pending_approvals=pending)
+                    plan = ExecutionPlan.from_dict(json.loads(run.plan_json)) if run and run.plan_json else None
+                if self.delivery_outbox and task.parent_session_id:
+                    await self.delivery_outbox.finish_task(
+                        self.tree_store, self.tree_store._session_dict(task), result, plan=plan,
+                    )
+                else:
+                    await self.tree_store.update_session(task.id, task_status="FAILED", result_summary="任务中断。")
+
     async def repair_interrupted_runs(
         self,
         *,
@@ -264,12 +304,21 @@ class CrashRecoveryManager:
         async with self.db.admin_session() as sess:
             runs = (
                 await sess.execute(
-                    select(RunExecutionRecord).where(RunExecutionRecord.status == "RUNNING")
+                    select(RunExecutionRecord).where(RunExecutionRecord.status.in_(("PREPARING", "QUEUED", "RUNNING")))
                 )
             ).scalars().all()
 
         repaired_runs: list[dict[str, Any]] = []
         for r in runs:
+            if r.status == "QUEUED" and r.queue_deadline and not force_stale:
+                # A queued task belongs to the broker, not the gateway which enqueued it.
+                if r.queue_deadline.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc):
+                    continue
+                async with self.db.admin_session() as sess:
+                    await sess.execute(update(RunExecutionRecord).where(
+                        RunExecutionRecord.run_id == r.run_id, RunExecutionRecord.status == "QUEUED",
+                    ).values(status="TIMED_OUT", finished_at=datetime.now(timezone.utc)))
+                continue
             eligible, reason = self._should_recover(
                 owner_host=r.owner_host or "",
                 owner_pid=int(r.pid or 0),
@@ -285,6 +334,16 @@ class CrashRecoveryManager:
             rec_uid = getattr(r, "user_id", "default") or "default"
             repaired_tool_ids: list[str] = []
             with tenant_scope(tenant_id=rec_tid, user_id=rec_uid):
+                async with self.db.session() as sess:
+                    changed = await sess.execute(update(RunExecutionRecord).where(
+                        RunExecutionRecord.run_id == r.run_id, RunExecutionRecord.status == r.status,
+                        RunExecutionRecord.heartbeat_at == r.heartbeat_at,
+                    ).values(
+                        status="INTERRUPTED", error_text=f"Process exited before run completion ({reason}).",
+                        finished_at=datetime.now(timezone.utc),
+                    ))
+                    if not changed.rowcount:
+                        continue
                 try:
                     path = await self.tree_store.get_branch_path(r.session_id)
                     seen_tcs: list[tuple[str, str]] = []
@@ -333,14 +392,6 @@ class CrashRecoveryManager:
                 except Exception as exc:
                     logger.warning("Session %s dangling tool repair warning: %s", r.session_id, exc)
 
-                async with self.db.session(tenant_id=rec_tid, user_id=rec_uid) as sess:
-                    rec = await sess.get(RunExecutionRecord, r.run_id)
-                    if rec is not None and rec.status == "RUNNING":
-                        rec.status = "INTERRUPTED"
-                        rec.error_text = f"Process exited before run completion ({reason}); repaired on startup."
-                        rec.finished_at = datetime.now(timezone.utc)
-                        await sess.flush()
-
             repaired_runs.append(
                 {
                     "run_id": r.run_id,
@@ -351,6 +402,8 @@ class CrashRecoveryManager:
                     "repaired_dangling_tool_calls": repaired_tool_ids,
                 }
             )
+        await self._repair_claims(stale_after_seconds, force_stale)
+        await self._repair_task_receipts(stale_after_seconds, force_stale)
         return repaired_runs
 
     async def run_startup_recovery(
@@ -362,6 +415,7 @@ class CrashRecoveryManager:
         actions = await self.reconcile_stuck_actions(
             stale_after_seconds=stale_after_seconds, force_stale=force_stale
         )
+        receipts = await self.repair_missing_receipts()
         runs = await self.repair_interrupted_runs(
             stale_after_seconds=stale_after_seconds, force_stale=force_stale
         )
@@ -369,5 +423,6 @@ class CrashRecoveryManager:
             "reconciled_actions": actions,
             "repaired_runs": runs,
             "actions_count": len(actions),
+            "repaired_receipts": receipts,
             "runs_count": len(runs),
         }

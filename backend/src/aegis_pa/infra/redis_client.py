@@ -223,6 +223,38 @@ class RedisControlPlane:
 
     # ---- Event Bus (Durable Redis Stream + Single-Connection Pub/Sub Multiplexer) ----
 
+    def has_subscriber(self, session_id: str) -> bool:
+        return bool(self._event_subs.get(session_id) or self._broker.event_subs.get(session_id))
+
+    async def primary_online(self, session_id: str) -> bool:
+        if self.has_subscriber(session_id):
+            return True
+        if not self._connected or self._client is None:
+            return False
+        try:
+            return bool(await self._client.zcount(f"pa:online:{session_id}", time.time(), "+inf"))
+        except aioredis.RedisError:
+            logger.warning("Redis presence unavailable for %s", session_id)
+            return False
+
+    async def _mark_present(self, key: str, member: str) -> None:
+        if self._client is None:
+            return
+        try:
+            now = time.time()
+            async with self._client.pipeline() as pipe:
+                pipe.zremrangebyscore(key, "-inf", now)
+                pipe.zadd(key, {member: now + 45})
+                pipe.expire(key, 60)
+                await pipe.execute()
+        except aioredis.RedisError:
+            logger.warning("Could not renew SSE presence")
+
+    async def _renew_presence(self, key: str, member: str) -> None:
+        while self._client is not None and self._connected:
+            await asyncio.sleep(15)
+            await self._mark_present(key, member)
+
     def _stream_key(self, session_id: str) -> str:
         return f"pa:events:{session_id}"
 
@@ -276,9 +308,13 @@ class RedisControlPlane:
         if self._client is not None and self._connected:
             key = self._stream_key(session_id)
             q: asyncio.Queue[tuple[str, str, dict[str, Any]]] = asyncio.Queue(maxsize=256)
+            presence_key = f"pa:online:{session_id}"
+            member = uuid.uuid4().hex
             self._event_subs[session_id].add(q)
+            presence = asyncio.create_task(self._renew_presence(presence_key, member))
             last_seen_tuple: tuple[int, int] = (0, 0)
             try:
+                await self._mark_present(presence_key, member)
                 if last_id != "$":
                     min_id = "-" if last_id in ("0", "0-0") else f"({last_id}"
                     try:
@@ -307,6 +343,13 @@ class RedisControlPlane:
                     except asyncio.TimeoutError:
                         yield ("", "ping", {"ts": time.time()})
             finally:
+                presence.cancel()
+                await asyncio.gather(presence, return_exceptions=True)
+                if self._client is not None:
+                    try:
+                        await self._client.zrem(presence_key, member)
+                    except aioredis.RedisError:
+                        logger.warning("SSE presence will expire by TTL")
                 self._event_subs[session_id].discard(q)
                 if not self._event_subs[session_id]:
                     self._event_subs.pop(session_id, None)

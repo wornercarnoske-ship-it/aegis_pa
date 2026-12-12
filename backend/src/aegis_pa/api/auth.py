@@ -134,9 +134,9 @@ async def resolve_authenticated_tenant(
         raise HTTPException(status_code=401, detail="Invalid or expired tenant bearer token")
 
     # 2. Local console passphrase / cookie auth (with optional explicit tenant headers)
+    if settings.aegis_enterprise_mode:
+        raise HTTPException(status_code=401, detail="Bearer tenant token required in enterprise mode")
     if not settings.aegis_auth_passphrase:
-        if settings.aegis_enterprise_mode:
-            raise HTTPException(status_code=401, detail="Bearer tenant token required in enterprise mode")
         tctx = _extract_header_tenant(request)
         request.state.tenant = tctx
         return tctx

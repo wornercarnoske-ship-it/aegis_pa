@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import csv
 import json
 import logging
 import os
@@ -607,6 +608,29 @@ class IsolatedFileAnalyzer:
         if self.remote_microvm_backend is not None:
             await self.remote_microvm_backend.close()
 
+    @staticmethod
+    def _merge_csv_files(sources: list[Path], target: Path) -> None:
+        header = None
+        with target.open("w", encoding="utf-8", newline="") as out:
+            writer = csv.writer(out)
+            for path in sources:
+                with path.open(encoding="utf-8-sig", newline="") as stream:
+                    reader = csv.reader(stream, strict=True)
+                    fields = next(reader, None)
+                    if not fields or len(set(fields)) != len(fields):
+                        raise ValueError(f"CSV 表头无效: {path.name}")
+                    if header is None:
+                        header = fields
+                        writer.writerow(header)
+                    elif fields != header:
+                        raise ValueError(f"CSV 列名或顺序不一致: {path.name}")
+                    for row in reader:
+                        if not row:
+                            continue
+                        if len(row) != len(header):
+                            raise ValueError(f"CSV 列数不一致: {path.name} 第 {reader.line_num} 行")
+                        writer.writerow(row)
+
     async def analyze_csv_isolated(
         self,
         filename: str,
@@ -614,9 +638,15 @@ class IsolatedFileAnalyzer:
         value_col: str = "",
         *,
         use_docker: bool | None = None,
+        filenames: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Run deterministic CSV analysis in Docker container (when available) or clean-env subprocess."""
-        target = self._safe_resolve_file(filename)
+        """Analyze a single file or combine same-schema uploads in a private temporary directory."""
+        names = filenames or [filename]
+        if not 1 <= len(names) <= 20:
+            raise ValueError("每次可合并 1 至 20 份 CSV")
+        sources = [self._safe_resolve_file(name) for name in names]
+        if len(set(sources)) != len(sources):
+            raise ValueError("请勿重复指定同一份 CSV")
         if use_docker is False:
             backend: L3ExecutionBackend = self.subprocess_backend
         elif use_docker is True:
@@ -624,15 +654,21 @@ class IsolatedFileAnalyzer:
         else:
             backend = await self._pick_backend(require_docker=False)
 
-        res = await backend.run_python(
-            script=_CSV_ANALYSIS_SCRIPT,
-            args=[str(target), group_by, value_col],
-            input_file=target,
-            timeout_seconds=12.0,
-        )
+        with tempfile.TemporaryDirectory(dir=self.outputs_dir, prefix="csv-") as td:
+            target = sources[0]
+            if len(sources) > 1:
+                target = Path(td) / "merged.csv"
+                await asyncio.to_thread(self._merge_csv_files, sources, target)
+            res = await backend.run_python(
+                script=_CSV_ANALYSIS_SCRIPT,
+                args=[str(target), group_by, value_col],
+                input_file=target,
+                timeout_seconds=12.0,
+            )
         if not res.ok:
             raise RuntimeError(res.stderr[:400] or f"L3 analysis failed (rc={res.returncode})")
         data = json.loads(res.stdout)
+        data["source_files"] = [p.name for p in sources]
         data["sandbox_backend"] = res.backend
         data["elapsed_ms"] = res.elapsed_ms
         return data
@@ -677,6 +713,11 @@ class IsolatedFileAnalyzer:
 def register_file_analysis_tools(registry: ToolRegistry, analyzer: IsolatedFileAnalyzer) -> None:
     async def analyze_uploaded_csv(args: dict[str, Any]) -> ToolOutcome:
         filename = str(args.get("filename") or "").strip()
+        names = args.get("filenames")
+        if names is not None:
+            if filename or not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+                return ToolOutcome(content="请提供单个 filename 或非空 filenames 列表。", ok=False)
+            filename = ", ".join(names)
         if not filename:
             files = analyzer.list_uploads()
             if not files:
@@ -685,7 +726,7 @@ def register_file_analysis_tools(registry: ToolRegistry, analyzer: IsolatedFileA
         group_by = str(args.get("group_by") or "").strip()
         value_col = str(args.get("value_col") or "").strip()
         try:
-            stats = await analyzer.analyze_csv_isolated(filename, group_by=group_by, value_col=value_col)
+            stats = await analyzer.analyze_csv_isolated(filename, group_by=group_by, value_col=value_col, filenames=names)
         except Exception as exc:
             return ToolOutcome(content=f"L3 隔离分析失败：{exc}", ok=False)
 
@@ -731,7 +772,11 @@ def register_file_analysis_tools(registry: ToolRegistry, analyzer: IsolatedFileA
             parameters={
                 "type": "object",
                 "properties": {
-                    "filename": {"type": "string", "description": "已上传文件名，如 expenses.csv"},
+                    "filename": {"type": "string", "description": "单个已上传文件名，如 expenses.csv"},
+                    "filenames": {
+                        "type": "array", "items": {"type": "string"}, "maxItems": 20,
+                        "description": "需合并统计的同列 CSV 文件名列表，与 filename 二选一",
+                    },
                     "group_by": {"type": "string", "description": "可选，按哪一列分组汇总"},
                     "value_col": {"type": "string", "description": "可选，分组求和的数值列名"},
                 },

@@ -5,7 +5,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import desc, select, text
+from sqlalchemy import func, or_, select, text, tuple_
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import SessionNodeRecord, SessionRecord
@@ -110,10 +110,13 @@ class HistoryRecallService:
                 )
                 if session_id:
                     stmt = stmt.where(SessionNodeRecord.session_id == session_id)
-                stmt = stmt.order_by(desc(SessionNodeRecord.created_at)).limit(400)
-                rows_orm = (await sess.execute(stmt)).all()
                 q_low = q.lower()
-                terms = [t for t in re.findall(r"[a-z0-9_.\-]+|[\u4e00-\u9fff]{1,4}", q_low) if t]
+                terms = re.findall(r"[a-z0-9_.\-]+|[\u4e00-\u9fff]{1,4}", q_low)[:12]
+                column = func.lower(SessionNodeRecord.content)
+                exact = column.contains(q_low, autoescape=True)
+                stmt = stmt.where(or_(exact, *(column.contains(t, autoescape=True) for t in terms)))
+                stmt = stmt.order_by(exact.desc(), SessionNodeRecord.created_at.desc(), SessionNodeRecord.id.desc())
+                rows_orm = (await sess.execute(stmt.limit(400))).all()
                 scored: list[tuple[float, dict[str, Any]]] = []
                 for node, skind, stitle in rows_orm:
                     body = str(node.content or "")
@@ -179,20 +182,6 @@ class HistoryRecallService:
 
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             target_sid = session_id
-            if node_id and not target_sid:
-                anchor = (
-                    await sess.execute(
-                        select(SessionNodeRecord).where(
-                            SessionNodeRecord.id == node_id,
-                            SessionNodeRecord.tenant_id == ctx.tenant_id,
-                            SessionNodeRecord.user_id == ctx.user_id,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if anchor is None:
-                    return {"found": False, "nodes": [], "error": "未找到该历史消息节点（或无权访问）。"}
-                target_sid = anchor.session_id
-
             stmt = select(SessionNodeRecord).where(
                 SessionNodeRecord.tenant_id == ctx.tenant_id,
                 SessionNodeRecord.user_id == ctx.user_id,
@@ -211,22 +200,27 @@ class HistoryRecallService:
                 except ValueError:
                     pass
 
-            rows = (
-                await sess.execute(stmt.order_by(SessionNodeRecord.created_at.asc()).limit(500))
-            ).scalars().all()
-
-            if not rows:
-                return {"found": False, "nodes": [], "error": "未找到匹配的历史原文记录。"}
-
+            created, nid = SessionNodeRecord.created_at, SessionNodeRecord.id
             if node_id:
-                idx = next((i for i, r in enumerate(rows) if r.id == node_id), None)
-                if idx is None:
+                anchor = await sess.scalar(stmt.where(nid == node_id))
+                if anchor is None:
                     return {"found": False, "nodes": [], "error": "未找到该消息节点（或无权访问）。"}
-                lo = max(0, idx - eff_before)
-                hi = min(len(rows), idx + eff_after + 1)
-                selected = rows[lo:hi]
+                target_sid = anchor.session_id
+                stmt = stmt.where(SessionNodeRecord.session_id == target_sid)
+                key = tuple_(created, nid)
+                cursor = (anchor.created_at, anchor.id)
+                earlier = await sess.scalars(
+                    stmt.where(key < cursor).order_by(created.desc(), nid.desc()).limit(eff_before)
+                )
+                later = await sess.scalars(
+                    stmt.where(key > cursor).order_by(created, nid).limit(eff_after)
+                )
+                selected = [*reversed(earlier.all()), anchor, *later.all()]
             else:
-                selected = rows[-min(12, len(rows)) :]
+                newest = await sess.scalars(stmt.order_by(created.desc(), nid.desc()).limit(12))
+                selected = list(reversed(newest.all()))
+                if not selected:
+                    return {"found": False, "nodes": [], "error": "未找到匹配的历史原文记录。"}
 
             out_nodes: list[dict[str, Any]] = []
             used_chars = 0
@@ -234,11 +228,13 @@ class HistoryRecallService:
             for r in selected:
                 txt = str(r.content or "")
                 remaining = eff_max_chars - used_chars
+                if node_id and r is not anchor and (r.created_at, r.id) < cursor:
+                    remaining -= min(eff_max_chars, len(anchor.content or ""))
                 if remaining <= 0:
                     truncated = True
-                    break
+                    continue
                 if len(txt) > remaining:
-                    txt = txt[:remaining] + "...[truncated]"
+                    txt = txt[:remaining]
                     truncated = True
                 used_chars += len(txt)
                 out_nodes.append(

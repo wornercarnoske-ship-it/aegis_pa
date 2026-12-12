@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from aegis_pa.runtime.tools import ToolRegistry, ToolSpec
@@ -33,16 +33,16 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         title="天气与时间换算",
         summary="查询实时与未来天气、确定性时区与农历换算",
         tier="native",
-        tool_names=("weather_forecast", "datetime_info"),
+        tool_names=("weather_forecast", "datetime_calc"),
         risk_level="R0",
-        keywords=("天气", "气温", "下雨", "穿衣", "几点", "时间", "时区", "农历", "星期几", "weather", "time"),
+        keywords=("天气", "气温", "下雨", "穿衣", "几点", "时间", "时区", "几号", "农历", "星期几", "weather", "time"),
     ),
     CapabilityDomain(
         key="finance",
         title="股票行情与汇率查询",
         summary="只读查询 A/港/美股行情与实时汇率（严禁交易下单）",
         tier="native",
-        tool_names=("stock_quote", "fx_rate"),
+        tool_names=("stock_quote", "fx_convert"),
         risk_level="R0",
         keywords=("股票", "股价", "行情", "茅台", "涨跌", "汇率", "美元", "日元", "stock", "aapl", "tsla", "nvda"),
     ),
@@ -51,7 +51,7 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         title="网页搜索与新闻调研",
         summary="多源网页检索、新闻摘要、深度对比与安全正文提取",
         tier="native",
-        tool_names=("web_search", "news_search", "web_fetch", "deep_research", "dispatch_subagent"),
+        tool_names=("web_search", "news_search", "web_fetch_page", "perplexity_research", "dispatch_subagent"),
         risk_level="R0",
         keywords=("搜索", "搜一下", "新闻", "对比", "调研", "深度调研", "报告", "攻略", "签证", "高铁", "机票", "网页", "research", "news", "search"),
     ),
@@ -85,11 +85,11 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         title="邮件草稿与审批发送",
         summary="创建草稿（W1）或在人工确认后幂等正式发送邮件（W2）",
         tier="gated",
-        tool_names=("email_draft_create", "email_send"),
+        tool_names=("email_draft", "email_send"),
         risk_level="W2",
-        required_google_capability="gmail_send",
+        required_google_capability="gmail_write",
         supports_sandbox_fallback=True,
-        keywords=("发邮件", "回邮件", "写邮件", "起草邮件", "报备邮件", "发送邮件", "邮件草稿", "send email"),
+        keywords=("发邮件", "回邮件", "写邮件", "起草邮件", "报备邮件", "发送邮件", "邮件草稿", "草稿", "send email"),
     ),
     CapabilityDomain(
         key="calendar_read",
@@ -118,7 +118,7 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         title="长期用户记忆读写",
         summary="按需检索或显式记录用户长期偏好、联系人与事实",
         tier="native",
-        tool_names=("memory_search", "memory_write"),
+        tool_names=("memory_search", "memory_remember"),
         risk_level="W1",
         keywords=("记住", "偏好", "过敏", "记忆", "记得", "备忘", "remember"),
     ),
@@ -136,11 +136,11 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         title="沙箱现场合成（计算/文档/表格处理）",
         summary="针对无专用连接器的纯计算、CSV/表格分析、多源清洗与对比汇总，通过 L1/L3 沙箱现场写代码完成",
         tier="synthesizable",
-        tool_names=("codemode_run", "analyze_uploaded_file", "list_uploaded_files"),
+        tool_names=("codemode_run", "analyze_uploaded_csv", "run_sandbox_python"),
         risk_level="R0",
         keywords=(
             "csv", "excel", "表格", "账单", "环比", "同比", "合并", "统计", "汇总",
-            "计算", "图表", "清洗", "脚本", "排序", "打分", "analyze", "spreadsheet",
+            "计算", "图表", "清洗", "脚本", "排序", "打分", "analyze", "spreadsheet", "codemode",
         ),
     ),
     # ---- L4a: Hard Policy Forbidden Boundaries (W3) ----
@@ -243,6 +243,17 @@ class CapabilityRegistry:
         self.tool_registry = tool_registry
         self._domains: dict[str, CapabilityDomain] = {d.key: d for d in domains}
 
+    def validate_builtin_tools(self) -> None:
+        # A deliberately partial SDK registry is valid. Check only fully assembled app/worker profiles.
+        missing = [
+            f"{domain.key}.{name}"
+            for domain in self._domains.values()
+            for name in domain.tool_names
+            if self.tool_registry.get_spec(name) is None
+        ]
+        if missing:
+            raise ValueError("未注册的能力工具: " + ", ".join(missing))
+
     def register_domain(self, domain: CapabilityDomain) -> None:
         self._domains[domain.key] = domain
 
@@ -278,6 +289,12 @@ class CapabilityRegistry:
         granted_google_caps: dict[str, bool] | None = None,
         local_sandbox_enabled: bool = True,
     ) -> dict[str, Any]:
+        if key == "dynamic_extensions" and (extra := self._dynamic_mcp_tools()):
+            return {
+                "key": key, "title": "动态扩展", "exists": True, "tier": "native",
+                "availability": "ready", "reason_code": None, "missing_auth": None,
+                "tools": [item.name for item in extra],
+            }
         domain = self._domains.get(key)
         if domain is None:
             return {
@@ -483,6 +500,4 @@ class CapabilityRegistry:
 
         # Deterministic alphabetical order guarantees Prefix Cache stability within domain subset
         filtered = [s for s in all_specs if s.name in allowed_tool_names]
-        if not filtered:
-            return [s.to_openai_schema() for s in all_specs]
         return [s.to_openai_schema() for s in filtered]

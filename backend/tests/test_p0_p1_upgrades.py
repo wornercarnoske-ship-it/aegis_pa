@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -23,12 +21,10 @@ from aegis_pa.llm.q_llm import QuarantineExtractor
 from aegis_pa.llm.router import DecisionResult, LLMResponse, LLMUsage, ToolCallItem
 from aegis_pa.memory.dreaming import DreamingEngine
 from aegis_pa.memory.store import MemoryStore
-from aegis_pa.runtime.compaction import StructuredCompactor, extract_entity_anchors
+from aegis_pa.runtime.compaction import StructuredCompactor
 from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.runtime.hooks import (
-    FinalAnswerContext,
     HarnessHook,
-    HookRegistry,
     ModelCallContext,
     create_default_hook_registry,
 )
@@ -154,12 +150,14 @@ async def test_deepseek_thinking_protocol_and_hot_cold_cache_policy(tmp_path: Pa
     assert stats2.prefix_cache_status == "hit"
 
     # Verify hot cache raises compaction threshold (0.85) vs cold (0.72):
-    # System prompt (~1073 chars) + ~650 chars payload + JSON overhead => ~780 tokens (~78% of 1000-token window)
+    # Size the window from the actual projection so prompt edits do not move this case across a boundary.
     medium_branch = [
         {"id": "m1", "role": "user", "node_type": "user", "content": "X" * 350},
         {"id": "m2", "role": "assistant", "node_type": "assistant", "content": "Y" * 250},
         {"id": "m3", "role": "user", "node_type": "user", "content": "Z" * 50},
     ]
+    _, sample = projector.project(session_id="size_reference", branch_nodes=medium_branch, tools_schema=[])
+    projector.context_window_tokens = round(sample.estimated_prompt_tokens / 0.78)
     _, s_cold = projector.project(session_id="s_cold_test", branch_nodes=medium_branch, tools_schema=[])
     # Force hot session state on s_hot_test
     projector.project(session_id="s_hot_test", branch_nodes=[{"id": "i1", "role": "user", "node_type": "user", "content": "hi"}], tools_schema=[])
@@ -168,6 +166,10 @@ async def test_deepseek_thinking_protocol_and_hot_cold_cache_policy(tmp_path: Pa
     assert s_cold.needs_compaction is True
     assert s_hot.cache_temperature == "hot"
     assert s_hot.needs_compaction is False  # Hot cache avoids unnecessary prefix bust!
+    projector.context_window_tokens = round(sample.estimated_prompt_tokens / 0.86)
+    _, over_limit = projector.project(session_id="s_hot_test", branch_nodes=medium_branch, tools_schema=[])
+    assert over_limit.cache_temperature == "hot"
+    assert over_limit.utilization_ratio >= 0.85 and over_limit.needs_compaction
 
 
 # ---- P1-1 & P1-2: Lifecycle Hooks + Outbound DLP on Whitelisted Email ----

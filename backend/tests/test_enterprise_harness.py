@@ -23,9 +23,9 @@ from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import MemoryItemRecord, SessionRecord
 from aegis_pa.infra.artifact_store import DatabaseArtifactStore
 from aegis_pa.infra.redis_client import InMemoryRedisBroker, RedisControlPlane
-from aegis_pa.infra.worker_pool import BackpressureError, DistributedTaskBroker, HarnessWorker
+from aegis_pa.infra.worker_pool import BackpressureError, DistributedTaskBroker
 from aegis_pa.llm.embeddings import LocalEmbeddingService
-from aegis_pa.llm.gateway import EndpointPool, TenantQuotaExceededError, UpstreamEndpoint
+from aegis_pa.llm.gateway import TenantQuotaExceededError
 from aegis_pa.llm.router import DecisionResult, LLMResponse, LLMRouter, ToolCallItem
 from aegis_pa.memory.store import MemoryStore
 from aegis_pa.proactive.routines import RoutineScheduler
@@ -43,8 +43,8 @@ from aegis_pa.security.vault import CredentialVault
 from aegis_pa.sdk import AegisHarness
 from aegis_pa.tenancy import tenant_scope
 
-PG_LOCAL_URL = "postgresql+asyncpg://aegis:aegis_local_dev@127.0.0.1:5439/aegis_pa"
-REDIS_LOCAL_URL = "redis://127.0.0.1:6389/0"
+PG_LOCAL_URL = os.environ.get("AEGIS_TEST_DATABASE_URL", "postgresql+asyncpg://aegis:aegis_local_dev@127.0.0.1:5439/aegis_pa")
+REDIS_LOCAL_URL = os.environ.get("AEGIS_TEST_REDIS_URL", "redis://127.0.0.1:6389/0")
 
 
 class _StubRouter:

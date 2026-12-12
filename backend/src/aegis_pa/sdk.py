@@ -220,10 +220,12 @@ class AegisHarness:
         await db.init_schema()
         redis_cp = RedisControlPlane(
             redis_url or None,
-            use_memory_fallback=True,
+            use_memory_fallback=cfg.aegis_execution_mode != "distributed",
             shared_broker=shared_redis_broker,
         )
-        await redis_cp.connect()
+        if not await redis_cp.connect() and cfg.aegis_execution_mode == "distributed":
+            await db.close()
+            raise RuntimeError("Distributed execution requires Redis")
 
         artifact_store = DatabaseArtifactStore(db=db, local_fallback_dir=ws if not stateless_mode else None)
         tree_store = SessionTreeStore(db=db, workspace_dir=ws, stateless_mode=stateless_mode)
@@ -271,9 +273,14 @@ class AegisHarness:
 
         hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry, instance_id=inst_id)
         recovery_manager = CrashRecoveryManager(
-            db=db, tree_store=tree_store, tool_registry=tool_registry, instance_id=inst_id
+            db=db, tree_store=tree_store, tool_registry=tool_registry, delivery_outbox=delivery_outbox, instance_id=inst_id
         )
         compactor = StructuredCompactor(tree_store=tree_store, llm_router=llm_router)
+        task_broker = DistributedTaskBroker(
+            redis_cp=redis_cp,
+            max_pending_per_tenant=cfg.tenant_default_max_concurrency * 2,
+        )
+
         runtime = AgentRuntime(
             settings=cfg,
             tree_store=tree_store,
@@ -285,6 +292,8 @@ class AegisHarness:
             hooks=hook_registry,
             compactor=compactor,
             capability_registry=capability_registry,
+            delivery_outbox=delivery_outbox,
+            task_broker=task_broker if cfg.aegis_execution_mode == "distributed" else None,
             instance_id=inst_id,
         )
         orchestrator = ResidentSessionOrchestrator(
@@ -297,11 +306,6 @@ class AegisHarness:
             suspension_manager=suspension_manager,
             gap_ledger=gap_ledger,
         )
-        task_broker = DistributedTaskBroker(
-            redis_cp=redis_cp,
-            max_pending_per_tenant=cfg.tenant_default_max_concurrency * 2,
-        )
-
         inst = cls(
             settings=cfg,
             db=db,

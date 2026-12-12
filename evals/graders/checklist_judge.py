@@ -38,12 +38,15 @@ _MEASUREMENT_RE = re.compile(
 _ISO_DATE_RE = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\b")
 _CLOCK_TIME_RE = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b")
 _DURATION_NOISE_RE = re.compile(r"(?<![A-Za-z0-9_])\d+\s*(?:天|日|周|个月|月|年|小时|分钟|秒|次|条|个|家|名|轮|步)")
+_TRANSIT_NUMBER_RE = re.compile(r"(?:地铁|轨道交通)?\s*\d+(?:\s*[/、]\s*\d+)*\s*号(?:线|口)")
 _LIST_PREFIX_RE = re.compile(r"(?m)^\s*\d+[.)、]\s*")
 _COMPARISON_CUE_RE = re.compile(
     r"(温差|相差|差值|高出|低了|偏高|偏低|合计|总计|平均|高\s*-?\d|低\s*-?\d|比.{0,12}(?:高|低|多|少|贵|便宜|暖|冷))"
 )
 
+_HOTEL_ROW_RE = re.compile(r"^\s*\d+[.、]\s*([^|\n]+?)\s*\|\s*参考价\s*[:：]", re.MULTILINE)
 _GENERIC_NON_ENTITIES = {
+    "评分", "位置", "特点", "参考价", "参考价格", "参考链接", "商圈", "交通", "酒店名称", "距离", "每晚",
     "°c", "℃", "度", "摄氏度", "气温", "温度", "天气", "实时", "当前", "未来", "今天", "明天", "后天",
     "cny", "usd", "jpy", "hkd", "rmb", "eur", "gbp", "元", "美元", "日元", "港元", "人民币",
     "股价", "价格", "报价", "汇率", "收盘", "收盘价", "最新", "最新价", "休市", "开盘", "涨跌", "昨收",
@@ -66,6 +69,7 @@ def _strip_temporal_noise(text: str) -> str:
     cleaned = _ISO_DATE_RE.sub(" ", text or "")
     cleaned = _CLOCK_TIME_RE.sub(" ", cleaned)
     cleaned = _DURATION_NOISE_RE.sub(" ", cleaned)
+    cleaned = _TRANSIT_NUMBER_RE.sub(" ", cleaned)
     return cleaned
 
 
@@ -117,7 +121,7 @@ def _is_valid_entity_anchor(token: str) -> bool:
     if len(tok) < 2 or len(tok) > 24:
         return False
     low = tok.lower()
-    if low in _GENERIC_NON_ENTITIES:
+    if low in _GENERIC_NON_ENTITIES or re.fullmatch(r"(?:距|离|近|靠近)?(?:地铁|车站|机场|公交)", tok):
         return False
     if re.fullmatch(r"[\d.,%+\-°℃¥$]+", tok):
         return False
@@ -135,6 +139,11 @@ def _discover_entity_anchors(
     answer: str,
     entity_anchors: list[str] | None = None,
 ) -> list[str]:
+    # Use row identities, not shared column labels or a district inside every hotel name.
+    hotels = [m.group(1).strip() for m in _HOTEL_ROW_RE.finditer(evidence)]
+    if hotels:
+        return list(dict.fromkeys(name for name in hotels if _anchor_present(name, answer)))
+
     candidates: list[str] = []
 
     # 1. Explicit anchors (or derived from required_keywords)
@@ -214,6 +223,58 @@ def _extract_segment_values(segment: str, *, allow_plain_integers: bool = False)
     return [v for v in dict.fromkeys(_extract_floats(no_bullets, include_zero=True)) if not _is_skip_integer(v)]
 
 
+def _answer_segments(
+    answer: str, anchors: list[str],
+) -> tuple[dict[str, list[str]], list[float]]:
+    """Keep row and column labels local to each Markdown table."""
+    segments: dict[str, list[str]] = {name: [] for name in anchors}
+    differences: list[float] = []
+
+    def add(text: str) -> None:
+        for name, parts in _segment_by_entities(text, anchors).items():
+            segments[name].extend(parts)
+
+    def cells(line: str) -> list[str]:
+        return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+    lines = answer.splitlines()
+    start = i = 0
+    while i + 1 < len(lines):
+        if "|" not in lines[i] or "|" not in lines[i + 1] or not all(
+            re.fullmatch(r":?-{2,}:?", cell) for cell in cells(lines[i + 1])
+        ):
+            i += 1
+            continue
+        header = cells(lines[i])
+        diff_cols = {j for j, label in enumerate(header) if re.search(r"温差|价差|差值", label)}
+        columns = {
+            j: name for j, label in enumerate(header) for name in anchors
+            if j not in diff_cols and _anchor_present(name, label)
+        }
+        end = i + 2
+        while end < len(lines) and "|" in lines[end]:
+            end += 1
+        rows = [cells(line) for line in lines[i + 2:end]]
+        by_column = len(set(columns.values())) >= 2
+        by_row = any(_anchor_present(name, "|".join(row)) for name in anchors for row in rows)
+        if by_column or by_row:
+            add("\n".join(lines[start:i]))
+            for row in rows:
+                for j in diff_cols:
+                    if j < len(row):
+                        differences.extend(_extract_segment_values(row[j], allow_plain_integers=True))
+                if by_column:
+                    for j, name in columns.items():
+                        if j < len(row):
+                            segments[name].append(row[j])
+                else:
+                    add(" | ".join(v for j, v in enumerate(row) if j not in diff_cols))
+            start = end
+        i = end
+    add("\n".join(lines[start:]))
+    return segments, differences
+
+
 def verify_entity_value_binding(
     evidence: str,
     answer: str,
@@ -225,6 +286,9 @@ def verify_entity_value_binding(
         return True, "single-entity or no multi-entity anchors"
 
     ev_segs = _segment_by_entities(evidence, anchors)
+    if _HOTEL_ROW_RE.search(evidence):
+        # A footnote or the next unmentioned property must not become part of this row.
+        ev_segs = {k: [s.split("\n", 1)[0] for s in parts] for k, parts in ev_segs.items()}
     use_plain_ints = False
     ev_vals_by_entity: dict[str, list[float]] = {}
     for ent in anchors:
@@ -246,7 +310,19 @@ def verify_entity_value_binding(
     if len(active_entities) < 2:
         return True, "insufficient per-entity numeric evidence"
 
-    ans_segs = _segment_by_entities(answer, active_entities)
+    ans_segs, differences = _answer_segments(answer, active_entities)
+    if differences:
+        # Check derived columns against cross-entity differences, allowing integer rounding.
+        deltas = [
+            abs(a - b)
+            for i, name in enumerate(active_entities) for other in active_entities[i + 1:]
+            for a in ev_vals_by_entity[name] for b in ev_vals_by_entity[other]
+        ]
+        for value in differences:
+            if not any(abs(abs(value) - delta) <= (0.5 if value.is_integer() else 0.1) for delta in deltas):
+                return False, f"unsupported comparison value {value}"
+    if _HOTEL_ROW_RE.search(evidence):
+        ans_segs = {k: [s.split("\n", 1)[0] for s in parts] for k, parts in ans_segs.items()}
     mismatches: list[str] = []
     for ent in active_entities:
         own_vals = ev_vals_by_entity[ent]
@@ -268,7 +344,8 @@ def verify_entity_value_binding(
                     ]
                     if foreign_owners:
                         mismatches.append(
-                            f"entity '{ent}' bound to {v} (belongs to '{foreign_owners[0]}', not '{ent}')"
+                            f"entity '{ent}' bound to {v} (belongs to '{foreign_owners[0]}', not '{ent}') "
+                            f"in {clause.strip()[:90]!r}"
                         )
 
     if mismatches:

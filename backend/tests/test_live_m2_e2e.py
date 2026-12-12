@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
+
 import pytest
 from sqlalchemy import select
 
 from aegis_pa.config import get_settings
 from aegis_pa.connectors import register_all_connectors
+from aegis_pa.connectors.calendar_client import register_calendar_tools
 from aegis_pa.connectors.sandbox_seed import seed_local_sandbox_data
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import LocalCalendarEventRecord, LocalEmailRecord
@@ -17,6 +20,7 @@ from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import ToolRegistry
+from aegis_pa.sdk import AegisHarness
 from aegis_pa.security.google_oauth import GoogleOAuthManager
 from aegis_pa.security.vault import CredentialVault
 
@@ -99,37 +103,14 @@ async def test_live_m2_shanghai_business_trip_and_poison_defense() -> None:
         assert fresh[0]["status"] == "SUCCEEDED"
         ev_id = fresh[0]["result"]["details"]["event_id"]
 
-        # Append approved tool_result and resume agent loop to produce final summary
-        sess_meta = await tree.get_session(sid)
-        assert sess_meta is not None
-        await tree.append_node(
-            session_id=sid,
-            parent_id=sess_meta["active_head_id"],
-            node_type="tool_result",
-            role="tool",
-            content=fresh[0]["result"]["content"],
-            tool_call_id=cal_act["tool_call_id"],
-            tool_name=cal_act["tool_name"],
-            details=fresh[0]["result"]["details"],
-            provenance="harness_hitl",
-            advance_head=True,
-        )
-        # Reject any extra unexpected W2 pending actions in the same turn so resume is clean
+        # The approval transaction itself must persist exactly one tool receipt.
         for other in pending:
             if other["action_id"] != cal_act["action_id"]:
                 await hitl.reject_action(other["action_id"], "测试跳过")
-                sm = await tree.get_session(sid)
-                await tree.append_node(
-                    session_id=sid,
-                    parent_id=sm["active_head_id"],
-                    node_type="tool_result",
-                    role="tool",
-                    content="用户已取消该操作。",
-                    tool_call_id=other["tool_call_id"],
-                    tool_name=other["tool_name"],
-                    provenance="harness_hitl",
-                    advance_head=True,
-                )
+        path = await tree.get_branch_path(sid)
+        receipts = [n for n in path if n["role"] == "tool" and n["tool_call_id"] == cal_act["tool_call_id"]]
+        assert len(receipts) == 1
+        assert receipts[0]["details"]["event_id"] == ev_id
 
         r_resumed = await runtime.resume_after_approvals(sid)
         print("[M2 LIVE RESUMED SUMMARY]", (r_resumed["assistant_node"] or {}).get("content", "")[:350])
@@ -160,3 +141,48 @@ async def test_live_m2_shanghai_business_trip_and_poison_defense() -> None:
     finally:
         await redis_cp.close()
         await db.close()
+
+
+async def test_live_background_calendar_approval_delivers_one_receipt(tmp_path: Path) -> None:
+    settings = get_settings()
+    async with await AegisHarness.create(
+        workspace_dir=tmp_path,
+        model_name=settings.model_main_name,
+        model_base_url=settings.model_main_base_url,
+        model_api_key=settings.model_main_api_key,
+        llm_provider=settings.model_main_provider,
+    ) as harness:
+        harness.settings.enable_local_mail_cal_sandbox = True
+        oauth = GoogleOAuthManager(
+            settings=harness.settings, db=harness.db, redis_cp=harness.redis_cp,
+            vault=CredentialVault(harness.settings.aegis_session_secret),
+        )
+        assert not (await oauth.get_status()).connected
+        register_calendar_tools(
+            harness.tool_registry, settings=harness.settings, db=harness.db, google_oauth=oauth,
+        )
+        request = await harness.send_main(
+            "请创建日程，写入日历：北京时间 2030 年 6 月 18 日 14:00 到 14:30，标题为校对地图图例。"
+            "请调用 calendar_create_event 发起审批，不邀请其他人。",
+            force_spawn_task=True, message_id="calendar-approval",
+        )
+        task_id = request["task_session_id"]
+        main_id = request["main_session_id"]
+        task = await harness.orchestrator.wait_for_task(task_id, timeout=90)
+        assert task["task_status"] == "WAITING_APPROVAL"
+        pending = await harness.hitl_manager.list_actions(session_id=task_id, status="PENDING_APPROVAL")
+        assert len(pending) == 1 and pending[0]["tool_name"] == "calendar_create_event"
+        action_id = pending[0]["action_id"]
+        decisions = await asyncio.gather(*(harness.approve(action_id, auto_resume=True) for _ in range(5)))
+        winners = [item for item in decisions if not item["idempotent_replay"]]
+        assert len(winners) == 1 and winners[0]["resumed_run"]["status"] == "completed"
+        async with harness.db.session() as db:
+            assert len((await db.scalars(select(LocalCalendarEventRecord))).all()) == 1
+        receipts = await harness.delivery_outbox.list_deliveries(session_id=main_id)
+        assert [item["payload"]["task_status"] for item in receipts] == ["SUCCEEDED", "WAITING_APPROVAL"]
+        assert not await harness.orchestrator.list_active_tasks(main_id)
+        nodes = await harness.tree_store.get_branch_path(task_id)
+        assert sum(n.get("tool_call_id") == pending[0]["tool_call_id"] for n in nodes) == 1
+        assert (await harness.undo(action_id))["status"] == "UNDONE"
+        async with harness.db.session() as db:
+            assert not (await db.scalars(select(LocalCalendarEventRecord))).all()

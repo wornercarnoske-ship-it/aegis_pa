@@ -346,6 +346,10 @@ function statusLabel(status: ApprovalAction["status"]): string {
       return "执行失败";
     case "REJECTED":
       return "已拒绝";
+    case "FAILED_NEEDS_REVIEW":
+      return "请核对外部执行结果";
+    case "RECOVERABLE_FAILED":
+      return "执行未生效，可重新发起";
     case "UNDONE":
       return "已撤销";
   }

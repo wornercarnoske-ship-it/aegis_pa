@@ -77,14 +77,14 @@ async def trigger_dreaming(request: Request) -> dict[str, Any]:
 
 @m3_router.get("/memory/dreams", dependencies=[Depends(require_local_auth)])
 async def get_dreams_audit(request: Request) -> dict[str, Any]:
-    p = request.app.state.settings.workspace_dir / "DREAMS.md"
-    return {"dreams_md": p.read_text(encoding="utf-8") if p.exists() else ""}
+    return {"dreams_md": await request.app.state.artifact_store.get_text("DREAMS.md") or ""}
 
 
 # ---- Proactive Routines ----
 
 @m3_router.get("/routines", dependencies=[Depends(require_local_auth)])
 async def list_routines(request: Request) -> dict[str, Any]:
+    await request.app.state.routines.ensure_default_routines()
     items = await request.app.state.routines.list_routines()
     return {"routines": items}
 
@@ -123,6 +123,7 @@ async def run_routine_now(routine_id: str, body: RunRoutineRequest, request: Req
 
 @m3_router.get("/mcp/servers", dependencies=[Depends(require_local_auth)])
 async def list_mcp_servers(request: Request) -> dict[str, Any]:
+    await request.app.state.mcp_manager.sync_current_tenant()
     return {
         "servers": request.app.state.mcp_manager.list_status(),
         "lock_file": str(request.app.state.mcp_manager.lock_path),

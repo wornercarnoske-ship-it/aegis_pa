@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import socket
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import desc, select, text, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import SessionNodeRecord, SessionRecord
+from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord, SessionNodeRecord, SessionRecord
 from aegis_pa.tenancy import TenantContext, get_tenant_context
 
 
@@ -59,12 +63,15 @@ class SessionTreeStore:
         title: str = "新对话",
         model_override: str | None = None,
         *,
-        session_kind: str = "main",
+        session_kind: str = "chat",
         root_session_id: str | None = None,
         parent_session_id: str | None = None,
         fork_node_id: str | None = None,
         task_goal: str = "",
         task_status: str = "IDLE",
+        task_run_id: str | None = None,
+        queue_deadline: datetime | None = None,
+        plan: dict[str, Any] | None = None,
         tenant: TenantContext | None = None,
     ) -> dict[str, Any]:
         ctx = tenant or get_tenant_context()
@@ -81,12 +88,21 @@ class SessionTreeStore:
             parent_session_id=parent_session_id,
             fork_node_id=fork_node_id,
             task_status=task_status,
+            task_run_id=task_run_id,
             task_goal=task_goal,
             title=title[:200],
             model_override=model_override,
         )
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             sess.add(rec)
+            if task_run_id:
+                # A crash before scheduling or before XADD must leave a recoverable reservation.
+                sess.add(RunExecutionRecord(
+                    run_id=task_run_id, session_id=sid, tenant_id=ctx.tenant_id, user_id=ctx.user_id,
+                    device_id=ctx.device_id, status="QUEUED" if queue_deadline else "PREPARING",
+                    owner_host=socket.gethostname(), pid=os.getpid(), queue_deadline=queue_deadline,
+                    plan_json=json.dumps(plan, ensure_ascii=False) if plan else None,
+                ))
         return self._session_dict(rec)
 
     async def get_or_create_main_session(
@@ -97,22 +113,24 @@ class SessionTreeStore:
     ) -> dict[str, Any]:
         """Return the user's single resident Main Session, creating it once if absent."""
         ctx = tenant or get_tenant_context()
+        query = select(SessionRecord).where(
+            SessionRecord.tenant_id == ctx.tenant_id,
+            SessionRecord.user_id == ctx.user_id,
+            SessionRecord.session_kind == "main",
+        )
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            existing = (
-                await sess.execute(
-                    select(SessionRecord)
-                    .where(
-                        SessionRecord.tenant_id == ctx.tenant_id,
-                        SessionRecord.user_id == ctx.user_id,
-                        SessionRecord.session_kind == "main",
-                    )
-                    .order_by(SessionRecord.created_at.asc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            existing = await sess.scalar(query)
             if existing is not None:
                 return self._session_dict(existing)
-        return await self.create_session(title=title, session_kind="main", tenant=ctx)
+        try:
+            return await self.create_session(title=title, session_kind="main", tenant=ctx)
+        except IntegrityError:
+            # A concurrent first request may have won the partial unique index.
+            async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+                winner = await sess.scalar(query)
+                if winner is None:
+                    raise
+                return self._session_dict(winner)
 
     async def fork_branch_session(
         self,
@@ -144,7 +162,7 @@ class SessionTreeStore:
         *,
         session_kind: str | None = None,
         parent_session_id: str | None = None,
-        task_status: str | None = None,
+        task_status: str | tuple[str, ...] | None = None,
         tenant: TenantContext | None = None,
     ) -> list[dict[str, Any]]:
         ctx = tenant or get_tenant_context()
@@ -158,7 +176,8 @@ class SessionTreeStore:
             if parent_session_id:
                 stmt = stmt.where(SessionRecord.parent_session_id == parent_session_id)
             if task_status:
-                stmt = stmt.where(SessionRecord.task_status == task_status)
+                statuses = (task_status,) if isinstance(task_status, str) else task_status
+                stmt = stmt.where(SessionRecord.task_status.in_(statuses))
             res = await sess.execute(stmt.order_by(desc(SessionRecord.updated_at)).limit(limit))
             rows = res.scalars().all()
             return [self._session_dict(r) for r in rows]
@@ -214,6 +233,8 @@ class SessionTreeStore:
             elif model_override is not None:
                 rec.model_override = model_override
             if task_status is not None:
+                if rec.task_status == "CANCELLED" and task_status != "CANCELLED":
+                    return self._session_dict(rec)
                 rec.task_status = task_status
             if result_summary is not None:
                 rec.result_summary = result_summary
@@ -267,34 +288,101 @@ class SessionTreeStore:
             meta_json=json.dumps(meta, ensure_ascii=False, default=str) if meta else None,
         )
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            sess.add(rec)
-            if advance_head:
-                await sess.execute(
-                    update(SessionRecord)
-                    .where(
-                        SessionRecord.id == session_id,
-                        SessionRecord.tenant_id == ctx.tenant_id,
-                        SessionRecord.user_id == ctx.user_id,
-                    )
-                    .values(active_head_id=nid, updated_at=datetime.now(timezone.utc))
-                )
-            if not self.db.is_postgres and role in ("user", "assistant") and content.strip():
-                toks = _tokenize_history(content)
-                if toks:
-                    try:
-                        await sess.execute(
-                            text(
-                                "INSERT INTO session_nodes_fts(node_id, session_id, tokens) "
-                                "VALUES (:nid, :sid, :toks)"
-                            ),
-                            {"nid": nid, "sid": session_id, "toks": toks},
-                        )
-                    except Exception:
-                        pass
+            await self.persist_node(sess, rec, advance_head=advance_head)
         node_dict = self._node_dict(rec)
         if not self.stateless_mode:
             self._append_jsonl(node_dict)
         return node_dict
+
+    async def persist_node(
+        self, sess: AsyncSession, rec: SessionNodeRecord, *, advance_head: bool = True
+    ) -> None:
+        """Stage a node in the caller's transaction, including the head and local search index."""
+        sess.add(rec)
+        if advance_head:
+            await sess.execute(
+                update(SessionRecord)
+                .where(
+                    SessionRecord.id == rec.session_id,
+                    SessionRecord.tenant_id == rec.tenant_id,
+                    SessionRecord.user_id == rec.user_id,
+                )
+                .values(active_head_id=rec.id, updated_at=datetime.now(timezone.utc))
+            )
+        if not self.db.is_postgres and rec.role in ("user", "assistant") and rec.content.strip():
+            tokens = _tokenize_history(rec.content)
+            if tokens:
+                try:
+                    await sess.execute(
+                        text("INSERT INTO session_nodes_fts(node_id, session_id, tokens) VALUES (:nid, :sid, :toks)"),
+                        {"nid": rec.id, "sid": rec.session_id, "toks": tokens},
+                    )
+                except Exception:
+                    # FTS5 is optional on SQLite builds.
+                    pass
+
+    @staticmethod
+    async def stage_approval_receipt(
+        sess: AsyncSession, action: ActionExecutionRecord
+    ) -> dict[str, Any] | None:
+        """Commit the receipt with the action, without attaching it to an unrelated branch."""
+        if not action.tool_call_id or action.status in ("EXECUTING", "PENDING_APPROVAL"):
+            return None
+        scope = (
+            SessionRecord.id == action.session_id,
+            SessionRecord.tenant_id == action.tenant_id,
+            SessionRecord.user_id == action.user_id,
+        )
+        parent = await sess.scalar(select(SessionRecord).where(*scope).with_for_update())
+        if parent is None:
+            return None
+        cursor = parent.active_head_id
+        # A batch may have prior read results or other already resolved approvals.
+        while cursor:
+            node = await sess.get(SessionNodeRecord, cursor)
+            if node is None or node.session_id != action.session_id:
+                return None
+            if node.role != "tool":
+                if node.role != "assistant" or not any(
+                    call.get("id") == action.tool_call_id and call.get("name") == action.tool_name
+                    for call in json.loads(node.tool_calls_json or "[]")
+                ):
+                    return None
+                break
+            if node.tool_call_id == action.tool_call_id:
+                return None
+            cursor = node.parent_id
+        if not cursor:
+            return None
+
+        result = json.loads(action.result_json or "{}")
+        rejected = action.status == "REJECTED"
+        if rejected:
+            content = f"用户拒绝了 {action.tool_name}（{result.get('reason', '已取消')}），请勿重复发起。"
+            details = {"rejected": True, "reason": result.get("reason", "")}
+        else:
+            content = result.get("content") or f"{action.tool_name} 状态为 {action.status}"
+            details = result.get("details") or {}
+        receipt = SessionNodeRecord(
+            id=f"node_{uuid.uuid4().hex[:12]}",
+            tenant_id=action.tenant_id, user_id=action.user_id,
+            session_id=action.session_id, parent_id=parent.active_head_id,
+            node_type="tool_result", role="tool", content=str(content),
+            tool_call_id=action.tool_call_id, tool_name=action.tool_name,
+            provenance="crash_recovery" if result.get("reconciled") else "harness_hitl",
+            details_json=json.dumps(details, ensure_ascii=False),
+            meta_json=json.dumps({
+                "action_id": action.action_id,
+                "hitl_decision": "reject" if rejected else "approve",
+                "reconciled": bool(result.get("reconciled")),
+            }),
+            tainted=action.tainted,
+        )
+        sess.add(receipt)
+        parent.active_head_id = receipt.id
+        parent.updated_at = datetime.now(UTC)
+        await sess.flush()
+        return SessionTreeStore._node_dict(receipt)
 
     async def get_branch_path(
         self,
@@ -326,48 +414,32 @@ class SessionTreeStore:
             if not target_head:
                 return parent_prefix
 
-            cte_sql = text(
-                """
-                WITH RECURSIVE chain AS (
-                    SELECT id, parent_id, 0 AS depth
-                    FROM session_nodes
-                    WHERE id = :head_id
-                      AND session_id = :session_id
-                      AND tenant_id = :tenant_id
-                      AND user_id = :user_id
-                    UNION ALL
-                    SELECT n.id, n.parent_id, c.depth + 1
-                    FROM session_nodes n
-                    INNER JOIN chain c ON n.id = c.parent_id
-                    WHERE c.depth < 500
-                      AND n.tenant_id = :tenant_id
-                      AND n.user_id = :user_id
-                )
-                SELECT id FROM chain ORDER BY depth DESC
-                """
-            )
-            res = await sess.execute(
-                cte_sql,
-                {
-                    "head_id": target_head,
-                    "session_id": session_id,
-                    "tenant_id": ctx.tenant_id,
-                    "user_id": ctx.user_id,
-                },
-            )
-            ordered_ids = [row[0] for row in res.fetchall()]
-            if not ordered_ids:
-                return parent_prefix
-
-            nodes_res = await sess.execute(
-                select(SessionNodeRecord).where(
-                    SessionNodeRecord.id.in_(ordered_ids),
-                    SessionNodeRecord.tenant_id == ctx.tenant_id,
-                    SessionNodeRecord.user_id == ctx.user_id,
+            # UNION on node identity bounds malformed cycles without imposing a depth
+            # limit or expanding the full branch into an IN list of bind parameters.
+            # Join scope from the current row so SQLite uses the parent PK for
+            # each step instead of scanning every node in this session per step.
+            columns = (SessionNodeRecord.id, SessionNodeRecord.parent_id, SessionNodeRecord.session_id,
+                       SessionNodeRecord.tenant_id, SessionNodeRecord.user_id)
+            chain = select(*columns).where(
+                SessionNodeRecord.id == target_head, SessionNodeRecord.session_id == session_id,
+                SessionNodeRecord.tenant_id == ctx.tenant_id, SessionNodeRecord.user_id == ctx.user_id,
+            ).cte("chain", recursive=True)
+            chain = chain.union(
+                select(*columns).select_from(chain)
+                .join(SessionNodeRecord, chain.c.parent_id == SessionNodeRecord.id)
+                .where(
+                    SessionNodeRecord.session_id == chain.c.session_id, SessionNodeRecord.tenant_id == chain.c.tenant_id,
+                    SessionNodeRecord.user_id == chain.c.user_id,
                 )
             )
-            node_map = {n.id: self._node_dict(n) for n in nodes_res.scalars().all()}
-            own_path = [node_map[nid] for nid in ordered_ids if nid in node_map]
+            rows = await sess.scalars(select(SessionNodeRecord).join(chain, chain.c.id == SessionNodeRecord.id))
+            by_id = {n.id: n for n in rows}
+            own_path = []
+            while target_head in by_id:
+                node = by_id.pop(target_head)
+                own_path.append(self._node_dict(node))
+                target_head = node.parent_id
+            own_path.reverse()
             if not parent_prefix:
                 return own_path
             seen = {n["id"] for n in parent_prefix}

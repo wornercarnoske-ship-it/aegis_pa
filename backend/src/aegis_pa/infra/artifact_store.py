@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 import httpx
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import TenantDocumentRecord
@@ -39,11 +41,11 @@ class ArtifactStore(Protocol):
 
 def _doc_pk(ctx: TenantContext, doc_key: str) -> str:
     clean_key = doc_key.lstrip("/")[:200]
-    raw = f"{ctx.tenant_id}:{ctx.user_id}:{clean_key}"
+    raw = f"{ctx.namespace}:{clean_key}"
     if len(raw) <= 300:
         return raw
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
-    return f"{ctx.tenant_id}:{ctx.user_id}:{clean_key[:140]}:{digest}"
+    return f"doc:{digest}"
 
 
 class DatabaseArtifactStore:
@@ -62,7 +64,7 @@ class DatabaseArtifactStore:
         pk = _doc_pk(eff, doc_key)
         async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
             rec = await sess.get(TenantDocumentRecord, pk)
-            if rec is not None:
+            if rec is not None and (rec.tenant_id, rec.user_id) == (eff.tenant_id, eff.user_id):
                 return rec.content
         if self.local_fallback_dir is not None and eff.is_default:
             p = (self.local_fallback_dir / doc_key).resolve()
@@ -87,52 +89,33 @@ class DatabaseArtifactStore:
         new_sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
         now_utc = datetime.now(timezone.utc)
 
+        # A missing document has the empty revision "". A legacy local file is a
+        # read-only seed until its first conditional import.
+        insert = pg_insert if self.db.is_postgres else sqlite_insert
+        values = dict(content=content, content_type=content_type, sha256=new_sha, updated_at=now_utc)
+        stmt = insert(TenantDocumentRecord).values(
+            id=pk, tenant_id=eff.tenant_id, user_id=eff.user_id, doc_key=doc_key[:200],
+            version=1, created_at=now_utc, **values,
+        )
+        scope = (
+            (TenantDocumentRecord.tenant_id == eff.tenant_id)
+            & (TenantDocumentRecord.user_id == eff.user_id)
+        )
+        if expected_sha256:
+            previous = await self.get_text(doc_key, ctx=eff)
+            if previous is None or hashlib.sha256(previous.encode()).hexdigest() != expected_sha256:
+                return False, new_sha
+            scope &= TenantDocumentRecord.sha256 == expected_sha256
+        if expected_sha256 == "":
+            stmt = stmt.on_conflict_do_nothing(index_elements=["id"])
+        else:
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["id"], where=scope,
+                set_={**values, "version": TenantDocumentRecord.version + 1},
+            )
         async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
-            rec = await sess.get(TenantDocumentRecord, pk)
-            if rec is None:
-                if expected_sha256:
-                    # Caller expected an existing document hash, yet document does not exist
-                    return False, new_sha
-                sess.add(
-                    TenantDocumentRecord(
-                        id=pk,
-                        tenant_id=eff.tenant_id,
-                        user_id=eff.user_id,
-                        doc_key=doc_key[:200],
-                        content=content,
-                        content_type=content_type,
-                        sha256=new_sha,
-                        version=1,
-                        created_at=now_utc,
-                        updated_at=now_utc,
-                    )
-                )
-                return True, new_sha
-
-            if expected_sha256 is not None:
-                res = await sess.execute(
-                    update(TenantDocumentRecord)
-                    .where(
-                        TenantDocumentRecord.id == pk,
-                        TenantDocumentRecord.sha256 == expected_sha256,
-                    )
-                    .values(
-                        content=content,
-                        content_type=content_type,
-                        sha256=new_sha,
-                        version=rec.version + 1,
-                        updated_at=now_utc,
-                    )
-                )
-                return (res.rowcount or 0) == 1, new_sha
-
-            rec.content = content
-            rec.content_type = content_type
-            rec.sha256 = new_sha
-            rec.version = rec.version + 1
-            rec.updated_at = now_utc
-            await sess.flush()
-            return True, new_sha
+            saved = await sess.scalar(stmt.returning(TenantDocumentRecord.id))
+            return saved is not None, new_sha
 
     async def list_keys(self, prefix: str = "", *, ctx: TenantContext | None = None) -> list[str]:
         eff = ctx or get_tenant_context()
@@ -198,8 +181,17 @@ class S3CompatibleArtifactStore:
         eff = ctx or get_tenant_context()
         new_sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
         headers = {**self._headers(), "Content-Type": content_type}
-        if expected_sha256:
-            headers["If-Match"] = expected_sha256
+        if expected_sha256 == "":
+            headers["If-None-Match"] = "*"
+        elif expected_sha256:
+            current = await self._client.get(self._obj_url(doc_key, eff), headers=self._headers())
+            if current.status_code == 404:
+                return False, new_sha
+            current.raise_for_status()
+            etag = current.headers.get("ETag")
+            if not etag or hashlib.sha256(current.content).hexdigest() != expected_sha256:
+                return False, new_sha
+            headers["If-Match"] = etag
         resp = await self._client.put(self._obj_url(doc_key, eff), content=content.encode("utf-8"), headers=headers)
         if resp.status_code == 412:
             return False, new_sha

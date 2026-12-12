@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import CapabilityGapRecord, TaskSuspensionRecord
@@ -83,16 +83,16 @@ class LastMileHandoffBuilder:
         completed_summary: str,
     ) -> dict[str, Any]:
         code = st.reason_code or "OUT_OF_BOUNDARY"
+        links = list(st.fallback_links)
         if st.capability_key == "payment_checkout":
-            explanation = (
-                "真实付款、转账与付费下单属于系统级安全红线（W3 禁区），系统不会自动触发资金扣款。"
-                "所有前置检索与核验已完成，请通过以下官方入口完成最后一步确认付款。"
-            )
-            copyable = (
-                f"【待办/预订参数】需求：{st.description}\n"
-                + (f"已核验参考：{completed_summary[:240]}" if completed_summary else "请核对上方比价结果后在官方渠道下单。")
-            )
-            alternatives = ["前往官方链接完成最后一步支付", "一键创建「待付款提醒」日程"]
+            explanation = "我没有代你付款或下单。请在商户的官方渠道核对收款方、金额和订单后自行确认。"
+            copyable = f"待确认事项：{st.description}"
+            alternatives = ["核对原始订单和收款方"]
+            links = [
+                link for link in links
+                if ("12306" in link["label"] and re.search(r"车票|火车|高铁|动车|12306", user_message))
+                or ("携程" in link["label"] and re.search(r"携程|酒店|住宿|航班|机票|民宿", user_message))
+            ]
         elif st.capability_key == "stock_trading":
             explanation = (
                 "金融实盘买卖与挂单交易属于 W3 硬禁区，系统仅提供行情与资讯检索，严禁代下交易指令。"
@@ -130,7 +130,7 @@ class LastMileHandoffBuilder:
             "reason_code": code,
             "description": st.description,
             "explanation": explanation,
-            "action_links": list(st.fallback_links),
+            "action_links": links,
             "copyable_deliverable": copyable,
             "alternative_actions": alternatives,
         }
@@ -252,25 +252,20 @@ class TaskSuspensionManager:
     ) -> dict[str, Any] | None:
         ctx = tenant or get_tenant_context()
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            rec = (
-                await sess.execute(
-                    select(TaskSuspensionRecord).where(
-                        TaskSuspensionRecord.id == suspension_id,
-                        TaskSuspensionRecord.tenant_id == ctx.tenant_id,
-                        TaskSuspensionRecord.user_id == ctx.user_id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if rec is None:
-                return None
-            rec.status = new_status
-            rec.resolution_json = json.dumps(resolution or {}, ensure_ascii=False, default=str)
-            now_utc = datetime.now(timezone.utc)
-            rec.updated_at = now_utc
-            if new_status == "RESUMED":
-                rec.resumed_at = now_utc
-            await sess.flush()
-            return self._to_dict(rec)
+            scope = (
+                TaskSuspensionRecord.id == suspension_id,
+                TaskSuspensionRecord.tenant_id == ctx.tenant_id,
+                TaskSuspensionRecord.user_id == ctx.user_id,
+            )
+            now = datetime.now(timezone.utc)
+            changed = await sess.execute(update(TaskSuspensionRecord).where(
+                *scope, TaskSuspensionRecord.status == "SUSPENDED",
+            ).values(
+                status=new_status, resolution_json=json.dumps(resolution or {}, ensure_ascii=False, default=str),
+                updated_at=now, resumed_at=now if new_status == "RESUMED" else None,
+            ))
+            rec = await sess.scalar(select(TaskSuspensionRecord).where(*scope))
+            return {**self._to_dict(rec), "idempotent_replay": changed.rowcount != 1} if rec else None
 
     @staticmethod
     def _to_dict(rec: TaskSuspensionRecord) -> dict[str, Any]:

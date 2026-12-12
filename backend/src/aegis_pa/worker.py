@@ -7,12 +7,13 @@ import signal
 import socket
 import uuid
 
+from aegis_pa.connectors.mcp_client import MCPManager
 from aegis_pa.config import Settings, get_settings
 from aegis_pa.connectors import register_all_connectors
-from aegis_pa.connectors.mcp_client import MCPManager
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.observability import init_observability
+from aegis_pa.harness.delivery import DeliveryOutboxManager
 from aegis_pa.harness.recovery import CrashRecoveryManager
 from aegis_pa.infra.artifact_store import DatabaseArtifactStore, S3CompatibleArtifactStore
 from aegis_pa.infra.redis_client import RedisControlPlane
@@ -52,7 +53,8 @@ async def run_worker(cfg: Settings | None = None) -> None:
     )
     await db.init_schema()
     redis_cp = RedisControlPlane(settings.redis_url, use_memory_fallback=False)
-    await redis_cp.connect()
+    if not await redis_cp.connect():
+        raise RuntimeError("Distributed workers require Redis")
 
     if settings.aegis_artifact_backend == "s3" and settings.aegis_s3_endpoint_url and settings.aegis_s3_bucket:
         artifact_store = S3CompatibleArtifactStore(
@@ -126,11 +128,13 @@ async def run_worker(cfg: Settings | None = None) -> None:
     history_recall = HistoryRecallService(db=db)
     register_history_recall_tools(tool_registry, history_recall)
     capability_registry = CapabilityRegistry(tool_registry=tool_registry)
+    capability_registry.validate_builtin_tools()
 
     instance_id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
     hitl_manager = HITLApprovalManager(db=db, tool_registry=tool_registry, instance_id=instance_id)
+    delivery_outbox = DeliveryOutboxManager(db, redis_cp)
     recovery_manager = CrashRecoveryManager(
-        db=db, tree_store=tree_store, tool_registry=tool_registry, instance_id=instance_id
+        db=db, tree_store=tree_store, tool_registry=tool_registry, delivery_outbox=delivery_outbox, instance_id=instance_id
     )
     await recovery_manager.run_startup_recovery()
 
@@ -144,13 +148,19 @@ async def run_worker(cfg: Settings | None = None) -> None:
         hitl_manager=hitl_manager,
         google_oauth=google_oauth,
         capability_registry=capability_registry,
+        delivery_outbox=delivery_outbox,
         instance_id=instance_id,
     )
     broker = DistributedTaskBroker(
         redis_cp=redis_cp,
         max_pending_per_tenant=settings.tenant_default_max_concurrency * 2,
     )
-    worker = HarnessWorker(broker=broker, runtime=runtime, worker_id=instance_id)
+    mcp_manager = MCPManager(
+        lock_path=settings.mcp_lock_path, tool_registry=tool_registry, enterprise_mode=True, allow_stdio=False, db=db,
+    )
+    worker = HarnessWorker(
+        broker=broker, runtime=runtime, worker_id=instance_id, recovery=recovery_manager, mcp_manager=mcp_manager,
+    )
     scheduler = RoutineScheduler(
         db=db,
         redis_cp=redis_cp,
@@ -172,6 +182,7 @@ async def run_worker(cfg: Settings | None = None) -> None:
     try:
         await worker.run_forever()
     finally:
+        await mcp_manager.close_all()
         await scheduler.stop()
         await subagent.close()
         await monty.close()

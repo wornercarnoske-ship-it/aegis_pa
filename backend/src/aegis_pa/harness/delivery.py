@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import socket
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 from sqlalchemy.exc import IntegrityError
 
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import DeliveryOutboxRecord, TurnIdempotencyRecord
+from aegis_pa.db.models import DeliveryOutboxRecord, SessionNodeRecord, SessionRecord, TurnIdempotencyRecord
+from aegis_pa.harness.handoff import LastMileHandoffBuilder
+from aegis_pa.runtime.preflight import ExecutionPlan
+from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.tenancy import TenantContext, get_tenant_context, scoped_key
 
@@ -43,7 +49,7 @@ class TurnIdempotencyManager:
             user_id=ctx.user_id,
             session_id=session_id,
             message_id=message_id,
-            status="IN_PROGRESS",
+            status="IN_PROGRESS", owner_host=socket.gethostname(), owner_pid=os.getpid(),
         )
         try:
             async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
@@ -57,6 +63,16 @@ class TurnIdempotencyManager:
                     raise
                 return self._to_dict(existing), True
 
+    async def heartbeat(self, record_id: str) -> None:
+        while True:
+            await asyncio.sleep(5)
+            async with self.db.session() as sess:
+                renewed = await sess.execute(update(TurnIdempotencyRecord).where(
+                    TurnIdempotencyRecord.id == record_id, TurnIdempotencyRecord.status == "IN_PROGRESS",
+                ).values(updated_at=datetime.now(timezone.utc)))
+                if not renewed.rowcount:
+                    return
+
     async def complete(
         self,
         *,
@@ -69,8 +85,8 @@ class TurnIdempotencyManager:
         ctx = tenant or get_tenant_context()
         pk = scoped_key(f"msg:{message_id}", ctx)
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            rec = await sess.get(TurnIdempotencyRecord, pk)
-            if rec is None:
+            rec = await sess.get(TurnIdempotencyRecord, pk, with_for_update=True)
+            if rec is None or rec.status != "IN_PROGRESS":
                 return None
             rec.status = "COMPLETED"
             rec.run_id = run_id
@@ -90,8 +106,8 @@ class TurnIdempotencyManager:
         ctx = tenant or get_tenant_context()
         pk = scoped_key(f"msg:{message_id}", ctx)
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            rec = await sess.get(TurnIdempotencyRecord, pk)
-            if rec is None:
+            rec = await sess.get(TurnIdempotencyRecord, pk, with_for_update=True)
+            if rec is None or rec.status != "IN_PROGRESS":
                 return None
             rec.status = "FAILED"
             rec.response_json = json.dumps({"error": error[:500]}, ensure_ascii=False)
@@ -122,8 +138,7 @@ class DeliveryOutboxManager:
     Delivery semantics:
     1. Primary online -> push live over Redis stream/SSE & mark `DELIVERED_PRIMARY`.
     2. Primary offline -> automatically route to secondary fallback channel & mark `FALLBACK_SECONDARY`.
-    3. Primary reconnect -> replay ONLY unacknowledged items (deduplicated by `delivery_id`),
-       skipping query-type items already acked on secondary so users never receive duplicates.
+    3. Reconnect replays unacknowledged items. Receivers deduplicate by delivery_id.
     """
 
     def __init__(self, db: DatabaseManager, redis_cp: RedisControlPlane) -> None:
@@ -138,13 +153,122 @@ class DeliveryOutboxManager:
             self._online_sessions.discard(session_id)
 
     def is_primary_online(self, session_id: str) -> bool:
-        if session_id in self._online_sessions:
-            return True
-        # Also detect live local SSE subscribers on the multiplexer
-        subs = getattr(self.redis_cp, "_local_subscribers", {})
-        if session_id in subs and len(subs[session_id]) > 0:
-            return True
-        return False
+        return session_id in self._online_sessions or self.redis_cp.has_subscriber(session_id)
+
+    async def primary_reachable(self, session_id: str) -> bool:
+        return self.is_primary_online(session_id) or await self.redis_cp.primary_online(session_id)
+
+    async def finish_task(
+        self,
+        tree: SessionTreeStore,
+        task: dict[str, Any],
+        result: dict[str, Any],
+        *,
+        plan: ExecutionPlan | None = None,
+    ) -> None:
+        """Publish task state, parent receipt and the durable delivery in one transaction."""
+        ctx = get_tenant_context()
+        main_id, task_id = task["parent_session_id"], task["id"]
+        run_id = result.get("run_id")
+        status = result["status"]
+        pending = result.get("pending_approvals") or []
+        content = str((result.get("assistant_node") or {}).get("content") or "").strip()
+        if status == "completed" and content:
+            state, summary = "SUCCEEDED", content[:420]
+        elif status == "awaiting_approval" and pending:
+            state, summary = "WAITING_APPROVAL", f"有 {len(pending)} 项操作需要你确认。"
+        elif status == "cancelled":
+            state, summary = "CANCELLED", "任务已取消。"
+        elif status in ("deadline_exceeded", "timed_out"):
+            state, summary = "TIMED_OUT", result.get("summary") or "任务超时，已停止执行。"
+        else:
+            state = "FAILED"
+            summary = {
+                "interrupted": "后台任务因执行进程中断而停止，已保留执行记录，请检查后再继续。",
+                "token_budget_exceeded": "已达到 Token 上限，任务未完成。",
+                "cost_budget_exceeded": "已达到费用上限，任务未完成。",
+                "step_budget_exceeded": "已达到执行步数上限，任务未完成。",
+                "truncated_tool_call_aborted": "工具参数被截断，任务未完成。",
+                "grounding_failed": "未取得可核实的工具结果，任务未完成。",
+            }.get(status, f"任务未完成（{status}）。")
+        handoff = None
+        if plan:
+            handoff = LastMileHandoffBuilder.build(
+                plan=plan, user_message=task["task_goal"], completed_summary=summary,
+            )
+            if handoff:
+                summary += LastMileHandoffBuilder.render_markdown(handoff)
+        refs = [{
+            "type": "task_session", "task_session_id": task_id, "run_id": run_id,
+            "status": state, "pending_approvals": [a["action_id"] for a in pending],
+        }]
+        details = {"task_session_id": task_id, "task_status": state, "artifact_refs": refs, "handoff": handoff}
+        delivery_id = f"dlv_{run_id}" if run_id else f"dlv_{uuid.uuid4().hex[:12]}"
+        online = await self.primary_reachable(main_id)
+        async with (
+            self.redis_cp.lane_lock(main_id, acquire_timeout=180),
+            self.db.session() as sess,
+        ):
+            if await sess.get(DeliveryOutboxRecord, delivery_id) is not None:
+                return
+            parent = await sess.scalar(select(SessionRecord).where(
+                SessionRecord.id == main_id,
+                SessionRecord.tenant_id == ctx.tenant_id,
+                SessionRecord.user_id == ctx.user_id,
+            ).with_for_update())
+            if parent is None:
+                raise KeyError(f"Missing parent session: {main_id}")
+            task_update = (
+                update(SessionRecord).where(
+                    SessionRecord.id == task_id,
+                    SessionRecord.tenant_id == ctx.tenant_id,
+                    SessionRecord.user_id == ctx.user_id,
+                    SessionRecord.parent_session_id == main_id,
+                    SessionRecord.session_kind == "task",
+                ).values(
+                    task_status=state, result_summary=summary,
+                    artifact_refs_json=json.dumps(refs), pending_question_json=None,
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+            if run_id:
+                task_update = task_update.where(
+                    (SessionRecord.task_run_id == run_id) | (SessionRecord.task_run_id.is_(None))
+                )
+            task_update = task_update.where(SessionRecord.task_status.in_(("RUNNING", "QUEUED", "WAITING_APPROVAL")))
+            updated = await sess.execute(task_update)
+            if not updated.rowcount:
+                return
+            node = SessionNodeRecord(
+                id=f"node_{uuid.uuid4().hex[:12]}", tenant_id=ctx.tenant_id, user_id=ctx.user_id,
+                session_id=main_id, parent_id=parent.active_head_id, node_type="task_handoff",
+                role="assistant", content=f"[后台任务回执 | {task_id} | {state}]\n{summary}",
+                provenance="task_session_handoff",
+                details_json=json.dumps(details, ensure_ascii=False),
+                meta_json=json.dumps({"task_session_id": task_id, "task_status": state}),
+            )
+            await tree.persist_node(sess, node)
+            rec = DeliveryOutboxRecord(
+                delivery_id=delivery_id, tenant_id=ctx.tenant_id, user_id=ctx.user_id,
+                session_id=main_id, source_session_id=task_id, kind="task_result",
+                title=task["title"][:200], summary=summary[:300],
+                payload_json=json.dumps({**details, "node_id": node.id}, ensure_ascii=False),
+                status="DELIVERED_PRIMARY" if online else "FALLBACK_SECONDARY",
+                delivered_channel="primary" if online else "secondary", attempts=1,
+            )
+            sess.add(rec)
+            await sess.flush()
+            item = self._to_dict(rec)
+            receipt = tree._node_dict(node)
+        if not tree.stateless_mode:
+            tree._append_jsonl(receipt)
+        await self.redis_cp.publish_event(
+            main_id, "delivery_push" if online else "delivery_fallback_secondary", {"delivery": item},
+        )
+        await self.redis_cp.publish_event(
+            main_id, "task_session_completed",
+            {"task_session_id": task_id, "task_status": state, "node": receipt, "delivery": item},
+        )
 
     async def enqueue_delivery(
         self,
@@ -161,7 +285,7 @@ class DeliveryOutboxManager:
     ) -> dict[str, Any]:
         ctx = tenant or get_tenant_context()
         did = delivery_id or f"dlv_{uuid.uuid4().hex[:12]}"
-        online = self.is_primary_online(session_id) if primary_online is None else bool(primary_online)
+        online = await self.primary_reachable(session_id) if primary_online is None else bool(primary_online)
 
         status = "DELIVERED_PRIMARY" if online else "FALLBACK_SECONDARY"
         delivered_channel = "primary" if online else "secondary"
@@ -230,30 +354,29 @@ class DeliveryOutboxManager:
         *,
         tenant: TenantContext | None = None,
     ) -> list[dict[str, Any]]:
-        """Replay unacknowledged deliveries when the primary client reconnects (zero duplicates)."""
+        """Replay all outstanding deliveries with stable IDs until acknowledged."""
         ctx = tenant or get_tenant_context()
-        self.set_primary_online(session_id, True)
-        replayed: list[dict[str, Any]] = []
+        # An attempted push is not an acknowledgement. Returning the same delivery_id on
+        # every reconnect lets the receiver deduplicate even if its first ACK was lost.
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            rows = (
-                await sess.execute(
-                    select(DeliveryOutboxRecord)
-                    .where(
-                        DeliveryOutboxRecord.session_id == session_id,
-                        DeliveryOutboxRecord.tenant_id == ctx.tenant_id,
-                        DeliveryOutboxRecord.user_id == ctx.user_id,
-                        DeliveryOutboxRecord.status.in_(("PENDING", "FALLBACK_SECONDARY")),
-                    )
-                    .order_by(DeliveryOutboxRecord.created_at.asc())
+            rows = (await sess.scalars(
+                update(DeliveryOutboxRecord)
+                .where(
+                    DeliveryOutboxRecord.session_id == session_id,
+                    DeliveryOutboxRecord.tenant_id == ctx.tenant_id,
+                    DeliveryOutboxRecord.user_id == ctx.user_id,
+                    DeliveryOutboxRecord.acked_at.is_(None),
+                    DeliveryOutboxRecord.status.in_(("PENDING", "FALLBACK_SECONDARY", "DELIVERED_PRIMARY")),
                 )
-            ).scalars().all()
-            for rec in rows:
-                rec.status = "DELIVERED_PRIMARY"
-                rec.delivered_channel = "primary_replay"
-                rec.attempts = int(rec.attempts or 0) + 1
-                rec.updated_at = datetime.now(timezone.utc)
-                replayed.append(self._to_dict(rec))
-            await sess.flush()
+                .values(
+                    status="DELIVERED_PRIMARY",
+                    delivered_channel="primary_replay",
+                    attempts=DeliveryOutboxRecord.attempts + 1,
+                    updated_at=datetime.now(UTC),
+                )
+                .returning(DeliveryOutboxRecord)
+            )).all()
+            replayed = [self._to_dict(row) for row in sorted(rows, key=lambda r: (r.created_at, r.delivery_id))]
 
         for item in replayed:
             await self.redis_cp.publish_event(

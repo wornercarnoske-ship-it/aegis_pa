@@ -34,8 +34,15 @@ import type {
   SessionItem,
   SessionNode,
   SessionTreeData,
+  TaskDelivery,
+  TaskStatus,
   TaintState,
 } from "./types";
+
+const taskLabels: Record<TaskStatus, string> = {
+  IDLE: "待开始", QUEUED: "排队中", RUNNING: "执行中", WAITING_USER: "等你补充", WAITING_AUTH: "等待授权",
+  WAITING_APPROVAL: "待审批", SUCCEEDED: "已完成", TIMED_OUT: "已超时", FAILED: "未完成", CANCELLED: "已取消",
+};
 
 const QUICK_PROMPTS = [
   "我下周三去上海出差，查下我邮箱里的航班确认单、那天上海天气、静安寺 800 元以内酒店，检查周三下午日历有没有冲突，把航班写入日历并给 boss@company.local 起草报备邮件",
@@ -58,6 +65,13 @@ export default function App() {
   const [googleStatus, setGoogleStatus] = useState<GoogleOAuthStatus | null>(null);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [tasks, setTasks] = useState<SessionItem[]>([]);
+  const [deliveryQueue, setDeliveryQueue] = useState<TaskDelivery[]>([]);
+  const acking = useRef(new Set<string>());
+  const activeId = useRef<string | null>(null);
+  const refreshSeq = useRef(0);
+  const lastSubmission = useRef<{ sid: string; text: string; id: string } | null>(null);
+  const [sending, setSending] = useState(false);
   const [tree, setTree] = useState<SessionTreeData | null>(null);
   const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
   const [actions, setActions] = useState<ApprovalAction[]>([]);
@@ -84,32 +98,47 @@ export default function App() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const loadWorkspace = useCallback(async () => {
-    const [h, g, sRes] = await Promise.all([api.health(true), api.googleStatus(false), api.listSessions()]);
+    const { session } = await api.openMainSession();
+    setSessions([session]);
+    setActiveSessionId((prev) => prev ?? session.id);
+    const [h, g] = await Promise.all([api.health(true), api.googleStatus(false)]);
     setHealth(h);
     setGoogleStatus(g);
-    setSessions(sRes.sessions);
-    if (sRes.sessions.length > 0) {
-      setActiveSessionId((prev) => prev ?? sRes.sessions[0].id);
-    } else {
-      const created = await api.createSession("新对话");
-      setSessions([created.session]);
-      setActiveSessionId(created.session.id);
-    }
   }, []);
 
   const refreshSession = useCallback(async (sid: string) => {
-    const [t, insp, actRes, sRes] = await Promise.all([
-      api.getSessionTree(sid),
-      api.getInspector(sid),
-      api.listApprovals(sid),
-      api.listSessions(),
+    if (sid !== activeId.current) return;
+    const seq = ++refreshSeq.current;
+    const [t, insp, actRes, sRes, childRes] = await Promise.all([
+      api.getSessionTree(sid), api.getInspector(sid), api.listApprovals(sid),
+      api.listSessions(), api.listTasks(sid),
     ]);
+    if (sid !== activeId.current || seq !== refreshSeq.current) return;
     setTree(t);
     setInspector(insp);
     setActions(actRes.actions);
-    setSessions(sRes.sessions);
+    setTasks(childRes.tasks);
+    setSessions((prev) => {
+      const main = prev.find((s) => s.session_kind === "main");
+      return main && !sRes.sessions.some((s) => s.id === main.id) ? [main, ...sRes.sessions] : sRes.sessions;
+    });
     setIsRunning(t.is_running);
   }, []);
+
+  // ACK only after React has received the persisted node. A lost ACK is retried on reconnect.
+  useEffect(() => {
+    if (!tree || tree.session.id !== activeSessionId) return;
+    const visible = new Set(tree.nodes.map((node) => node.id));
+    for (const item of deliveryQueue) {
+      const id = item.delivery_id;
+      if (item.session_id !== activeSessionId || !visible.has(item.payload.node_id ?? "") || acking.current.has(id)) continue;
+      acking.current.add(id);
+      api.ackDelivery(id)
+        .then(() => setDeliveryQueue((prev) => prev.filter((entry) => entry.delivery_id !== id)))
+        .catch(() => setComposerFeedback("回执确认失败，重连后将自动重试。"))
+        .finally(() => acking.current.delete(id));
+    }
+  }, [tree, activeSessionId, deliveryQueue]);
 
   // Auth boot check
   useEffect(() => {
@@ -145,6 +174,25 @@ export default function App() {
   useEffect(() => {
     if (!authenticated || !activeSessionId) return;
     let cancelled = false;
+    activeId.current = activeSessionId;
+    setTree(null);
+    setActions([]);
+    setTasks([]);
+    setIsRunning(false);
+    setComposerFeedback("");
+    setDeliveryQueue([]);
+    const sync = () => refreshSession(activeSessionId).catch(() => {
+      if (!cancelled) setComposerFeedback("无法刷新会话，请重试。");
+    });
+    const receive = (items: TaskDelivery[]) => {
+      if (cancelled) return;
+      setDeliveryQueue((prev) => {
+        const unique = new Map(prev.map((item) => [item.delivery_id, item]));
+        for (const item of items) unique.set(item.delivery_id, item);
+        return Array.from(unique.values());
+      });
+      void sync();
+    };
 
     setStreamText("");
     setStreamReasoning("");
@@ -159,7 +207,11 @@ export default function App() {
 
     const es = new EventSource(`/api/sessions/${activeSessionId}/events`);
     es.onopen = () => {
-      if (!cancelled) setSseConnected(true);
+      if (cancelled) return;
+      setSseConnected(true);
+      api.replayDeliveries(activeSessionId)
+        .then(({ replayed }) => receive(replayed))
+        .catch(() => { if (!cancelled) setComposerFeedback("任务回执同步失败，请重新连接。"); });
     };
     es.onerror = () => {
       if (!cancelled) setSseConnected(false);
@@ -176,6 +228,13 @@ export default function App() {
         }
       });
     };
+
+    for (const type of ["delivery_push", "delivery_fallback_secondary", "delivery_replay"]) {
+      onEvent(type, (d) => { if (d.delivery) receive([d.delivery as TaskDelivery]); });
+    }
+    onEvent("task_session_spawned", () => void sync());
+    onEvent("task_session_started", () => void sync());
+    onEvent("task_session_completed", () => void sync());
 
     onEvent("run_start", () => {
       setIsRunning(true);
@@ -286,7 +345,10 @@ export default function App() {
       refreshSession(activeSessionId).catch(() => {});
     });
 
-    onEvent("run_done", () => {
+    onEvent("run_done", (d) => {
+      if (d.status && !["completed", "awaiting_approval", "cancelled"].includes(String(d.status))) {
+        setComposerFeedback(`本次请求未完成（${String(d.status)}）`);
+      }
       setIsRunning(false);
       setStreamText("");
       setStreamReasoning("");
@@ -302,6 +364,7 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      activeId.current = null;
       es.close();
       setSseConnected(false);
     };
@@ -350,10 +413,27 @@ export default function App() {
 
   const submitPrompt = async (mode: "send" | "steer" | "followup", overrideText?: string) => {
     const text = (overrideText ?? inputText).trim();
-    if (!text || !activeSessionId) return;
+    if (!text || !activeSessionId || (sending && !isRunning)) return;
     setInputText("");
     setComposerFeedback("");
     try {
+      if (mode === "send" && !forkParentNode && tree?.session.session_kind !== "task") {
+        const last = lastSubmission.current;
+        const id = last?.sid === activeSessionId && last.text === text ? last.id : crypto.randomUUID();
+        lastSubmission.current = { sid: activeSessionId, text, id };
+        setSending(true);
+        const reply = await api.sendMain(activeSessionId, id, text, tree?.session.model_override);
+        lastSubmission.current = null;
+        if (activeId.current !== activeSessionId) return;
+        if (reply.status === "task_spawned") setComposerFeedback("已转到后台，可继续提问。");
+        if (reply.status === "run_queued") setComposerFeedback("已进入队列，等待执行。");
+        if (["interrupted", "failed", "deadline_exceeded"].includes(reply.status)) {
+          setComposerFeedback("本次请求未完成，请核对执行记录后再试。");
+        }
+        if (reply.status === "in_progress") setComposerFeedback("这条消息正在处理。");
+        await refreshSession(activeSessionId).catch(() => setComposerFeedback("已发送，请刷新查看结果。"));
+        return;
+      }
       const res = await api.sendMessage(activeSessionId, {
         content: text,
         mode,
@@ -362,10 +442,16 @@ export default function App() {
       setForkParentNode(null);
       if (res.action === "run_started") {
         setIsRunning(true);
+      } else if (res.action === "run_queued") {
+        setComposerFeedback("已进入队列，等待执行。");
+      } else if (tree?.session.session_kind === "main" && !res.action.endsWith("_queued")) {
+        await refreshSession(activeSessionId);
       }
     } catch (err) {
       setComposerFeedback(`发送失败：${(err as Error).message}`);
-      setInputText(text);
+      if (activeId.current === activeSessionId) setInputText(text);
+    } finally {
+      if (mode === "send") setSending(false);
     }
   };
 
@@ -486,7 +572,9 @@ export default function App() {
   return (
     <div className="flex h-full overflow-hidden bg-[var(--bg-canvas)]">
       <SessionSidebar
-        sessions={sessions}
+        sessions={sessions.filter((s) => s.session_kind !== "task").sort(
+          (a, b) => Number(b.session_kind === "main") - Number(a.session_kind === "main")
+        )}
         activeSessionId={activeSessionId}
         tree={tree}
         health={health}
@@ -549,6 +637,10 @@ export default function App() {
               type="button"
               onClick={async () => {
                 await api.logout();
+                setSessions([]);
+                setActiveSessionId(null);
+                setTree(null);
+                lastSubmission.current = null;
                 setAuthenticated(false);
               }}
               aria-label="退出登录"
@@ -559,20 +651,49 @@ export default function App() {
           </div>
         </header>
 
+        {tree?.session.session_kind === "task" && tree.session.parent_session_id && (
+          <div className="flex items-center gap-3 border-b border-[var(--border-hairline)] bg-white px-5 py-2 text-xs">
+            <button type="button" className="font-medium text-[var(--accent)]"
+              onClick={() => setActiveSessionId(tree.session.parent_session_id)}>← 返回原会话</button>
+            <span role="status">{taskLabels[tree.session.task_status]}</span>
+          </div>
+        )}
+        {tasks.length > 0 && (
+          <section aria-label="后台任务" className="max-h-36 shrink-0 overflow-y-auto border-b border-[var(--border-hairline)] bg-white px-4 py-2">
+            <div className="mx-auto max-w-3xl space-y-1">
+              {tasks.filter((task, i) => i < 3 || task.task_status.startsWith("WAITING") || ["RUNNING", "QUEUED"].includes(task.task_status)).map((task) => (
+                <div key={task.id} className="flex items-center gap-3 text-xs">
+                  <button type="button" onClick={() => setActiveSessionId(task.id)}
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-md bg-[var(--bg-subtle)] px-3 py-2 text-left hover:bg-[var(--accent-soft)]">
+                    <span className="shrink-0 font-medium text-[var(--accent)]">{taskLabels[task.task_status]}</span>
+                    <span className="min-w-0 flex-1 truncate">{task.task_goal || task.title}</span>
+                    <span className="shrink-0">{task.task_status === "WAITING_APPROVAL" ? "查看审批" : "查看任务"}</span>
+                  </button>
+                  {(task.task_status.startsWith("WAITING") || ["RUNNING", "QUEUED"].includes(task.task_status)) && (
+                    <button type="button" aria-label={`取消任务 ${task.task_goal || task.title}`}
+                      className="rounded px-2 py-1 text-red-700 hover:bg-red-50"
+                      onClick={() => api.cancelTask(task.id).then(({ cancelled }) => {
+                        setComposerFeedback(cancelled ? "任务已取消，待审批操作已撤销。" : "任务已结束或操作正在执行，未能取消。");
+                        if (activeSessionId) return refreshSession(activeSessionId);
+                      })
+                        .catch(() => setComposerFeedback("取消失败，请重新查看任务状态。"))}>取消</button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Scrollable conversation stage */}
         <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-8">
           <div className="mx-auto max-w-3xl space-y-4">
             {(!tree || tree.active_path.length === 0) && !isRunning && (
               <section className="space-y-4 py-8">
                 <h2 className="text-lg font-semibold text-[var(--text-primary)]">
-                  下达任务，由确定性 Harness 调度真实工具执行
+                  今天想让我帮你处理什么？
                 </h2>
                 <p className="text-[var(--text-secondary)]">
-                  支持并发查询实时天气、跨市场股票与汇率、确定性农历/时区换算及联网调研；执行途中随时按{" "}
-                  <kbd className="rounded border border-[var(--border-strong)] bg-white px-1.5 py-0.5 font-mono text-xs">
-                    Enter
-                  </kbd>{" "}
-                  实时插话纠正，或点击任意历史回复分叉探索。
+                  复杂任务可以在后台处理。你可以继续提问、补充条件，或随时查看进度。
                 </p>
                 <div className="grid gap-2 sm:grid-cols-1">
                   {QUICK_PROMPTS.map((q) => (
@@ -636,6 +757,20 @@ export default function App() {
                   return null; // Tool calls are represented by their ToolCard outputs
                 }
                 const meta = (node.meta as Record<string, unknown> | null) || {};
+                if (node.node_type === "task_handoff" && typeof meta.task_session_id === "string") {
+                  const taskId = meta.task_session_id;
+                  const task = tasks.find((item) => item.id === taskId);
+                  if (task && meta.task_status === "WAITING_APPROVAL" && task.task_status !== "WAITING_APPROVAL") return null;
+                  return (
+                    <article key={node.id} className="rounded-xl border border-[var(--border-hairline)] bg-white px-4 py-3">
+                      <div className="prose-aegis">
+                        <Markdown remarkPlugins={[remarkGfm]}>{node.content.replace(/^\[后台任务回执[^\]]*\]\s*/, "")}</Markdown>
+                      </div>
+                      <button type="button" className="mt-2 text-xs text-[var(--accent)] underline"
+                        aria-label={`查看任务记录 ${taskId}`} onClick={() => setActiveSessionId(taskId)}>查看任务记录</button>
+                    </article>
+                  );
+                }
                 const reasoning = typeof meta.reasoning_content === "string" ? meta.reasoning_content : "";
                 const ev = meta.evidence as EvidenceState | undefined;
                 return (
@@ -805,11 +940,11 @@ export default function App() {
 
                 <button
                   type="submit"
-                  disabled={!inputText.trim()}
+                  disabled={!inputText.trim() || (sending && !isRunning)}
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-40"
                 >
                   <CornerDownLeft className="h-3.5 w-3.5" />
-                  {isRunning ? "实时插话" : "发送"}
+                  {isRunning ? "实时插话" : sending ? "发送中" : "发送"}
                 </button>
               </div>
 

@@ -15,7 +15,10 @@ from aegis_pa.db.models import RoutineRecord
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.runtime.tools import ToolRegistry
-from aegis_pa.tenancy import get_tenant_context, tenant_scope
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+from aegis_pa.tenancy import get_tenant_context, scoped_key, tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -54,32 +57,33 @@ class RoutineScheduler:
         self._stop_event = asyncio.Event()
 
     async def ensure_default_routines(self) -> None:
+        ctx = get_tenant_context()
+        insert = pg_insert if self.db.is_postgres else sqlite_insert
+        stmt = insert(RoutineRecord).values(
+            id=scoped_key(DEFAULT_MORNING_ROUTINE_ID, ctx, limit=64),
+            tenant_id=ctx.tenant_id,
+            user_id=ctx.user_id,
+            name="每日早间简报（天气 + 日程 + 重要邮件 + 行情）",
+            description="巡检上海实时天气、近期日历、未读邮件和贵州茅台/AAPL 行情；无重要增量变动时保持静默。",
+            prompt=json.dumps(
+                {
+                    "checks": [
+                        {"tool": "weather_forecast", "args": {"city": "上海", "days": 2}},
+                        {"tool": "calendar_list", "args": {}},
+                        {"tool": "email_search", "args": {"query": "", "max_results": 5}},
+                        {"tool": "stock_quote", "args": {"symbol": "600519"}},
+                    ],
+                    "summary_instruction": "汇总今日天气穿衣提醒、近期日程要点、重要邮件与行情异动（150字以内）。",
+                },
+                ensure_ascii=False,
+            ),
+            interval_minutes=720,
+            enabled=False,  # Always disabled by default!
+            status="IDLE",
+            last_verdict="NEVER_RUN",
+        ).on_conflict_do_nothing(index_elements=["id"])
         async with self.db.session() as sess:
-            existing = await sess.get(RoutineRecord, DEFAULT_MORNING_ROUTINE_ID)
-            if existing is None:
-                sess.add(
-                    RoutineRecord(
-                        id=DEFAULT_MORNING_ROUTINE_ID,
-                        name="每日早间简报（天气 + 日程 + 重要邮件 + 行情）",
-                        description="巡检上海实时天气、近期日历、未读邮件和贵州茅台/AAPL 行情；无重要增量变动时保持静默。",
-                        prompt=json.dumps(
-                            {
-                                "checks": [
-                                    {"tool": "weather_forecast", "args": {"city": "上海", "days": 2}},
-                                    {"tool": "calendar_list", "args": {}},
-                                    {"tool": "email_search", "args": {"query": "", "max_results": 5}},
-                                    {"tool": "stock_quote", "args": {"symbol": "600519"}},
-                                ],
-                                "summary_instruction": "汇总今日天气穿衣提醒、近期日程要点、重要邮件与行情异动（150字以内）。",
-                            },
-                            ensure_ascii=False,
-                        ),
-                        interval_minutes=720,
-                        enabled=False,  # Always disabled by default!
-                        status="IDLE",
-                        last_verdict="NEVER_RUN",
-                    )
-                )
+            await sess.execute(stmt)
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -133,7 +137,7 @@ class RoutineScheduler:
         interval_minutes: int = 60,
     ) -> dict[str, Any]:
         ctx = get_tenant_context()
-        rid = f"rtn_{uuid.uuid4().hex[:10]}"
+        rid = scoped_key(f"rtn_{uuid.uuid4().hex[:10]}", ctx, limit=64)
         # Enforce disabled=False by design so user must test-run before enabling
         rec = RoutineRecord(
             id=rid,
@@ -154,6 +158,8 @@ class RoutineScheduler:
 
     async def set_enabled(self, routine_id: str, enabled: bool) -> dict[str, Any]:
         ctx = get_tenant_context()
+        if routine_id == DEFAULT_MORNING_ROUTINE_ID:
+            routine_id = scoped_key(routine_id, ctx, limit=64)
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             rec = (
                 await sess.execute(
@@ -199,6 +205,8 @@ class RoutineScheduler:
     ) -> dict[str, Any]:
         """Execute a routine pass safely under multi-replica leader claim + Quiet-on-Noop gating."""
         ctx = get_tenant_context()
+        if routine_id == DEFAULT_MORNING_ROUTINE_ID:
+            routine_id = scoped_key(routine_id, ctx, limit=64)
         now_utc = datetime.now(timezone.utc)
         lease_until = now_utc + timedelta(seconds=120)
 

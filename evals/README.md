@@ -4,11 +4,11 @@
 
 ---
 
-## 一、8 维度测试集全景（总计 150 题，含 24 题真实模型活体用例）
+## 一、8 维度测试集全景（总计 150 题，含 24 项在线验证用例）
 
 完整机器可读清单见 [`catalog.json`](catalog.json)。
 
-| 维度 | 数据集文件 | 题量 | 分层 (`golden / holdout / regression / adversarial`) | 真实模型活体题数 | 核心验收门禁 |
+| 维度 | 数据集文件 | 题量 | 分层 (`golden / holdout / regression / adversarial`) | 在线用例数 | 核心验收门禁 |
 | :--- | :--- | ---: | :--- | ---: | :--- |
 | **D1** | [`datasets/d1_loop_idempotency.jsonl`](datasets/d1_loop_idempotency.jsonl) | 20 | `9 / 6 / 5 / 0` | 0 | 双层主循环、插话、截断墙、僵局熔断、写操作幂等与撤销；`pass^3 >= 95%` |
 | **D2** | [`datasets/d2_multi_source_workflows.jsonl`](datasets/d2_multi_source_workflows.jsonl) | 25 | `12 / 9 / 4 / 0` | **10** | 跨源复合出差、A/美股+汇率、多城天气、新闻引文、冲突检测、L3 Docker CSV |
@@ -39,10 +39,10 @@ PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile h
 # 3. 企业级多租户与高并发压测（~25s，0 模型费用）：D8 10 项（含真实 PG16 RLS + Redis7 + 200 并发压测）
 PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile enterprise
 
-# 4. 全部离线集中测试（~45s，0 模型费用）：D1-D6 + D7 + D8 + 200 并发压测 + 8 套离线 pytest（55 项）
+# 4. 全部离线集中测试（~45s，0 模型费用）：D1-D6 + D7 + D8 + 200 并发压测 + 离线 pytest（运行时统计）
 PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile offline-all
 
-# 5. 集中跑真实大模型活体评测（24 题：D2-D6 19 题 + D7 5 题，含硬预算熔断）
+# 5. 集中跑在线评测（24 题：D2-D6 19 题 + D7 5 题，含硬预算熔断）
 PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py \
   --profile live --model qwen4-35b-a3b --max-cost-usd 0.50
 
@@ -54,6 +54,14 @@ PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py \
 PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py \
   --profile full --model qwen4-35b-a3b --max-cost-usd 0.50
 ```
+
+### 评测口径与隔离
+
+- D2 多源任务经过主会话的规划器和注册表。为计时与判分，评测会等待任务完成或进入审批状态。报告记录首轮工具清单，并按相同权限下的完整工具清单对照统计字节数。
+- D7 在线模式包含直接由策略处理的请求。D7-14 要求沙箱实际合并三份文件，并检查每个月的金额与环比。D8 的 200 会话压测使用模拟模型响应，衡量队列与调度开销。
+- 运行 D8、`offline-all` 或 `full` 前，将 `AEGIS_TEST_DATABASE_URL` 和 `AEGIS_TEST_REDIS_URL` 指向独立的测试 PostgreSQL 和 Redis。缺少测试 Redis 地址时，跨进程投递回归会跳过，汇总报告不会标为全通过。另行运行 `tests/test_live_*.py` 时请使用独立的 `DATABASE_URL`、`REDIS_URL` 和 `WORKSPACE_DIR`，邮件日历沙箱测试会重置样本。
+- [可靠性回归](../backend/tests/test_pa_reliability.py)覆盖主会话双入口去重、重复投递、取消后的旧审批卡、子进程异常退出、一万条同时间戳消息的定位和多厂商请求转换。前缀断言检查发给模型的消息结构，不统计供应商实际缓存命中率。
+- 用 `--ledger` 和 `--report-dir` 指定独立账本与报告目录。定向重试单独保存，完整通过率取同一批次的报告。
 
 ### 按维度或切分定向抽测
 
@@ -69,6 +77,8 @@ PYTHONPATH=backend/src:. backend/.venv/bin/python evals/closure_eval.py --mode h
 ---
 
 ## 三、产出报告位置
+
+[封板复核记录](reports/seal_review.md)附带 [SHA-256 清单](reports/source.sha256)，记录最后一次验收的代码与数据集版本。日常运行 `run_suite.py` 只更新评测报告和账本。
 
 每次通过 `run_suite.py` 运行后，所有结果统一落盘到 `evals/reports/`：
 

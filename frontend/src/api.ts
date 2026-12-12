@@ -9,6 +9,7 @@ import type {
   SandboxStatus,
   SessionItem,
   SessionTreeData,
+  TaskDelivery,
   SubAgentTask,
   TrustedContact,
 } from "./types";
@@ -46,6 +47,21 @@ export const api = {
 
   health: (probeModels = false) =>
     apiFetch<HealthData>(`/api/health?probe_models=${probeModels ? "true" : "false"}`),
+
+  openMainSession: () =>
+    apiFetch<{ session: SessionItem }>("/api/main/session", { method: "POST" }),
+  sendMain: (main_session_id: string, message_id: string, content: string, model_override?: string | null) =>
+    apiFetch<{ status: string; task_session_id?: string; content?: string }>("/api/main/message", {
+      method: "POST",
+      body: JSON.stringify({ main_session_id, message_id, content, model_override }),
+    }),
+  listTasks: (parent: string) =>
+    apiFetch<{ tasks: SessionItem[] }>(`/api/tasks?main_session_id=${encodeURIComponent(parent)}`),
+  cancelTask: (id: string) => apiFetch<{ cancelled: boolean }>(`/api/tasks/${id}/cancel`, { method: "POST" }),
+  replayDeliveries: (id: string) =>
+    apiFetch<{ replayed: TaskDelivery[] }>(`/api/deliveries/reconnect/${id}`, { method: "POST" }),
+  ackDelivery: (id: string) =>
+    apiFetch(`/api/deliveries/${id}/ack`, { method: "POST" }),
 
   listSessions: () => apiFetch<{ sessions: SessionItem[] }>("/api/sessions"),
   createSession: (title = "新对话", modelOverride?: string | null) =>

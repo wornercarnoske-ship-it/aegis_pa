@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
@@ -87,6 +87,7 @@ class DatabaseManager:
                     ("root_session_id", "VARCHAR(64)"),
                     ("parent_session_id", "VARCHAR(64)"),
                     ("fork_node_id", "VARCHAR(64)"),
+                    ("task_run_id", "VARCHAR(64)"),
                     ("task_status", "VARCHAR(32) DEFAULT 'IDLE'"),
                     ("task_goal", "TEXT DEFAULT ''"),
                     ("result_summary", "TEXT DEFAULT ''"),
@@ -142,7 +143,13 @@ class DatabaseManager:
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                 ],
+                "turn_idempotency": [
+                    ("owner_host", "VARCHAR(128) DEFAULT ''"),
+                    ("owner_pid", "INTEGER DEFAULT 0"),
+                ],
                 "mcp_servers": [
+                    ("alias", "VARCHAR(64) DEFAULT ''"),
+                    ("pin_json", "TEXT"),
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                 ],
@@ -151,6 +158,8 @@ class DatabaseManager:
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                 ],
                 "run_executions": [
+                    ("plan_json", "TEXT"),
+                    ("queue_deadline", "TIMESTAMP WITH TIME ZONE" if self.is_postgres else "DATETIME"),
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("device_id", "VARCHAR(64) DEFAULT ''"),
@@ -218,6 +227,30 @@ class DatabaseManager:
                     )
                 except Exception as exc:
                     logger.warning("SQLite FTS5 virtual table creation skipped: %s", exc)
+
+            await conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_session_nodes_history "
+                "ON session_nodes (tenant_id, user_id, session_id, created_at, id)"
+            ))
+
+            # Older releases labelled every ordinary chat "main". Keep the oldest resident
+            # head per user (the previous lookup order) and preserve all other chats and nodes.
+            if self.is_postgres:
+                await conn.execute(text("SELECT set_config('app.rls_bypass', 'on', true)"))
+            await conn.execute(text("""
+                WITH previous_mains AS (
+                    SELECT id, ROW_NUMBER() OVER (
+                        PARTITION BY tenant_id, user_id ORDER BY created_at, id
+                    ) AS position_in_user
+                    FROM sessions WHERE session_kind = 'main'
+                )
+                UPDATE sessions SET session_kind = 'chat'
+                WHERE id IN (SELECT id FROM previous_mains WHERE position_in_user > 1)
+            """))
+            await conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_resident "
+                "ON sessions (tenant_id, user_id) WHERE session_kind = 'main'"
+            ))
 
     async def _apply_postgres_rls_policies(self, conn: Any) -> None:
         """Install & enforce PostgreSQL Row-Level Security (RLS) policies on all multi-tenant tables."""

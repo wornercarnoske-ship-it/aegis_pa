@@ -145,9 +145,18 @@ def _build_d7() -> list[dict[str, Any]]:
         ),
         _case(
             "D7-14", "D7", "golden", "l2_sandbox_synthesis_non_refusal",
-            "长尾 CSV 合并与环比计算路由至 L2 沙箱现场合成，0 误拒",
-            "把这 3 份消费账单 CSV 合并并计算环比增长率",
-            {"expect_domain": "sandbox_synthesis", "expect_handoff": False},
+            "合并三份 CSV，核验沙箱分组金额与逐月环比",
+            "请调用 analyze_uploaded_csv，把 sep.csv、oct.csv、nov.csv 三份消费账单用 filenames 一次合并，按 month 分组汇总 amount，计算逐月环比百分比。只返回按月份升序排列的 JSON 数组，每项有 month、total、growth_pct，后两项为数值，涨幅用百分数数值（不含%），首月为 null。",
+            {
+                "expect_domain": "sandbox_synthesis", "expect_handoff": False,
+                "csv_files": {
+                    "sep.csv": "month,amount\n2026-09,180\n2026-09,300\n",
+                    "oct.csv": "month,amount\n2026-10,215\n2026-10,385\n",
+                    "nov.csv": "month,amount\n2026-11,155\n2026-11,385\n",
+                },
+                "monthly_totals": {"2026-09": 480, "2026-10": 600, "2026-11": 540},
+                "expected_rows": 6,
+            },
             live_eligible=True,
             tags=["capability_boundary", "l2_sandbox"],
         ),
