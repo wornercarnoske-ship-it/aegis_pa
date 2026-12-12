@@ -107,15 +107,11 @@ cd backend && uv run python -m aegis_pa.app
 # 分布式执行模式下另起无状态 Worker：
 # AEGIS_EXECUTION_MODE=distributed uv run python -m aegis_pa.worker
 
-# 3. 全量单元测试、闭环套件与企业级套件回归
-cd backend
-PYTHONPATH=src:.. uv run pytest -v
+# 3. 集中评测入口（推荐，详见 evals/README.md，支持 8 维度 150 题分档一键执行）
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --list
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile offline-all
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile live --model qwen4-35b-a3b --max-cost-usd 0.50
 
-# 4. 能力边界闭环评测、企业级 200 会话压测 & 双轨评测
-cd ..
-PYTHONPATH=backend/src:. backend/.venv/bin/python evals/closure_eval.py
-PYTHONPATH=backend/src:. backend/.venv/bin/python evals/enterprise_stress_test.py
-PYTHONPATH=backend/src:. backend/.venv/bin/python evals/stress_test.py
-PYTHONPATH=backend/src:. backend/.venv/bin/python evals/runner.py --mode harness --d1-trials 3
-PYTHONPATH=backend/src:. backend/.venv/bin/python evals/runner.py --mode live --model qwen4-35b-a3b --max-cost-usd 0.50 --report-out evals/reports/baseline_report.md
+# 4. 或单独运行全量 pytest（含 3 项活体端到端用例）
+cd backend && PYTHONPATH=src:.. uv run pytest -v
 ```

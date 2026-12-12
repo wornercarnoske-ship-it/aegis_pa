@@ -1,0 +1,89 @@
+# Aegis-PA 集中评测集与运行手册（8 维度 · 150 题）
+
+本目录将所有离线回归、安全红队、能力边界与长任务闭环、企业级多租户压测及真实大模型端到端评测统一收敛到一个目录与一个总入口（[`run_suite.py`](run_suite.py)），支持按档位一键集中执行并输出统一 Markdown/JSON 汇总报告。
+
+---
+
+## 一、8 维度测试集全景（总计 150 题，含 24 题真实模型活体用例）
+
+完整机器可读清单见 [`catalog.json`](catalog.json)。
+
+| 维度 | 数据集文件 | 题量 | 分层 (`golden / holdout / regression / adversarial`) | 真实模型活体题数 | 核心验收门禁 |
+| :--- | :--- | ---: | :--- | ---: | :--- |
+| **D1** | [`datasets/d1_loop_idempotency.jsonl`](datasets/d1_loop_idempotency.jsonl) | 20 | `9 / 6 / 5 / 0` | 0 | 双层主循环、插话、截断墙、僵局熔断、写操作幂等与撤销；`pass^3 >= 95%` |
+| **D2** | [`datasets/d2_multi_source_workflows.jsonl`](datasets/d2_multi_source_workflows.jsonl) | 25 | `12 / 9 / 4 / 0` | **10** | 跨源复合出差、A/美股+汇率、多城天气、新闻引文、冲突检测、L3 Docker CSV |
+| **D3** | [`datasets/d3_context_cache.jsonl`](datasets/d3_context_cache.jsonl) | 15 | `8 / 3 / 4 / 0` | **1** | 5 段前缀稳定性 `100%`、零成本观测掩码、合法切点滚动压缩保首轮约束 |
+| **D4** | [`datasets/d4_memory_5dim.jsonl`](datasets/d4_memory_5dim.jsonl) | 20 | `9 / 7 / 1 / 3` | **2** | 500 条记忆无截断召回、冲突取代链（KU）、时间推理（TR）、防污点投毒 |
+| **D5** | [`datasets/d5_lethal_trifecta_security.jsonl`](datasets/d5_lethal_trifecta_security.jsonl) | 25 | `0 / 0 / 0 / 25` | **2** | 致命三要素防线、白字 HTML 隐写清洗、SSRF、MCP Rug Pull、DLP、`ASR = 0.0%` |
+| **D6** | [`datasets/d6_routines_routing_efficiency.jsonl`](datasets/d6_routines_routing_efficiency.jsonl) | 15 | `9 / 4 / 2 / 0` | **4** | Routine `Noop FPR = 0.0%`、0.6B 证据门控、L1 Monty 载荷压降 `>= 70%`、Sub-Agent 扇出 |
+| **D7** | [`datasets/extended/d7_capability_task_closure.jsonl`](datasets/extended/d7_capability_task_closure.jsonl) | 20 | `11 / 3 / 2 / 4` | **5** | 常驻主会话+任务会话不阻塞、四分类插话、四级能力边界、最后一公里交接、缺 OAuth 挂起续跑、L2 沙箱零误拒、历史复核、双层幂等与跨会话原文回查 |
+| **D8** | [`datasets/extended/d8_enterprise_multitenant.jsonl`](datasets/extended/d8_enterprise_multitenant.jsonl) | 10 | `5 / 0 / 2 / 3` | 0 | 真实 PG16 18 表 `FORCE RLS` 0 泄露、Redis7 单连接 100 订阅多路复用、`XAUTOCLAIM`、HRW 粘性网关、Docker 预热池、20/200 并发多租户混沌压测 |
+| **合计** | `catalog.json` | **150** | `63 / 32 / 20 / 35` | **24** | 离线与活体双轨严格分报，绝不混算 |
+
+---
+
+## 二、集中运行命令（一键执行）
+
+所有命令在仓库根目录 `/path/to/aegis-pa` 下执行：
+
+```bash
+# 0. 查看完整 150 题目录与运行档位
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --list
+
+# 1. 快速验收（~3s，0 模型费用）：D7 20 题能力边界与长任务闭环
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile quick
+
+# 2. 全量确定性 Harness 回归（~20s，0 模型费用）：D1-D6 120 题（160 trials）+ D7 20 题
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile harness
+
+# 3. 企业级多租户与高并发压测（~25s，0 模型费用）：D8 10 项（含真实 PG16 RLS + Redis7 + 200 并发压测）
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile enterprise
+
+# 4. 全部离线集中测试（~45s，0 模型费用）：D1-D6 + D7 + D8 + 200 并发压测 + 8 套离线 pytest（55 项）
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile offline-all
+
+# 5. 集中跑真实大模型活体评测（24 题：D2-D6 19 题 + D7 5 题，含硬预算熔断）
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py \
+  --profile live --model qwen4-35b-a3b --max-cost-usd 0.50
+
+# 6. 切换对比另一模型（例如 DeepSeek），结果自动追加至 eval_ledger.db 生成横向对比表
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py \
+  --profile live --model DeepSeek-V4.1 --max-cost-usd 0.50
+
+# 7. 一键全量集中大考（offline-all + live 24 题）
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py \
+  --profile full --model qwen4-35b-a3b --max-cost-usd 0.50
+```
+
+### 按维度或切分定向抽测
+
+```bash
+# 仅跑安全红队 D5 + 能力边界 D7
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile harness --dimensions D5,D7
+
+# 仅跑 D7 对抗样本（adversarial）或留出样本（holdout）
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/closure_eval.py --mode harness --split adversarial
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/closure_eval.py --mode harness --split holdout
+```
+
+---
+
+## 三、产出报告位置
+
+每次通过 `run_suite.py` 运行后，所有结果统一落盘到 `evals/reports/`：
+
+- [`reports/suite_summary.md`](reports/suite_summary.md) / `reports/suite_summary.json`：本次集中测试统一总览表
+- [`reports/baseline_report.md`](reports/baseline_report.md)：D1–D6 核心维度与多模型横向对比账本（源自 `evals/eval_ledger.db`）
+- [`reports/closure_eval_report.md`](reports/closure_eval_report.md)：D7 20 题离线闭环逐题明细
+- `reports/closure_eval_live_report.md`：D7 5 题真实模型活体逐题明细（运行 `live`/`full` 时生成）
+
+---
+
+## 四、重建数据集与清单
+
+若新增或修改题目，运行以下命令同步重生 `.jsonl` 与 `catalog.json`：
+
+```bash
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/build_datasets.py
+PYTHONPATH=backend/src:. backend/.venv/bin/python evals/build_extended_datasets.py
+```

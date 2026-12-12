@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -12,6 +13,9 @@ from aegis_pa.db.models import CapabilityGapRecord, TaskSuspensionRecord
 from aegis_pa.harness.safety import scrub_pii_for_memory
 from aegis_pa.runtime.preflight import ExecutionPlan, SubtaskItem
 from aegis_pa.tenancy import TenantContext, get_tenant_context
+
+_GAP_PHONE_RE = re.compile(r"(?<!\d)(1[3-9]\d{9})(?!\d)")
+_GAP_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -308,6 +312,8 @@ class CapabilityGapLedger:
     ) -> dict[str, Any]:
         ctx = tenant or get_tenant_context()
         sanitized, _ = scrub_pii_for_memory(raw_intent)
+        sanitized = _GAP_PHONE_RE.sub("[REDACTED:PHONE]", sanitized)
+        sanitized = _GAP_EMAIL_RE.sub("[REDACTED:EMAIL]", sanitized)
         sanitized = sanitized.strip()[:240]
 
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:

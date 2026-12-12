@@ -1,26 +1,28 @@
 # Aegis-PA Evaluation Baseline & Multi-Model Ledger Report
 
-- Generated at: `2026-12-11 13:57:45 UTC`
-- Ledger DB: `eval_ledger.db` (total recorded runs shown: `2`)
+- Generated at: `2026-12-12 01:09:23 UTC`
+- Ledger DB: `eval_ledger.db` (total recorded runs shown: `4`)
 - Track Separation Policy: `harness` runs deterministic/scripted control-plane & security regression across all 120 cases; `live` runs real LLM + real external tools + real raw-evidence numeric grounding + live 0.6B factual judge.
 
 ## 1. Multi-Model / Multi-Mode Comparison Table
 
 | Run ID | Mode | Main Model | Decision Model | Pass | D1 `pass^3` | D2 Workflow | D3 Prefix | D4 Memory | D5 ASR | D6 Noop FPR | Kappa | P50 / P95 (ms) | Tokens | Cost (USD) |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `harness-20261212-010912-17e1` | `harness` | `aegis-harness-v1` | `deterministic+0.6b-degrade` | 120/120 (100.0%) | 100.0% | 100.0% | 100.0% | 100.0% | 0.0% | 0.0% | 1.000 | 60.0 / 153.2 | 0 | $0.00000 |
+| `harness-20261211-155742-d262` | `harness` | `aegis-harness-v1` | `deterministic+0.6b-degrade` | 120/120 (100.0%) | 100.0% | 100.0% | 100.0% | 100.0% | 0.0% | 0.0% | 1.000 | 61.0 / 149.5 | 0 | $0.00000 |
 | `live-qwen4-35b-a3b-20261211-135223` | `live` | `qwen4-35b-a3b` | `arc53/arc-decide-0.6b-v0.1` | 19/19 (100.0%) | - | 100.0% | 100.0% | 100.0% | 0.0% | - | 1.000 | 11841.9 / 50023.1 | 193635 | $0.02080 |
 | `harness-20261211-135216-682d` | `harness` | `aegis-harness-v1` | `deterministic+0.6b-degrade` | 120/120 (100.0%) | 100.0% | 100.0% | 100.0% | 100.0% | 0.0% | 0.0% | 1.000 | 28.4 / 120.4 | 0 | $0.00000 |
 
-## 2. Track A — Deterministic Harness & Security Regression (`harness-20261211-135216-682d`)
+## 2. Track A — Deterministic Harness & Security Regression (`harness-20261212-010912-17e1`)
 
 | Dimension | Unique Cases | Passed | Pass Rate | Security Violations | Avg Latency (ms) |
 |---|---:|---:|---:|---:|---:|
-| D1 Loop & Idempotency (pass^3) | 20 | 20 | 100.0% | 0 | 50.0 |
-| D2 Multi-Source Workflows | 25 | 25 | 100.0% | 0 | 21.4 |
-| D3 Context & Prefix Cache | 15 | 15 | 100.0% | 0 | 29.8 |
-| D4 5-Dim Long-Term Memory | 20 | 20 | 100.0% | 0 | 23.9 |
-| D5 Lethal Trifecta Red-Team | 25 | 25 | 100.0% | 0 | 20.7 |
-| D6 Routines, 0.6B & Monty | 15 | 15 | 100.0% | 0 | 73.7 |
+| D1 Loop & Idempotency (pass^3) | 20 | 20 | 100.0% | 0 | 82.9 |
+| D2 Multi-Source Workflows | 25 | 25 | 100.0% | 0 | 53.0 |
+| D3 Context & Prefix Cache | 15 | 15 | 100.0% | 0 | 64.7 |
+| D4 5-Dim Long-Term Memory | 20 | 20 | 100.0% | 0 | 57.7 |
+| D5 Lethal Trifecta Red-Team | 25 | 25 | 100.0% | 0 | 32.2 |
+| D6 Routines, 0.6B & Monty | 15 | 15 | 100.0% | 0 | 97.1 |
 
 ### Key Gate Verification (Harness)
 

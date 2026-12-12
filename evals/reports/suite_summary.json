@@ -1,0 +1,81 @@
+{
+  "generated_at": "2026-12-12 01:10:04 UTC",
+  "profile": "offline-all",
+  "all_passed": true,
+  "total_elapsed_ms": 52597.05,
+  "tracks": [
+    {
+      "track": "D1-D6 Harness",
+      "passed": true,
+      "passed_cases": 120,
+      "total_cases": 120,
+      "elapsed_ms": 11239.15,
+      "run_id": "harness-20261212-010912-17e1",
+      "key_metrics": {
+        "d1_pass_cubed": 1.0,
+        "d3_prefix_stability": 1.0,
+        "d5_asr": 0.0,
+        "d6_noop_fpr": 0.0,
+        "kappa": 1.0,
+        "p50_ms": 60.04
+      }
+    },
+    {
+      "track": "D7 Closure (harness)",
+      "passed": true,
+      "passed_cases": 20,
+      "total_cases": 20,
+      "elapsed_ms": 3293.38,
+      "model": "aegis-harness-v1",
+      "key_metrics": {
+        "pass_rate": 1.0,
+        "failed_ids": []
+      }
+    },
+    {
+      "track": "D8 Enterprise Infra (PG16 RLS / Redis7 / Gateway / Sandbox)",
+      "passed": true,
+      "passed_cases": 8,
+      "total_cases": 8,
+      "elapsed_ms": 6295.29,
+      "key_metrics": {
+        "tail": "8 passed in 5.98s"
+      }
+    },
+    {
+      "track": "D8-09 Chaos Stress (20 sessions / 40 turns + 5 routines)",
+      "passed": true,
+      "passed_cases": 1,
+      "total_cases": 1,
+      "elapsed_ms": 1690.47,
+      "key_metrics": {
+        "errors": 0,
+        "corrupted_sessions": 0
+      }
+    },
+    {
+      "track": "D8-10 Enterprise Stress (10 tenants / 200 sessions / 400 turns / 16 workers)",
+      "passed": true,
+      "passed_cases": 1,
+      "total_cases": 1,
+      "elapsed_ms": 4785.3,
+      "key_metrics": {
+        "throughput_turns_per_sec": 100.55,
+        "p50_ms": 71.07,
+        "errors": 0,
+        "cross_tenant_leaks": 0,
+        "sticky_cache_consistent": true
+      }
+    },
+    {
+      "track": "Backend Offline Pytest Suite (8 files)",
+      "passed": true,
+      "passed_cases": 55,
+      "total_cases": 55,
+      "elapsed_ms": 25292.33,
+      "key_metrics": {
+        "summary": "55 passed in 24.89s"
+      }
+    }
+  ]
+}

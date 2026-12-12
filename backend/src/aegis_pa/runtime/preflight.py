@@ -49,6 +49,7 @@ _LONG_TASK_CUE_RE = re.compile(
 )
 _AMBIGUOUS_CONTACT_RE = re.compile(r"(给|发给|联系|转发给)\s*([\u4e00-\u9fff]{1,3}(?:总|经理|老师|哥|姐))")
 _CLAUSE_SPLIT_RE = re.compile(r"[，,。；;！？!\n]+|(?:\s*(?:顺便|并且|同时|然后|再帮我|再把|并把|以及)\s*)")
+_READ_COMPARE_VERB_RE = re.compile(r"(?:查|搜|看|比价|对比|筛选|推荐|行情|分析|了解|列一下|search|find|check|compare)", re.I)
 
 # Known entity extraction regexes for deterministic recent-history resolution
 _ENTITY_HOTEL_RE = re.compile(
@@ -248,6 +249,7 @@ class PreflightPlanner:
     def _match_domains_in_text(self, clause: str) -> list[str]:
         low = clause.lower()
         hits: list[str] = []
+        forbidden_hits: list[str] = []
         for entry in self.capability_registry.compact_directory():
             dkey = entry["key"]
             dom = self.capability_registry.get_domain(dkey)
@@ -255,6 +257,12 @@ class PreflightPlanner:
                 continue
             if any(kw.lower() in low for kw in dom.keywords):
                 hits.append(dkey)
+                if entry["tier"] == "forbidden":
+                    forbidden_hits.append(dkey)
+        # If a single clause is a pure W3 forbidden command (e.g. "直接付款给酒店" / "直接买入股票")
+        # without an explicit read/compare verb, keep ONLY the W3 forbidden domain so it routes to handoff_only.
+        if forbidden_hits and not _READ_COMPARE_VERB_RE.search(clause):
+            return forbidden_hits
         return hits
 
     async def review_clarification_with_history(
