@@ -5,10 +5,14 @@ import hashlib
 import json
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import desc, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import RoutineRecord
@@ -16,14 +20,25 @@ from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.infra.worker_pool import BackpressureError, DistributedTaskBroker
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.runtime.tools import ToolRegistry
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-
-from aegis_pa.tenancy import get_tenant_context, scoped_key, tenant_scope
+from aegis_pa.tenancy import TenantContext, get_tenant_context, scoped_key, tenant_scope
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MORNING_ROUTINE_ID = "rtn_morning_brief"
+
+
+async def _owned_routine(sess: AsyncSession, routine_id: str, ctx: TenantContext) -> RoutineRecord:
+    # SQLite has no row-level security. Every path, including lock timeouts, needs both filters.
+    rec = await sess.scalar(
+        select(RoutineRecord).where(
+            RoutineRecord.id == routine_id,
+            RoutineRecord.tenant_id == ctx.tenant_id,
+            RoutineRecord.user_id == ctx.user_id,
+        )
+    )
+    if rec is None:
+        raise KeyError(f"Routine not found: {routine_id}")
+    return rec
 
 
 class RoutineScheduler:
@@ -48,9 +63,11 @@ class RoutineScheduler:
         poll_seconds: int = 30,
         instance_id: str | None = None,
         broker: DistributedTaskBroker | None = None,
+        refresh_mcp: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.db = db
         self.broker = broker
+        self.refresh_mcp = refresh_mcp
         self.redis_cp = redis_cp
         self.tool_registry = tool_registry
         self.llm_router = llm_router
@@ -186,17 +203,7 @@ class RoutineScheduler:
         if routine_id == DEFAULT_MORNING_ROUTINE_ID:
             routine_id = scoped_key(routine_id, ctx, limit=64)
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            rec = (
-                await sess.execute(
-                    select(RoutineRecord).where(
-                        RoutineRecord.id == routine_id,
-                        RoutineRecord.tenant_id == ctx.tenant_id,
-                        RoutineRecord.user_id == ctx.user_id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if rec is None:
-                raise KeyError(f"Routine not found: {routine_id}")
+            rec = await _owned_routine(sess, routine_id, ctx)
             rec.enabled = enabled
             if enabled:
                 rec.status = "IDLE"
@@ -240,17 +247,7 @@ class RoutineScheduler:
         try:
             async with self.redis_cp.lane_lock(f"routine:{routine_id}", ttl_seconds=120, acquire_timeout=0.05):
                 async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-                    rec = (
-                        await sess.execute(
-                            select(RoutineRecord).where(
-                                RoutineRecord.id == routine_id,
-                                RoutineRecord.tenant_id == ctx.tenant_id,
-                                RoutineRecord.user_id == ctx.user_id,
-                            )
-                        )
-                    ).scalar_one_or_none()
-                    if rec is None:
-                        raise KeyError(f"Routine not found: {routine_id}")
+                    rec = await _owned_routine(sess, routine_id, ctx)
 
                     if only_if_due:
                         stamp = rec.last_run_at.isoformat() if rec.last_run_at else "first"
@@ -304,8 +301,8 @@ class RoutineScheduler:
                 )
         except TimeoutError:
             async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-                rec = await sess.get(RoutineRecord, routine_id)
-                base = self._to_dict(rec) if rec else {"id": routine_id}
+                rec = await _owned_routine(sess, routine_id, ctx)
+                base = self._to_dict(rec)
             return {
                 **base,
                 "verdict": "SKIPPED_ALREADY_CLAIMED",
@@ -339,6 +336,8 @@ class RoutineScheduler:
             if override_snapshot is not None:
                 snapshot_text = override_snapshot
             else:
+                if self.refresh_mcp and any(str(c.get("tool", "")).startswith("mcp__") for c in checks):
+                    await self.refresh_mcp()
                 parts: list[str] = []
                 for chk in checks:
                     tname = str(chk.get("tool") or "")
@@ -429,8 +428,7 @@ class RoutineScheduler:
         except Exception as exc:
             logger.warning("Routine %s failed: %s", routine_id, exc)
             async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-                rec = await sess.get(RoutineRecord, routine_id)
-                assert rec is not None
+                rec = await _owned_routine(sess, routine_id, ctx)
                 rec.consecutive_failures += 1
                 rec.last_run_at = datetime.now(timezone.utc)
                 rec.last_verdict = "FAILED"
@@ -464,8 +462,7 @@ class RoutineScheduler:
     ) -> dict[str, Any]:
         ctx = get_tenant_context()
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            rec = await sess.get(RoutineRecord, routine_id)
-            assert rec is not None
+            rec = await _owned_routine(sess, routine_id, ctx)
             rec.status = "IDLE"
             rec.claimed_by = ""
             rec.lease_until = None

@@ -12,6 +12,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from aegis_pa.harness.observability import METRIC_PREFIX_STABILITY
+from aegis_pa.runtime.relative_dates import weekday_context
 from aegis_pa.tenancy import get_tenant_context
 
 STATIC_SYSTEM_PROMPT = """You are Aegis-PA, a reliable Personal Agent running inside a deterministic Harness.
@@ -431,10 +432,15 @@ class ContextProjector:
         tz = ZoneInfo("Asia/Shanghai")
         cur_dt = (now or datetime.now(tz)).astimezone(tz)
         weekdays = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
+        user_text = next(
+            (str(n.get("content") or "") for n in reversed(active_nodes) if n.get("role") == "user"),
+            "",
+        )
         dynamic_footer = (
             f"\n\n<runtime_context>\n"
             f"current_time_local: {cur_dt.strftime('%Y-%m-%d %H:%M:%S')} {weekdays[cur_dt.weekday()]} (Asia/Shanghai)\n"
             f"turn_tainted: {str(tainted).lower()}\n"
+            f"{weekday_context(user_text, cur_dt.date())}"
             f"{dynamic_plan}"
             f"</runtime_context>"
         )

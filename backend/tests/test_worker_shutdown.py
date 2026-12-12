@@ -99,3 +99,52 @@ async def test_shutdown_during_dequeue_leaves_job_unexecuted(tmp_path: Path) -> 
         result = await replacement.process_one(reclaim_stale=True)
         assert result and result["job_id"] == queued["job_id"]
         assert len(await h.tree_store.get_branch_path(sid)) == 1
+
+
+@pytest.mark.parametrize("queue_class", ["interactive", "background"])
+async def test_peer_drains_expired_batch_without_per_job_reclaim_delay(
+    tmp_path: Path, queue_class: str
+) -> None:
+    async with await AegisHarness.create(workspace_dir=tmp_path, redis_url="") as h:
+        h.settings.harness_max_tokens_per_run = 0
+        broker = DistributedTaskBroker(redis_cp=h.redis_cp)
+        h.runtime.task_broker = broker
+        sid = (await h.create_session("行程变更"))["id"]
+        messages = [f"出发日期改为下月 {day} 日" for day in range(1, 17)]
+        jobs = [
+            await h.runtime.dispatch_turn(
+                session_id=sid, user_message=message, queue_class=queue_class, deadline_ms=15000
+            )
+            for message in messages
+        ]
+        leaving = HarnessWorker(broker=broker, runtime=h.runtime)
+        async with asyncio.TaskGroup() as group, h.redis_cp.lane_lock(sid):
+            group.create_task(leaving.run_forever(poll_interval=0.005))
+            async with asyncio.timeout(2):
+                while len(broker._mem.inflight) < len(jobs):
+                    await asyncio.sleep(0.01)
+            leaving.stop()
+        assert len(broker._mem.inflight) == len(jobs) - 1
+
+        # Wait for real leases to expire. A 300 ms delay per claim costs 4.2 s
+        # for 15 waiting jobs, even when all of them have already expired.
+        await asyncio.sleep(0.65)
+        peer = HarnessWorker(
+            broker=broker,
+            runtime=h.runtime,
+            stale_reclaim_ms=600,
+            max_concurrency=2,
+            interactive_reserved=1,
+        )
+        consumer = asyncio.create_task(peer.run_forever(poll_interval=0.005))
+        try:
+            async with asyncio.timeout(2):
+                while broker._mem.inflight:
+                    await asyncio.sleep(0.01)
+        finally:
+            peer.stop()
+            await asyncio.wait_for(consumer, timeout=2)
+        assert [n["content"] for n in await h.tree_store.get_branch_path(sid)] == messages
+        for job in jobs:
+            result = await broker.get_job_result(job["job_id"])
+            assert result and result["status"] == "token_budget_exceeded"

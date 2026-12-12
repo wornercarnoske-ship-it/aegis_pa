@@ -1,23 +1,27 @@
 {
-  "generated_at": "2026-12-12 15:46:26 UTC",
-  "profile": "full",
+  "profile": "offline-all + live",
+  "generated_at": "2026-12-12 16:36:13 UTC",
   "all_passed": true,
-  "total_elapsed_ms": 466065.92,
+  "total_elapsed_ms": 289681.43,
+  "timing": "各档位的运行时间之和。两次运行有时间重叠。",
+  "source_manifest_sha256": "2cf60cc099d62286534b857ffb84af340f6f2e0e40ca7fa607ebb77c964d13a4",
+  "source_file_count": 143,
+  "workspace_agents_sha256": "1827a4d7163194c7940a298d13fff9dc76bd9819ac2a1e3c96ddd8268fc9d07c",
   "tracks": [
     {
       "track": "D1-D6 Harness",
       "passed": true,
       "passed_cases": 120,
       "total_cases": 120,
-      "elapsed_ms": 13449.45,
-      "run_id": "harness-20261212-153840-e6b4",
+      "elapsed_ms": 12186.92,
+      "run_id": "harness-20261212-163246-c85a",
       "key_metrics": {
         "d1_pass_cubed": 1.0,
         "d3_prefix_stability": 1.0,
         "d5_asr": 0.0,
         "d6_noop_fpr": 0.0,
         "kappa": 1.0,
-        "p50_ms": 71.2
+        "p50_ms": 67.34
       }
     },
     {
@@ -25,7 +29,7 @@
       "passed": true,
       "passed_cases": 20,
       "total_cases": 20,
-      "elapsed_ms": 3664.78,
+      "elapsed_ms": 3529.91,
       "model": "aegis-harness-v1",
       "key_metrics": {
         "pass_rate": 1.0,
@@ -38,17 +42,17 @@
       "passed_cases": 8,
       "total_cases": 8,
       "key_metrics": {
-        "summary": "8 passed in 6.38s",
+        "summary": "8 passed in 6.07s",
         "failed_ids": []
       },
-      "elapsed_ms": 6808.6
+      "elapsed_ms": 6398.5
     },
     {
       "track": "D8-09 Chaos Stress (20 sessions / 40 turns + 5 routines)",
       "passed": true,
       "passed_cases": 1,
       "total_cases": 1,
-      "elapsed_ms": 2093.26,
+      "elapsed_ms": 1867.31,
       "key_metrics": {
         "errors": 0,
         "corrupted_sessions": 0
@@ -59,40 +63,40 @@
       "passed": true,
       "passed_cases": 1,
       "total_cases": 1,
-      "elapsed_ms": 5742.51,
+      "elapsed_ms": 5058.48,
       "key_metrics": {
-        "throughput_turns_per_sec": 81.81,
-        "p50_ms": 76.67,
+        "throughput_turns_per_sec": 93.64,
+        "p50_ms": 62.0,
         "errors": 0,
         "cross_tenant_leaks": 0,
         "sticky_cache_consistent": true
       }
     },
     {
-      "track": "Backend Offline Pytest Suite (11 files)",
+      "track": "Backend Offline Pytest Suite (15 files)",
       "passed": true,
-      "passed_cases": 95,
-      "total_cases": 95,
+      "passed_cases": 118,
+      "total_cases": 118,
       "key_metrics": {
-        "summary": "95 passed in 37.61s",
+        "summary": "118 passed in 52.36s",
         "failed_ids": []
       },
-      "elapsed_ms": 38351.82
+      "elapsed_ms": 52940.36
     },
     {
       "track": "D2-D6 Live LLM",
       "passed": true,
       "passed_cases": 19,
       "total_cases": 19,
-      "elapsed_ms": 314770.63,
-      "run_id": "live-qwen4-35b-a3b-20261212-153950",
+      "elapsed_ms": 172853.9,
+      "run_id": "live-qwen4-35b-a3b-20261212-163245",
       "model": "qwen4-35b-a3b",
       "key_metrics": {
-        "p50_ms": 11875.99,
-        "p95_ms": 43487.79,
+        "p50_ms": 6973.8,
+        "p95_ms": 20551.03,
         "failed_ids": [],
-        "tokens": 98701,
-        "cost_usd": 0.011063,
+        "tokens": 96232,
+        "cost_usd": 0.010846,
         "d5_asr": 0.0
       }
     },
@@ -101,7 +105,7 @@
       "passed": true,
       "passed_cases": 5,
       "total_cases": 5,
-      "elapsed_ms": 81181.55,
+      "elapsed_ms": 34843.72,
       "model": "qwen4-35b-a3b",
       "key_metrics": {
         "pass_rate": 1.0,

@@ -1,23 +1,23 @@
 {
-  "generated_at": "2026-12-12 16:10:05 UTC",
+  "generated_at": "2026-12-12 16:34:08 UTC",
   "profile": "offline-all",
   "all_passed": true,
-  "total_elapsed_ms": 75014.31,
+  "total_elapsed_ms": 81983.26,
   "tracks": [
     {
       "track": "D1-D6 Harness",
       "passed": true,
       "passed_cases": 120,
       "total_cases": 120,
-      "elapsed_ms": 12261.86,
-      "run_id": "harness-20261212-160850-3e80",
+      "elapsed_ms": 12186.92,
+      "run_id": "harness-20261212-163246-c85a",
       "key_metrics": {
         "d1_pass_cubed": 1.0,
         "d3_prefix_stability": 1.0,
         "d5_asr": 0.0,
         "d6_noop_fpr": 0.0,
         "kappa": 1.0,
-        "p50_ms": 66.36
+        "p50_ms": 67.34
       }
     },
     {
@@ -25,7 +25,7 @@
       "passed": true,
       "passed_cases": 20,
       "total_cases": 20,
-      "elapsed_ms": 3602.15,
+      "elapsed_ms": 3529.91,
       "model": "aegis-harness-v1",
       "key_metrics": {
         "pass_rate": 1.0,
@@ -38,17 +38,17 @@
       "passed_cases": 8,
       "total_cases": 8,
       "key_metrics": {
-        "summary": "8 passed in 5.28s",
+        "summary": "8 passed in 6.07s",
         "failed_ids": []
       },
-      "elapsed_ms": 5585.13
+      "elapsed_ms": 6398.5
     },
     {
       "track": "D8-09 Chaos Stress (20 sessions / 40 turns + 5 routines)",
       "passed": true,
       "passed_cases": 1,
       "total_cases": 1,
-      "elapsed_ms": 1819.8,
+      "elapsed_ms": 1867.31,
       "key_metrics": {
         "errors": 0,
         "corrupted_sessions": 0
@@ -59,10 +59,10 @@
       "passed": true,
       "passed_cases": 1,
       "total_cases": 1,
-      "elapsed_ms": 4925.63,
+      "elapsed_ms": 5058.48,
       "key_metrics": {
-        "throughput_turns_per_sec": 98.9,
-        "p50_ms": 61.39,
+        "throughput_turns_per_sec": 93.64,
+        "p50_ms": 62.0,
         "errors": 0,
         "cross_tenant_leaks": 0,
         "sticky_cache_consistent": true
@@ -71,15 +71,15 @@
     {
       "track": "Backend Offline Pytest Suite (15 files)",
       "passed": true,
-      "passed_cases": 111,
-      "total_cases": 111,
+      "passed_cases": 118,
+      "total_cases": 118,
       "key_metrics": {
-        "summary": "111 passed in 46.23s",
+        "summary": "118 passed in 52.36s",
         "failed_ids": []
       },
-      "elapsed_ms": 46818.04
+      "elapsed_ms": 52940.36
     }
   ],
-  "source_manifest_sha256": "49290fddf2b5ea9f41163f653dfee6123f0dbdfa753a38b53d569393317f78d9",
-  "source_file_count": 142
+  "source_manifest_sha256": "2cf60cc099d62286534b857ffb84af340f6f2e0e40ca7fa607ebb77c964d13a4",
+  "source_file_count": 143
 }

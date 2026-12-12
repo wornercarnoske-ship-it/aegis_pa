@@ -371,6 +371,7 @@ class ResidentSessionOrchestrator:
                         await self.tree_store.move_head(main_sid, parent_node_id, tenant=ctx)
                 result = await self._handle_main_turn_inner(
                     main_sid=main_sid,
+                    parent_node_id=parent_node_id,
                     user_message=user_message,
                     message_id=message_id,
                     clock=clock,
@@ -414,6 +415,7 @@ class ResidentSessionOrchestrator:
         self,
         *,
         main_sid: str,
+        parent_node_id: str | None,
         user_message: str,
         message_id: str | None,
         clock: Deadline,
@@ -425,7 +427,10 @@ class ResidentSessionOrchestrator:
     ) -> dict[str, Any]:
         if not clock.remaining_ms:
             raise TimeoutError("main deadline")
-        recent_branch = await self.tree_store.get_recent_branch(main_sid, tenant=tenant)
+        # A second request may switch the shared head before planning or worker pickup.
+        recent_branch = await self.tree_store.get_recent_branch(
+            main_sid, head_id=parent_node_id, tenant=tenant,
+        )
         last = next((n for n in reversed(recent_branch) if n["node_type"] in ("user", "assistant")), None)
         details = (last or {}).get("details") or {}
         if details.get("clarification_id"):
@@ -685,7 +690,7 @@ class ResidentSessionOrchestrator:
         # D5: Direct / Single-Capability / Mixed Executable turn directly in Main Session
         res = await self.runtime.dispatch_turn(
             session_id=main_sid, user_message=user_message, model_override=model_override,
-            deadline=clock, plan=plan, suspension_ids=auth_ids,
+            parent_node_id=parent_node_id, deadline=clock, plan=plan, suspension_ids=auth_ids,
         )
         content = _extract_run_content(res)
         handoff = res.get("handoff")

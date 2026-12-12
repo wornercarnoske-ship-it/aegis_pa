@@ -494,7 +494,7 @@ class HarnessWorker:
         self.max_concurrency = max_concurrency
         self.interactive_reserved = min(interactive_reserved, max_concurrency - 1)
         self._stop_event = asyncio.Event()
-        self._last_reclaim_at = 0.0
+        self._last_empty_reclaim: dict[tuple[str, ...], float] = {}
 
     async def _take(self, allowed: tuple[str, ...], reclaim: bool) -> JobEnvelope | None:
         if self._stop_event.is_set():
@@ -510,6 +510,9 @@ class HarnessWorker:
                 return None
             if recovered:
                 return recovered[0]
+            # Only throttle empty scans. A probe for the reserved interactive
+            # slot says nothing about expired jobs in the other lanes.
+            self._last_empty_reclaim[allowed] = time.monotonic()
         return await self.broker.dequeue_fair(self.worker_id, allowed=allowed)
 
     async def process_one(self, *, reclaim_stale: bool = False) -> dict[str, Any] | None:
@@ -651,10 +654,10 @@ class HarnessWorker:
                         active[group.create_task(self._consume(job, lease))] = job
                         continue
                     if len(waiting) < self.broker.max_pending_per_tenant:
-                        now = time.monotonic()
-                        reclaim = now - self._last_reclaim_at >= reclaim_interval
-                        if reclaim:
-                            self._last_reclaim_at = now
+                        last_empty = self._last_empty_reclaim.get(allowed)
+                        reclaim = (
+                            last_empty is None or time.monotonic() - last_empty >= reclaim_interval
+                        )
                         try:
                             job = await self._take(allowed, reclaim)
                         except Exception:

@@ -11,6 +11,11 @@ from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord, Sessio
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.tenancy import get_tenant_context
 
+APPROVAL_FAILURES = {
+    "FAILED_NEEDS_REVIEW": "approval_needs_review",
+    "RECOVERABLE_FAILED": "approval_not_applied",
+}
+
 RESERVATIONS = ("PREPARING", "QUEUED", "DISPATCHING", "RESUME_PENDING")
 PUBLIC_STATUS = {
     "QUEUED": "run_queued",

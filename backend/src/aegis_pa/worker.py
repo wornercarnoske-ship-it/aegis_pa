@@ -152,6 +152,7 @@ async def run_worker(cfg: Settings | None = None) -> None:
         lock_path=settings.mcp_lock_path, tool_registry=tool_registry, enterprise_mode=True, allow_stdio=False, db=db,
     )
     scheduler = RoutineScheduler(
+        refresh_mcp=mcp_manager.sync_current_tenant,
         broker=broker,
         db=db,
         redis_cp=redis_cp,

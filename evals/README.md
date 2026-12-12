@@ -42,7 +42,7 @@ PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile e
 # 4. 全部离线集中测试（~45s，0 模型费用）：D1-D6 + D7 + D8 + 200 并发压测 + 离线 pytest（运行时统计）
 PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile offline-all
 
-# 5. 集中跑在线评测（24 题：D2-D6 19 题 + D7 5 题，含硬预算熔断）
+# 5. 集中跑在线评测（24 题：D2-D6 19 题 + D7 5 题，D2–D6 按题间模型估算费用熔断）
 PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py \
   --profile live --model qwen4-35b-a3b --max-cost-usd 0.50
 
@@ -81,7 +81,7 @@ PYTHONPATH=backend/src:. backend/.venv/bin/python evals/closure_eval.py --mode h
 
 ## 三、产出报告位置
 
-[封板复核记录](reports/seal_review.md)附带 [SHA-256 清单](reports/source.sha256)，记录最后一次验收的代码与数据集版本。日常运行 `run_suite.py` 只更新评测报告和账本。当前版本的[离线评测快照](reports/offline_summary.json)附清单摘要，含在线子集的历史报告另行保留。
+[封板复核记录](reports/seal_review.md)附带 [SHA-256 清单](reports/source.sha256)，记录最后一次验收的代码与数据集版本。日常运行 `run_suite.py` 只更新评测报告和账本。本次[离线快照](reports/offline_summary.json)和[在线快照](reports/live_summary.json)记录同一份源码清单摘要。在线快照还列出 24 个用例编号和独立工作区提示文件的摘要。
 
 在仓库根目录运行以下命令。第一条同时检查文件集合，能发现清单未收录的新增源码或测试。第二条逐个验证清单中已列出的文件。
 
@@ -95,7 +95,7 @@ shasum -a 256 -c evals/reports/source.sha256
 每次通过 `run_suite.py` 运行后，所有结果统一落盘到 `evals/reports/`：
 
 - [`reports/suite_summary.md`](reports/suite_summary.md) / `reports/suite_summary.json`：本次集中测试统一总览表
-- [`reports/baseline_report.md`](reports/baseline_report.md)：D1–D6 核心维度与多模型横向对比账本（源自 `evals/eval_ledger.db`）
+- [`reports/baseline_report.md`](reports/baseline_report.md)：D1–D6 核心维度与多模型横向对比账本。本次封板报告使用历史账本的隔离副本合并新运行记录。
 - [`reports/closure_eval_report.md`](reports/closure_eval_report.md)：D7 20 题离线闭环逐题明细
 - `reports/closure_eval_live_report.md`：D7 5 题真实模型活体逐题明细（运行 `live`/`full` 时生成）
 

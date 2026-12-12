@@ -335,3 +335,62 @@ async def test_recovery_and_consumer_publish_only_one_timeout(tmp_path: Path):
         assert not await h.tree_store.get_branch_path(sid)
         events = await h.redis_cp._client.xrange(f"pa:events:{sid}")
         assert sum(fields["event"] == "run_done" for _, fields in events) == 1
+
+
+async def test_queued_main_turn_keeps_explicit_branch_across_workbench_requests(tmp_path: Path):
+    app = workbench(tmp_path)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://local/api/",
+            headers=auth(app, "itinerary"),
+        ) as client,
+    ):
+        h = app.state
+        broker = queue(h)
+        worker = HarnessWorker(broker=broker, runtime=h.runtime)
+        with tenant_scope(tenant_id="itinerary", user_id="owner"):
+            main = (await h.orchestrator.get_or_create_main_session())["id"]
+            other = (await h.tree_store.create_session("其他行程"))["id"]
+            parents = [
+                await h.tree_store.append_node(
+                    session_id=sid, parent_id=None, node_type="user", role="user", content=text
+                )
+                for sid, text in ((main, "上海出差"), (main, "北京出差"), (other, "深圳出差"))
+            ]
+
+        # Neither request has a worker yet. The second selection moves the shared head.
+        expected = []
+        for route, parent, question in (
+            ("main/message", parents[0], "查上海天气"),
+            (f"sessions/{main}/messages", parents[1], "查北京天气"),
+        ):
+            response = await client.post(
+                route,
+                json={
+                    "content": question,
+                    "message_id": parent["id"],
+                    "parent_node_id": parent["id"],
+                },
+            )
+            assert response.status_code == 200
+            assert response.json()["status"] == "run_queued"
+            expected.append((response.json()["job_id"], parent, question))
+        # Even a node owned by the same user is not a valid parent in another session.
+        invalid = await client.post(
+            f"sessions/{main}/messages",
+            json={"content": "查深圳天气", "parent_node_id": parents[2]["id"]},
+        )
+        assert invalid.status_code == 404
+        for jid, parent, question in expected:
+            execution = await worker.process_one()
+            assert execution and execution["job_id"] == jid
+            assert execution["result"]["status"] == "token_budget_exceeded"
+            with tenant_scope(tenant_id="itinerary", user_id="owner"):
+                branch = await h.tree_store.get_branch_path(
+                    main, execution["result"]["head_node_id"]
+                )
+                assert branch[-1]["parent_id"] == parent["id"]
+                assert [n["content"] for n in branch] == [parent["content"], question]
+        assert await worker.process_one() is None

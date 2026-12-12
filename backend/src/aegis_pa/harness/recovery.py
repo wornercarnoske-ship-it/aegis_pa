@@ -19,7 +19,7 @@ from aegis_pa.harness.action_lease import maintain_action_lease
 from aegis_pa.harness.delivery import DeliveryOutboxManager
 from aegis_pa.runtime.continuations import stage_approval_followup
 from aegis_pa.runtime.preflight import ExecutionPlan
-from aegis_pa.runtime.run_results import close_reservation
+from aegis_pa.runtime.run_results import APPROVAL_FAILURES, close_reservation
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import ToolRegistry
 from aegis_pa.tenancy import TenantContext, tenant_scope
@@ -282,8 +282,9 @@ class CrashRecoveryManager:
                     target.updated_at = datetime.now(timezone.utc)
                     await sess.flush()
                     receipt = await self.tree_store.stage_approval_receipt(sess, target)
-                    if receipt and target.auto_resume and new_status == "SUCCEEDED":
-                        await stage_approval_followup(sess, target, auto_resume=True)
+                    await stage_approval_followup(
+                        sess, target, auto_resume=bool(receipt and target.auto_resume and new_status == "SUCCEEDED"),
+                    )
 
             entry = {
                 "action_id": rec.action_id,
@@ -326,7 +327,14 @@ class CrashRecoveryManager:
                 RunExecutionRecord, RunExecutionRecord.run_id == SessionRecord.task_run_id,
             ).where(
                 self._scope(SessionRecord), SessionRecord.session_kind == "task",
-                SessionRecord.task_status.in_(("RUNNING", "QUEUED")),
+                or_(
+                    SessionRecord.task_status.in_(("RUNNING", "QUEUED")),
+                    and_(
+                        SessionRecord.task_status == "WAITING_APPROVAL",
+                        RunExecutionRecord.status == "FAILED",
+                        RunExecutionRecord.outcome.in_(tuple(APPROVAL_FAILURES.values())),
+                    ),
+                ),
                 or_(RunExecutionRecord.run_id.is_(None), RunExecutionRecord.status.not_in(
                     ("NEEDS_ATTENTION", "RESUME_PENDING", "DISPATCHING", "PREPARING", "QUEUED", "RUNNING"),
                 )),
@@ -334,7 +342,11 @@ class CrashRecoveryManager:
         for task in tasks:
             with tenant_scope(tenant_id=task.tenant_id, user_id=task.user_id):
                 async with self.db.session() as sess:
-                    query = select(RunExecutionRecord).where(RunExecutionRecord.session_id == task.id)
+                    query = select(RunExecutionRecord).where(
+                        RunExecutionRecord.session_id == task.id,
+                        RunExecutionRecord.tenant_id == task.tenant_id,
+                        RunExecutionRecord.user_id == task.user_id,
+                    )
                     if task.task_run_id:
                         query = query.where(RunExecutionRecord.run_id == task.task_run_id)
                     run = await sess.scalar(query.order_by(RunExecutionRecord.started_at.desc()).limit(1))
@@ -352,6 +364,8 @@ class CrashRecoveryManager:
                         node = await sess.get(SessionNodeRecord, run.head_node_id)
                         if node and node.session_id == task.id and node.role == "assistant":
                             result["assistant_node"] = {"content": node.content}
+                    elif run and run.status == "FAILED" and run.outcome in APPROVAL_FAILURES.values():
+                        result["status"] = run.outcome
                     elif run and run.status == "FAILED" and run.error_text.endswith("_exceeded"):
                         result["status"] = run.error_text
                     elif run and run.status in ("AWAITING_APPROVAL", "INTERRUPTED"):

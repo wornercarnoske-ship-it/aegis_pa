@@ -22,6 +22,7 @@ from aegis_pa.harness.observability import (
 from aegis_pa.infra.worker_pool import BackpressureError
 from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.runtime.preflight import ExecutionPlan
+from aegis_pa.runtime.run_results import APPROVAL_FAILURES
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.tenancy import TenantContext, get_tenant_context, tenant_scope
 
@@ -132,16 +133,27 @@ async def stage_approval_followup(
 ) -> tuple[int, str | None]:
     """Decide once, with the session locked and the approval receipt already persisted."""
     a = ActionExecutionRecord
-    remaining = await sess.scalar(
-        select(func.count()).select_from(a).where(
-            a.tenant_id == action.tenant_id, a.user_id == action.user_id,
-            a.session_id == action.session_id, a.turn_id == action.turn_id,
-            a.status.in_(("PENDING_APPROVAL", "EXECUTING")),
-        )
-    ) or 0
-    if remaining or not auto_resume:
+    statuses = (await sess.scalars(select(a.status).where(
+        a.tenant_id == action.tenant_id, a.user_id == action.user_id,
+        a.session_id == action.session_id, a.turn_id == action.turn_id,
+    ))).all()
+    remaining = sum(status in ("PENDING_APPROVAL", "EXECUTING") for status in statuses)
+    if remaining:
         return remaining, None
     previous, _, step = action.turn_id.rpartition("_s")
+    # A sibling's later approval must never resume an uncertain external write.
+    failure = next((code for status, code in APPROVAL_FAILURES.items() if status in statuses), None)
+    if failure:
+        if step.isdigit():
+            r = RunExecutionRecord
+            await sess.execute(update(r).where(
+                r.tenant_id == action.tenant_id, r.user_id == action.user_id,
+                r.session_id == action.session_id, r.run_id == previous,
+                r.status.in_(("AWAITING_APPROVAL", "INTERRUPTED")),
+            ).values(status="FAILED", outcome=failure, finished_at=datetime.now(UTC)))
+        return 0, None
+    if not auto_resume:
+        return 0, None
     run_id = await stage_continuation(
         sess, session_id=action.session_id, previous_run_id=previous if step.isdigit() else None,
     )

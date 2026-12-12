@@ -241,6 +241,10 @@ class MCPStreamableHttpSession:
         await self._client.aclose()
 
 
+def _canonical_name(name: str) -> str:
+    return "".join(c for c in name.lower() if c.isalnum() or c == "_")
+
+
 class MCPManager:
     """Manages external MCP servers with strict mcp-lock.json Schema Pinning & namespace isolation."""
 
@@ -309,7 +313,7 @@ class MCPManager:
         saved: MCPServerRecord | None = None,
     ) -> dict[str, Any]:
         """Connect MCP server, verify SHA256 schema pins against mcp-lock.json, and register namespaced tools."""
-        safe_name = "".join(c for c in name.lower() if c.isalnum() or c == "_")
+        safe_name = _canonical_name(name)
         if not safe_name or len(safe_name) > 64:
             raise ValueError("Invalid MCP server name")
 
@@ -510,7 +514,10 @@ class MCPManager:
             await session.close()
 
     async def disconnect_server(self, name: str) -> None:
-        key = scoped_key(name.lower(), limit=64)
+        safe_name = _canonical_name(name)
+        if not safe_name or len(safe_name) > 64:
+            return
+        key = scoped_key(safe_name, limit=64)
         async with self._changes:
             if self.db:
                 async with self.db.session() as dbs:

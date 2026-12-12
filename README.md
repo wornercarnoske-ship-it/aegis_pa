@@ -148,7 +148,7 @@ async with await AegisHarness.create(
 
 ## 评测与复现
 
-评测集涵盖 8 个维度、150 项用例，其中 24 项可用在线模式验证。本次[全量离线结果](evals/reports/offline_summary.json)与上一版[含在线用例的评测报告](evals/reports/suite_summary.md)分开记录。具体命令见[评测手册](evals/README.md)。[封板复核](evals/reports/seal_review.md)记录进程崩溃、任务重投、审批撤销和多租户实测结果，并附源文件校验清单。
+评测集涵盖 8 个维度、150 项用例，其中 24 项可用在线模式验证。本次[评测汇总](evals/reports/suite_summary.md)包含同一版本的[离线 150/150](evals/reports/offline_summary.json)与[在线 24/24](evals/reports/live_summary.json)，在线用例属于上述 150 项的子集。具体命令见[评测手册](evals/README.md)。[封板复核](evals/reports/seal_review.md)记录进程崩溃、任务重投、审批撤销和多租户实测结果，并附源文件校验清单。
 
 - [D1–D6 明细](evals/reports/baseline_report.md)列出真实模型任务、工具调用和 D2 首轮工具定义的 UTF-8 大小。工具定义字节降幅与整轮 Token 降幅是两个独立指标。
 - [D7 在线流程](evals/reports/closure_eval_live_report.md)覆盖混合任务、权限交接和三份 CSV 的金额及环比核验。硬性拒绝可以直接由策略处理。

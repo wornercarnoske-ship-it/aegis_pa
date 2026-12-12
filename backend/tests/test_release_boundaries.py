@@ -13,6 +13,7 @@ import httpx
 import pytest
 import uvicorn
 
+from aegis_pa.api.auth import create_tenant_token
 from aegis_pa.connectors.mcp_client import MCPStreamableHttpSession
 from aegis_pa.db.models import RunExecutionRecord
 from aegis_pa.infra.redis_client import FANOUT_EVENTS_CHANNEL, RedisControlPlane
@@ -114,6 +115,42 @@ async def test_mcp_reuses_tcp_connection_and_closes_with_session(tmp_path: Path)
                 await session.start()
 
 
+async def test_routine_lock_contention_respects_tenant_and_user(tmp_path: Path) -> None:
+    app = workbench(tmp_path)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://local/api/"
+        ) as client,
+    ):
+        owner = auth(app, "travel")
+        colleague = create_tenant_token(
+            app.state.settings.aegis_session_secret, tenant_id="travel", user_id="colleague"
+        )
+        others = (auth(app, "other"), {"Authorization": f"Bearer {colleague}"})
+        created = await client.post("routines", headers=owner, json={"name": "差旅日程提醒"})
+        created.raise_for_status()
+        routine = created.json()["routine"]
+        path = f"routines/{routine['id']}/run"
+
+        async def assert_private() -> None:
+            for headers in others:
+                response = await client.post(path, headers=headers, json={})
+                assert response.status_code == 404
+                assert response.json() == {"detail": "Routine not found"}
+
+        await assert_private()
+        # Hold the actual scheduler lock to exercise its short-timeout fallback on SQLite.
+        async with app.state.redis_cp.lane_lock(f"routine:{routine['id']}"):
+            await assert_private()
+            busy = await client.post(path, headers=owner, json={})
+            busy.raise_for_status()
+            result = busy.json()["result"]
+            assert result["id"] == routine["id"]
+            assert result["verdict"] == "SKIPPED_ALREADY_CLAIMED"
+            assert not result["main_llm_called"]
+
+
 async def test_routine_fanout_is_a_wakeup_and_replay_is_private() -> None:
     url = os.environ.get("AEGIS_TEST_REDIS_URL")
     if not url:
@@ -207,3 +244,27 @@ async def test_resume_uses_owner_approval_plan_across_queue_reservation(
             finished = await db.get(RunExecutionRecord, run_id)
             assert json.loads(finished.plan_json) == plan
             assert await approval_plan(db, sid) is None
+
+
+async def test_weekday_anchors_distinguish_colloquial_verb_and_two_weeks(tmp_path: Path) -> None:
+    async with await AegisHarness.create(workspace_dir=tmp_path) as h:
+        now = datetime(2026, 12, 12, 16, 30, tzinfo=UTC)  # Sunday in Shanghai
+        system = None
+        for text, date, ambiguous in (
+            ("帮我查下下周三下午能不能开会", "2026-12-16", True),
+            ("看下下周一的天气", "2026-12-14", True),
+            ("查一下下周三的日历", "2026-12-16", False),
+            ("下下周三下午有空吗", "2026-12-23", False),
+            ("我想查一下下下周三的日程", "2026-12-23", False),
+            ("本周日还有会吗", "2026-12-13", False),
+        ):
+            messages, _ = h.runtime.projector.project(
+                session_id="weekday", tools_schema=[], now=now,
+                branch_nodes=[{"id": "a", "role": "user", "content": text}],
+            )
+            system = system or messages[0]
+            assert messages[0] == system
+            original, footer = messages[-1]["content"].split("<runtime_context>")
+            assert original.strip() == text
+            assert f"= {date}" in footer
+            assert ("先确认" in footer) == ambiguous

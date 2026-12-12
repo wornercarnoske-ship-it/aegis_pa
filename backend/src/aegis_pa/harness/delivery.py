@@ -17,6 +17,7 @@ from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import DeliveryOutboxRecord, SessionNodeRecord, SessionRecord, TurnIdempotencyRecord
 from aegis_pa.harness.handoff import LastMileHandoffBuilder
 from aegis_pa.runtime.preflight import ExecutionPlan
+from aegis_pa.runtime.run_results import APPROVAL_FAILURES
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.tenancy import TenantContext, get_tenant_context, scoped_key
@@ -207,6 +208,8 @@ class DeliveryOutboxManager:
         else:
             state = "FAILED"
             summary = {
+                "approval_needs_review": "审批操作的执行结果无法确认，任务已停止。请先核对外部记录，避免重复执行。",
+                "approval_not_applied": "对账确认审批操作未生效，任务已停止。请核对后重新发起。",
                 "interrupted": "后台任务因执行进程中断而停止，已保留执行记录，请检查后再继续。",
                 "token_budget_exceeded": "已达到 Token 上限，任务未完成。",
                 "cost_budget_exceeded": "已达到费用上限，任务未完成。",
@@ -228,6 +231,9 @@ class DeliveryOutboxManager:
         }]
         details = {"task_session_id": task_id, "task_status": state, "artifact_refs": refs, "handoff": handoff}
         delivery_id = f"dlv_{run_id}" if run_id else f"dlv_{uuid.uuid4().hex[:12]}"
+        if status in APPROVAL_FAILURES.values() and run_id:
+            # The original run already delivered its WAITING_APPROVAL notice.
+            delivery_id = f"dlv_approval_{hashlib.sha256(run_id.encode()).hexdigest()[:32]}"
         online = await self.primary_reachable(main_id)
         async with (
             self.redis_cp.lane_lock(main_id, acquire_timeout=180),

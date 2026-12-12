@@ -191,13 +191,13 @@ export const api = {
 
   listRoutines: () => apiFetch<{ routines: RoutineItem[] }>("/api/routines"),
   toggleRoutine: (id: string, enabled: boolean) =>
-    apiFetch<{ routine: RoutineItem }>(`/api/routines/${id}/toggle`, {
+    apiFetch<{ routine: RoutineItem }>(`/api/routines/${encodeURIComponent(id)}/toggle`, {
       method: "POST",
       body: JSON.stringify({ enabled }),
     }),
   runRoutine: (id: string, forcePush = false) =>
     apiFetch<{ result: RoutineItem & { reason?: string; main_llm_called?: boolean } }>(
-      `/api/routines/${id}/run`,
+      `/api/routines/${encodeURIComponent(id)}/run`,
       { method: "POST", body: JSON.stringify({ force_push: forcePush }) }
     ),
 

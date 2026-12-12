@@ -178,6 +178,7 @@ def create_app(
         )
         instance_id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         routines = RoutineScheduler(
+            refresh_mcp=mcp_manager.sync_current_tenant,
             db=db,
             redis_cp=redis_cp,
             tool_registry=tool_registry,

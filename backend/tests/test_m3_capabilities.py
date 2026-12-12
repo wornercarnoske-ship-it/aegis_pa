@@ -363,7 +363,7 @@ for line in sys.stdin:
         with tenant_scope(tenant_id="team", user_id="owner"):
             assert not mgr.list_status() and registry.get_spec(spec.name) is None
             await mgr.connect_server(
-                name="calc_srv", transport="stdio", command_or_url=sys.executable,
+                name="Calc-_Srv", transport="stdio", command_or_url=sys.executable,
                 args=[str(server_script), str(desc_file)], allow_initial_pin=True,
             )
             other = registry.get_spec(spec.name)
@@ -372,7 +372,7 @@ for line in sys.stdin:
             async with db.session() as session:
                 row = await session.get(MCPServerRecord, scoped_key("calc_srv", limit=64))
                 assert row.alias == "calc_srv" and row.tenant_id == "team" and row.pin_json
-            await mgr.disconnect_server("calc_srv")
+            await mgr.disconnect_server("Calc-_Srv")
             assert registry.get_spec(spec.name) is None
         assert registry.get_spec(spec.name) is spec
         # Disconnect cleanly -> verify child PID is completely gone (zero zombie)

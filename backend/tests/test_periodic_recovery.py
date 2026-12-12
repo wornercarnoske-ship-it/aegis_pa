@@ -6,7 +6,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from sqlalchemy import delete, func, select, update
+from workbench import workbench
 
 from aegis_pa.db.models import (
     ActionExecutionRecord,
@@ -16,8 +18,10 @@ from aegis_pa.db.models import (
     SessionRecord,
 )
 from aegis_pa.harness.safety import TurnTaintState, compute_action_id
+from aegis_pa.runtime.deadline import Deadline
+from aegis_pa.runtime.run_lifecycle import RunLifecycle
+from aegis_pa.runtime.run_state import ActiveRunController, RunState, TurnState
 from aegis_pa.tenancy import TenantContext, tenant_scope
-from workbench import workbench
 
 
 async def _pending_email(state) -> tuple[str, str]:
@@ -239,6 +243,151 @@ async def test_cancelled_request_can_be_reconciled_by_its_own_gateway(tmp_path: 
                 assert not await db.scalar(
                     select(RunExecutionRecord).where(RunExecutionRecord.session_id == sid)
                 )
+                assert not await db.scalar(
+                    select(LocalEmailRecord).where(LocalEmailRecord.folder == "SENT")
+                )
+
+
+async def _pending_task_emails(state, count: int) -> tuple[str, str, list[str]]:
+    main = await state.tree_store.get_or_create_main_session()
+    goal = "发送周五出差安排"
+    rid = "run_trip"
+    task = await state.tree_store.create_session(
+        title=goal,
+        session_kind="task",
+        parent_session_id=main["id"],
+        task_goal=goal,
+        task_status="RUNNING",
+        task_run_id=rid,
+    )
+    sid = task["id"]
+    run = RunState(
+        controller=ActiveRunController(rid, sid),
+        tree=state.tree_store,
+        redis=state.redis_cp,
+        session=task,
+        head=None,
+        model=None,
+        limit_ms=10_000,
+        clock=Deadline.start(10_000),
+        domains=None,
+        plan=None,
+        suspension_ids=[],
+        step=1,
+    )
+    lifecycle = RunLifecycle(
+        run,
+        state.runtime.owner_host,
+        state.runtime.instance_id,
+        state.settings.model_main_name,
+        state.delivery_outbox,
+    )
+    assert await lifecycle.claim(None) is None
+    turn = TurnState(goal, None, [])
+    turn_id = f"{rid}_s1"
+    messages = [
+        {"to": f"team{i}@example.invalid", "subject": "周五出行", "body": "周五上午九点出发。"}
+        for i in range(count)
+    ]
+    await run.append(node_type="user", role="user", content=goal)
+    await run.append(
+        node_type="assistant",
+        role="assistant",
+        content="",
+        tool_calls=[
+            {"id": f"email_{i}", "name": "email_send", "arguments": json.dumps(args)}
+            for i, args in enumerate(messages)
+        ],
+    )
+    for i, args in enumerate(messages):
+        action, _ = await state.hitl_manager.create_or_get_pending(
+            action_id=compute_action_id(sid, turn_id, "email_send", args),
+            session_id=sid,
+            turn_id=turn_id,
+            tool_call_id=f"email_{i}",
+            tool_name="email_send",
+            risk_level="W2",
+            args=args,
+            taint_state=turn.taint,
+            toxic_flow=False,
+        )
+        run.approvals.append(action)
+    await lifecycle.finish("awaiting_approval", turn)
+    assert (await state.tree_store.get_session(sid))["task_status"] == "WAITING_APPROVAL"
+    async with state.db.session() as db:
+        assert (await db.get(SessionRecord, sid)).task_run_id == rid
+        assert (await db.get(RunExecutionRecord, rid)).status == "AWAITING_APPROVAL"
+    return main["id"], sid, [item["action_id"] for item in run.approvals]
+
+
+@pytest.mark.parametrize("count", [1, 2])
+async def test_recovered_unconfirmed_write_closes_task_only_after_last_decision(
+    tmp_path: Path,
+    count: int,
+) -> None:
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        h = app.state
+        with tenant_scope(tenant_id="travel", user_id="owner"):
+            assert not (await h.google_oauth.get_status()).connected
+            assert h.settings.enable_local_mail_cal_sandbox
+            main_id, sid, actions = await _pending_task_emails(h, count)
+            # Cancel the real approval request while the write waits for the connector lock.
+            async with h.tool_registry.write_lock(h.tool_registry.get_spec("email_send")):
+                decision = asyncio.create_task(
+                    h.runtime.resolve_approval(actions[0], decision="approve", auto_resume=True)
+                )
+                async with asyncio.timeout(5):
+                    while (await h.hitl_manager.get_action(actions[0]))["status"] != "EXECUTING":
+                        await asyncio.sleep(0.01)
+                decision.cancel()
+                await asyncio.gather(decision, return_exceptions=True)
+                assert decision.cancelled()
+            await asyncio.sleep(1.1)
+            report = await h.recovery_manager.run_periodic_recovery(stale_after_seconds=1)
+            assert report["actions_count"] == 1
+            assert (await h.hitl_manager.get_action(actions[0]))["status"] == "FAILED_NEEDS_REVIEW"
+            if count == 2:
+                assert (await h.hitl_manager.get_action(actions[1]))["status"] == "PENDING_APPROVAL"
+                assert (await h.tree_store.get_session(sid))["task_status"] == "WAITING_APPROVAL"
+                assert len(await h.delivery_outbox.list_deliveries(session_id=main_id)) == 1
+                resolved = await h.runtime.resolve_approval(
+                    actions[1],
+                    decision="reject",
+                    auto_resume=True,
+                    defer_resume=True,
+                )
+                assert resolved["action"]["status"] == "REJECTED"
+                assert resolved["resume_run_id"] is None
+            # Repeat recovery and replay the original decision. No new runs or duplicate notices.
+            for _ in range(2):
+                await h.recovery_manager.run_periodic_recovery()
+            replay = await h.runtime.resolve_approval(
+                actions[0],
+                decision="approve",
+                auto_resume=True,
+                defer_resume=True,
+            )
+            assert replay["idempotent_replay"] and replay["resume_run_id"] is None
+            assert (await h.tree_store.get_session(sid))["task_status"] == "FAILED"
+            assert not await h.orchestrator.list_active_tasks(main_id)
+            deliveries = await h.delivery_outbox.list_deliveries(session_id=main_id)
+            assert [d["payload"]["task_status"] for d in deliveries] == [
+                "FAILED",
+                "WAITING_APPROVAL",
+            ]
+            branch = await h.tree_store.get_branch_path(main_id)
+            assert [
+                n["meta"]["task_status"] for n in branch if n["node_type"] == "task_handoff"
+            ] == [
+                "WAITING_APPROVAL",
+                "FAILED",
+            ]
+            async with h.db.session() as db:
+                run_ids = await db.scalars(
+                    select(RunExecutionRecord.run_id).where(RunExecutionRecord.session_id == sid)
+                )
+                assert run_ids.all() == ["run_trip"]
                 assert not await db.scalar(
                     select(LocalEmailRecord).where(LocalEmailRecord.folder == "SENT")
                 )

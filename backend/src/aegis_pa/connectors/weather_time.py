@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -10,6 +9,7 @@ import httpx
 from lunardate import LunarDate
 
 from aegis_pa.infra.redis_client import RedisControlPlane
+from aegis_pa.runtime.relative_dates import resolve_relative_zh_date as _resolve_relative_zh_date
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
 
 logger = logging.getLogger(__name__)
@@ -64,37 +64,6 @@ _CN_CITY_COORDS: dict[str, tuple[str, float, float, str]] = {
     "旧金山": ("旧金山", 37.7749, -122.4194, "America/Los_Angeles"),
     "伦敦": ("伦敦", 51.5074, -0.1278, "Europe/London"),
 }
-
-_WEEKDAY_MAP = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
-
-
-def _resolve_relative_zh_date(expr: str, base_date: date) -> date | None:
-    expr = expr.strip()
-    if expr in ("今天", "today"):
-        return base_date
-    if expr in ("明天", "tomorrow"):
-        return base_date + timedelta(days=1)
-    if expr in ("后天",):
-        return base_date + timedelta(days=2)
-    if expr in ("昨天", "yesterday"):
-        return base_date - timedelta(days=1)
-
-    m = re.match(r"^(这周|本周|下周|下下周)(?:星期|周)?([一二三四五六日天])$", expr)
-    if m:
-        prefix, wd_char = m.groups()
-        target_wd = _WEEKDAY_MAP[wd_char]
-        monday = base_date - timedelta(days=base_date.weekday())
-        week_offset = 0 if prefix in ("这周", "本周") else (1 if prefix == "下周" else 2)
-        return monday + timedelta(days=week_offset * 7 + target_wd)
-
-    m_days = re.match(r"^(\d+)\s*天后$", expr)
-    if m_days:
-        return base_date + timedelta(days=int(m_days.group(1)))
-
-    try:
-        return date.fromisoformat(expr)
-    except ValueError:
-        return None
 
 
 def _lunar_str(d: date) -> str:
