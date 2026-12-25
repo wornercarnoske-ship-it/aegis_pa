@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
+import httpx
 from sqlalchemy import delete, select
 
 from aegis_pa.config import Settings
@@ -14,7 +17,7 @@ from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import LocalCalendarEventRecord
 from aegis_pa.harness.safety import sanitize_html_to_text
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
-from aegis_pa.security.google_oauth import GoogleOAuthManager
+from aegis_pa.security.google_oauth import SCOPE_CAL_READ, GoogleOAuthManager
 from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
@@ -36,6 +39,124 @@ def _parse_iso_dt(value: str) -> datetime:
     return dt.astimezone(TZ_CN)
 
 
+_SCOPE = {
+    "type": "string", "enum": ["visible", "primary", "all"],
+    "description": "默认 visible 汇总主日历和勾选的日历，明确只查主日历时用 primary，全部可读日历用 all。",
+}
+
+
+def _calendar_sources(entries: list[dict], scope: str) -> list[dict]:
+    if scope not in _SCOPE["enum"]:
+        raise ValueError("未知的日历范围")
+    sources = {}
+    for item in entries:
+        if item.get("deleted") or item.get("accessRole") not in {"owner", "writer", "reader"}:
+            continue
+        if not item.get("primary") and (
+            scope == "primary" or (scope == "visible" and (item.get("hidden") or not item.get("selected")))
+        ):
+            continue
+        sources[item["id"]] = item
+    if not any(c.get("primary") for c in sources.values()):
+        raise ValueError("无法确认主日历，不能认定该时段空闲")
+    return sorted(sources.values(), key=lambda c: not c.get("primary"))
+
+
+async def _pages(oauth: GoogleOAuthManager, url: str, **params):
+    seen = set()
+    while True:
+        response = await oauth.request_google_api("GET", url, params=params)
+        if response.status_code != 200:
+            raise ValueError(f"Google 日历查询不完整（HTTP {response.status_code}），请重试")
+        page = response.json()
+        yield page
+        token = page.get("nextPageToken")
+        if not token:
+            return
+        if token in seen:
+            raise ValueError("Google 日历分页未完成")
+        seen.add(token)
+        params = {**params, "pageToken": token}
+
+
+def _event_time(value: dict, zone: str) -> datetime:
+    raw = value.get("dateTime") or value["date"]
+    stamp = datetime.fromisoformat(raw)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=ZoneInfo(value.get("timeZone") or zone))
+    return stamp.astimezone(TZ_CN)
+
+
+def _merge_events(batches, my_email: str, start: datetime, end: datetime) -> list[dict]:
+    events = {}
+    for index, batch in enumerate(batches):
+        for ev, zone in batch:
+            if ev.get("status") == "cancelled":
+                continue
+            begin, finish = _event_time(ev["start"], zone), _event_time(ev["end"], zone)
+            if begin >= end or finish <= start:
+                continue
+            organizer = ((ev.get("organizer") or {}).get("email") or "").lower()
+            external = bool(organizer and organizer != my_email.lower())
+            declined = any(a.get("self") and a.get("responseStatus") == "declined"
+                           for a in ev.get("attendees") or [])
+            busy = not declined and ev.get("transparency") != "transparent"
+            # The same invitation may be visible in several calendars. Distinguish recurring instances.
+            key = (ev.get("iCalUID") or (index, ev["id"]), begin, finish)
+            if key in events:
+                events[key]["busy"] |= busy
+                events[key]["external_organizer"] |= external
+                continue
+            desc = ev.get("description") or ""
+            if "<" in desc:
+                desc, _ = sanitize_html_to_text(desc, max_chars=800)
+            events[key] = {
+                "id": ev["id"], "summary": ev.get("summary") or "(无标题)",
+                "start": begin.isoformat(), "end": finish.isoformat(),
+                "all_day": "date" in ev["start"], "location": ev.get("location") or "",
+                "description": desc[:400], "organizer": organizer, "external_organizer": external,
+                "busy": busy, "primary": index == 0,
+            }
+    return sorted(events.values(), key=lambda item: (item["start"], item["end"]))
+
+
+async def _google_window(oauth: GoogleOAuthManager, st: datetime, en: datetime, scope: str):
+    status = await oauth.get_status()
+    if scope == "primary":
+        sources = [{"id": "primary", "primary": True}]
+    else:
+        if SCOPE_CAL_READ not in status.granted_scopes:
+            raise PermissionError("多日历查询需要 calendar.readonly，请补授权或明确只查主日历")
+        entries = []
+        async for page in _pages(
+            oauth, f"{GCAL_BASE}/users/me/calendarList", maxResults=250,
+            fields="nextPageToken,items(id,primary,selected,hidden,deleted,accessRole,timeZone)",
+        ):
+            entries.extend(page.get("items") or [])
+        sources = _calendar_sources(entries, scope)
+
+    limit = asyncio.Semaphore(4)
+
+    async def fetch(source):
+        calendar_id = "primary" if source.get("primary") else quote(source["id"], safe="")
+        url = f"{GCAL_BASE}/calendars/{calendar_id}/events"
+        batch = []
+        async with limit:
+            async for page in _pages(
+                oauth, url, timeMin=st.isoformat(), timeMax=en.isoformat(),
+                singleEvents="true", orderBy="startTime", maxResults=250,
+                fields="nextPageToken,timeZone,items(id,iCalUID,status,summary,location,description,"
+                       "start,end,organizer(email),attendees(self,responseStatus),transparency)",
+            ):
+                zone = page.get("timeZone") or source.get("timeZone") or "Asia/Shanghai"
+                batch.extend((ev, zone) for ev in page.get("items") or [])
+        return batch
+
+    batches = await asyncio.gather(*(fetch(source) for source in sources))
+    events = _merge_events(batches, status.account_email, st, en)
+    return events, len(sources)
+
+
 def register_calendar_tools(
     registry: ToolRegistry,
     *,
@@ -49,58 +170,19 @@ def register_calendar_tools(
             return False
         return st.capabilities.get("calendar_write" if need_write else "calendar_read", False)
 
-    async def _fetch_events_in_window(start_iso: str, end_iso: str) -> tuple[str, list[dict[str, Any]], bool]:
-        """Return (source, events, has_untrusted_external_organizer)."""
+    async def _fetch_events_in_window(
+        start_iso: str, end_iso: str, scope: str,
+    ) -> tuple[str, list[dict[str, Any]], bool, int]:
         st_dt = _parse_iso_dt(start_iso)
         en_dt = _parse_iso_dt(end_iso)
+        if scope not in _SCOPE["enum"]:
+            raise ValueError("未知的日历范围")
+        if en_dt <= st_dt:
+            raise ValueError("结束时间必须晚于开始时间")
         has_external = False
-
         if await _use_real_gcal(need_write=False):
-            status = await google_oauth.get_status()
-            my_email = status.account_email.lower()
-            resp = await google_oauth.request_google_api(
-                "GET",
-                f"{GCAL_BASE}/calendars/primary/events",
-                params={
-                    "timeMin": st_dt.isoformat(),
-                    "timeMax": en_dt.isoformat(),
-                    "singleEvents": "true",
-                    "orderBy": "startTime",
-                    "maxResults": 50,
-                },
-            )
-            resp.raise_for_status()
-            raw_items = resp.json().get("items") or []
-            events: list[dict[str, Any]] = []
-            for ev in raw_items:
-                if ev.get("status") == "cancelled":
-                    continue
-                s_obj = ev.get("start") or {}
-                e_obj = ev.get("end") or {}
-                all_day = "date" in s_obj and "dateTime" not in s_obj
-                s_raw = str(s_obj.get("dateTime") or s_obj.get("date") or "")
-                e_raw = str(e_obj.get("dateTime") or e_obj.get("date") or "")
-                org = str(((ev.get("organizer") or {}).get("email")) or "").lower()
-                is_ext = bool(org and my_email and org != my_email)
-                if is_ext:
-                    has_external = True
-                desc = str(ev.get("description") or "")
-                if desc and "<" in desc:
-                    desc, _ = sanitize_html_to_text(desc, max_chars=800)
-                events.append(
-                    {
-                        "id": str(ev.get("id") or ""),
-                        "summary": str(ev.get("summary") or "(无标题)"),
-                        "start": _parse_iso_dt(s_raw).isoformat() if s_raw else "",
-                        "end": _parse_iso_dt(e_raw).isoformat() if e_raw else "",
-                        "all_day": all_day,
-                        "location": str(ev.get("location") or ""),
-                        "description": desc[:400],
-                        "organizer": org,
-                        "external_organizer": is_ext,
-                    }
-                )
-            return "google_calendar_api", events, has_external
+            events, count = await _google_window(google_oauth, st_dt, en_dt, scope)
+            return "google_calendar_api", events, any(e["external_organizer"] for e in events), count
 
         if settings.enable_local_mail_cal_sandbox:
             ctx = get_tenant_context()
@@ -114,6 +196,9 @@ def register_calendar_tools(
                         )
                     )
                 ).scalars().all()
+            if scope == "primary":
+                rows = [row for row in rows if row.calendar_id == "primary"]
+            calendar_count = len({"primary", *(row.calendar_id for row in rows)})
             events = []
             for r in rows:
                 ev_s = _parse_iso_dt(r.start_iso)
@@ -136,7 +221,7 @@ def register_calendar_tools(
                         }
                     )
             events.sort(key=lambda x: x["start"])
-            return "local_calendar", events, has_external
+            return "local_calendar", events, has_external, calendar_count
 
         raise PermissionError("尚未绑定 Google Calendar，且未启用本地日历。")
 
@@ -145,15 +230,17 @@ def register_calendar_tools(
         start_date = str(args.get("start_date") or now.date().isoformat()).strip()
         end_date = str(args.get("end_date") or (now.date() + timedelta(days=7)).isoformat()).strip()
         start_iso = f"{start_date}T00:00:00+08:00" if len(start_date) == 10 else start_date
-        end_iso = f"{end_date}T23:59:59+08:00" if len(end_date) == 10 else end_date
-
-        source, events, has_ext = await _fetch_events_in_window(start_iso, end_iso)
+        end_iso = (_parse_iso_dt(end_date) + timedelta(days=1)).isoformat() if len(end_date) == 10 else end_date
+        scope = args.get("calendar_scope", "visible")
+        source, events, has_ext, count = await _fetch_events_in_window(start_iso, end_iso, scope)
+        details = {"card_type": "calendar_list", "source": source, "events": events,
+                   "calendar_count": count, "calendar_scope": scope}
         provenance = "untrusted_calendar" if has_ext else "private_calendar"
 
         if not events:
             return ToolOutcome(
                 content=f"日历查询（{start_date} ~ {end_date}，source={source}）：该时间段内暂无日程安排。",
-                details={"card_type": "calendar_list", "source": source, "events": []},
+                details=details,
                 provenance=provenance,
             )
 
@@ -166,24 +253,24 @@ def register_calendar_tools(
             )
         return ToolOutcome(
             content="\n".join(lines),
-            details={"card_type": "calendar_list", "source": source, "events": events},
+            details=details,
             provenance=provenance,
         )
 
-    async def _detect_conflicts_impl(start_iso: str, end_iso: str) -> dict[str, Any]:
+    async def _detect_conflicts_impl(start_iso: str, end_iso: str, scope: str = "visible") -> dict[str, Any]:
         st_dt = _parse_iso_dt(start_iso)
         en_dt = _parse_iso_dt(end_iso)
         if en_dt <= st_dt:
             raise ValueError("结束时间必须晚于开始时间")
         day_start = st_dt.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-        day_end = en_dt.replace(hour=23, minute=59, second=59, microsecond=0).isoformat()
-        source, day_events, has_ext = await _fetch_events_in_window(day_start, day_end)
+        day_end = (en_dt.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).isoformat()
+        source, day_events, has_ext, count = await _fetch_events_in_window(day_start, day_end, scope)
 
         conflicts = []
         for ev in day_events:
             es = _parse_iso_dt(ev["start"])
             ee = _parse_iso_dt(ev["end"])
-            if es < en_dt and ee > st_dt:
+            if ev.get("busy", True) and es < en_dt and ee > st_dt:
                 conflicts.append(ev)
 
         return {
@@ -194,6 +281,8 @@ def register_calendar_tools(
             "conflicts": conflicts,
             "day_events": day_events,
             "has_external": has_ext,
+            "calendar_count": count,
+            "calendar_scope": scope,
         }
 
     async def calendar_check_conflicts(args: dict[str, Any]) -> ToolOutcome:
@@ -202,7 +291,7 @@ def register_calendar_tools(
         if not start_iso or not end_iso:
             return ToolOutcome(content="请提供 ISO 格式的 start_time 和 end_time（如 2026-12-16T09:30:00+08:00）。", ok=False)
 
-        info = await _detect_conflicts_impl(start_iso, end_iso)
+        info = await _detect_conflicts_impl(start_iso, end_iso, args.get("calendar_scope", "visible"))
         if info["has_conflict"]:
             lines = [
                 f"【冲突预警】目标时段 {info['requested_start'][:16]} ~ {info['requested_end'][11:16]} 与以下 {len(info['conflicts'])} 条日程冲突："
@@ -232,8 +321,8 @@ def register_calendar_tools(
         if start_iso and end_iso:
             try:
                 conflict_info = await _detect_conflicts_impl(start_iso, end_iso)
-            except Exception as exc:
-                conflict_info = {"error": str(exc)}
+            except (ValueError, PermissionError, ConnectionError, httpx.HTTPError, KeyError):
+                conflict_info = {"error": "未能完整核对日历，无法判断冲突"}
         return {
             "card_type": "calendar_create_approval",
             "summary": str(args.get("summary") or ""),
@@ -243,7 +332,8 @@ def register_calendar_tools(
             "description": str(args.get("description") or ""),
             "attendees": attendees,
             "send_updates": str(args.get("send_updates") or "none"),
-            "has_conflict": bool(conflict_info.get("has_conflict", False)),
+            "has_conflict": conflict_info.get("has_conflict"),
+            "conflict_error": conflict_info.get("error"),
             "conflicts": conflict_info.get("conflicts", []),
             "reversible": True,
         }
@@ -445,6 +535,7 @@ def register_calendar_tools(
             parameters={
                 "type": "object",
                 "properties": {
+                    "calendar_scope": _SCOPE,
                     "start_date": {"type": "string", "description": "起始日期 YYYY-MM-DD（默认今天）"},
                     "end_date": {"type": "string", "description": "结束日期 YYYY-MM-DD（默认未来 7 天）"},
                 },
@@ -460,10 +551,11 @@ def register_calendar_tools(
     registry.register(
         ToolSpec(
             name="calendar_check_conflicts",
-            description="确定性检测指定时间段是否与已有日程存在时间冲突，写入日程前建议先调用或由审批卡自动预检。",
+            description="检测指定时间段是否与已有日程冲突，写入日程前建议先调用或由审批卡自动预检。答复时明确说有无冲突，列出核对的时区、时间段和重叠日程。",
             parameters={
                 "type": "object",
                 "properties": {
+                    "calendar_scope": _SCOPE,
                     "start_time": {"type": "string", "description": "开始时间 ISO8601，如 2026-12-16T09:30:00+08:00"},
                     "end_time": {"type": "string", "description": "结束时间 ISO8601，如 2026-12-16T11:50:00+08:00"},
                 },

@@ -13,8 +13,9 @@ from aegis_pa.harness.handoff import (
     TaskSuspensionManager,
 )
 from aegis_pa.infra.worker_pool import BackpressureError
-from aegis_pa.runtime.capabilities import CapabilityRegistry
-from aegis_pa.runtime.deadline import Deadline
+from aegis_pa.memory.team_plan import eligible
+from aegis_pa.runtime.capabilities import DEFAULT_CAPABILITY_DOMAINS, CapabilityRegistry
+from aegis_pa.runtime.deadline import Deadline, DeadlineExceeded, deadline_scope
 from aegis_pa.runtime.interruptions import classify_interruption, match_choice
 from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.preflight import ExecutionPlan, PreflightPlanner
@@ -279,18 +280,14 @@ class ResidentSessionOrchestrator:
         tmeta = await self.tree_store.get_session(task_session_id, tenant=ctx)
         if tmeta is None or tmeta["session_kind"] != "task":
             raise KeyError(f"Task session not found: {task_session_id}")
-        nodes = await self.tree_store.get_branch_path(task_session_id, tenant=ctx)
-        completed_tools = [n["tool_name"] for n in nodes if n["node_type"] == "tool_result" and n.get("tool_name")]
-        summary = f"任务已取消，待审批操作已撤销。已完成步骤：{', '.join(completed_tools) or '无'}。"
         with tenant_scope(ctx):
-            cancelled = await self.runtime.hitl_manager.cancel_task(task_session_id, summary)
-            signalled = cancelled and await self.runtime.cancel_run(task_session_id)
+            receipt = await self.runtime.cancel_run(task_session_id, with_receipt=True)
             updated = await self.tree_store.get_session(task_session_id)
+            nodes = await self.tree_store.get_branch_path(task_session_id)
         return {
+            **receipt,
             "task_session_id": task_session_id,
-            "cancelled": cancelled,
-            "signalled": signalled,
-            "completed_tools": completed_tools,
+            "completed_tools": [n["tool_name"] for n in nodes if n.get("tool_name") and (n.get("meta") or {}).get("ok")],
             "task": updated,
         }
 
@@ -325,7 +322,7 @@ class ResidentSessionOrchestrator:
         clock = deadline or Deadline.start(
             self.runtime.settings.harness_default_deadline_ms if deadline_ms is None else deadline_ms
         )
-        with tenant_scope(ctx):
+        with tenant_scope(ctx), deadline_scope(clock):
             if main_session_id:
                 main_sess = await self.tree_store.get_session(main_session_id, tenant=ctx)
                 if main_sess is None or main_sess["session_kind"] == "task":
@@ -390,12 +387,13 @@ class ResidentSessionOrchestrator:
                         tenant=ctx,
                     )
                 return result
-            except TimeoutError:
-                if clock.remaining_ms:
+            except TimeoutError as exc:
+                if clock.remaining_ms and not isinstance(exc, DeadlineExceeded):
                     if message_id:
                         await self.turn_idempotency.fail(message_id=message_id, error="timeout", tenant=ctx)
                     raise
-                result = {"status":"deadline_exceeded", "main_session_id":main_sid,"message_id":message_id}
+                result = {"status":"deadline_exceeded", "main_session_id":main_sid,"message_id":message_id,
+                          "deadline_outcome": getattr(exc, "outcome", clock.outcome)}
                 if message_id:
                     await self.turn_idempotency.complete(message_id=message_id,run_id="",response=result,tenant=ctx)
                 return result
@@ -463,7 +461,7 @@ class ResidentSessionOrchestrator:
         if ikind == "cancel_task":
             target = interruption["target_task"]
             cancelled = await self.cancel_task_session(target["id"], tenant=tenant)
-            msg = (f"已取消后台任务「{target['title']}」，待审批操作已撤销。"
+            msg = (f"已取消后台任务「{target['title']}」。{cancelled['task']['result_summary']}"
                    if cancelled["cancelled"] else "任务已结束或有操作正在执行，未能取消。请查看任务记录。")
             await self._append_main_exchange(main_sid, user_message, msg, tenant=tenant)
             return {
@@ -517,8 +515,7 @@ class ResidentSessionOrchestrator:
             target = interruption["target_task"]
             steered = await self.runtime.inject_steering(target["id"], user_message)
             if not steered and target["task_status"] == "QUEUED":
-                await self.runtime.redis_cp.publish_control_signal(target["id"], "steer", {"content": user_message})
-                steered = True
+                steered = await self.runtime.inject_steering(target["id"], user_message)
             msg = (
                 f"已将补充条件转交给后台任务「{target['title']}」（{target['id']}），"
                 "将在下一次模型调用前生效。"
@@ -538,13 +535,22 @@ class ResidentSessionOrchestrator:
         async with clock.timeout():
             granted_caps = await self._granted_google_caps()
             local_sandbox = bool(self.runtime.settings.enable_local_mail_cal_sandbox)
-            plan = await self.preflight.plan(
-                user_message=user_message,
-                recent_history=recent_branch, session_id=main_sid,
-                granted_google_caps=granted_caps,
-                local_sandbox_enabled=local_sandbox,
-                allow_task_spawn=allow_task_spawn,
-            )
+            team = eligible(user_message) if self.runtime.journal is not None else None
+            if team and not any(d.tier in ("forbidden", "no_channel") and any(
+                word.casefold() in user_message.casefold() for word in d.keywords
+            ) for d in DEFAULT_CAPABILITY_DOMAINS):
+                plan = ExecutionPlan(
+                    route="spawn_task" if allow_task_spawn else "mixed_execution",
+                    should_spawn_task=allow_task_spawn, team=team,
+                )
+            else:
+                plan = await self.preflight.plan(
+                    user_message=user_message,
+                    recent_history=recent_branch, session_id=main_sid,
+                    granted_google_caps=granted_caps,
+                    local_sandbox_enabled=local_sandbox,
+                    allow_task_spawn=allow_task_spawn,
+                )
         if force_spawn_task and plan.route not in ("suspend_auth", "handoff_only", "clarify"):
             plan.should_spawn_task = True
             if plan.route in ("direct_answer", "single_capability"):
@@ -669,7 +675,7 @@ class ResidentSessionOrchestrator:
                 user_message,
                 ack,
                 details={"task_session_id": task_sess["id"], "handoff": handoff},
-                tenant=tenant,
+                tenant=tenant, deadline=clock,
             )
             return {
                 "status": "task_spawned",
@@ -778,6 +784,8 @@ class ResidentSessionOrchestrator:
         tenant: TenantContext,
         deadline: Deadline | None = None,
     ) -> None:
+        from aegis_pa.runtime.deadline import current_deadline
+        deadline = deadline or current_deadline.get()
         async with AsyncExitStack() as resources:
             if deadline is None:
                 await resources.enter_async_context(self.runtime.redis_cp.lane_lock(main_sid))

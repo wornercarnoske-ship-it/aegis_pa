@@ -11,6 +11,8 @@ from typing import Any
 
 import httpx
 
+from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded
+
 logger = logging.getLogger(__name__)
 
 EMBEDDING_DIM = 768
@@ -118,7 +120,7 @@ class LocalEmbeddingService:
         self.remote_api_key = remote_api_key
         self.remote_model = remote_model
         self._http_client: httpx.AsyncClient | None = (
-            httpx.AsyncClient(timeout=10.0, trust_env=False) if self.remote_url else None
+            DeadlineClient(timeout=10.0, trust_env=False) if self.remote_url else None
         )
         self.snapshot = _resolve_granite_snapshot(str(cache_dir)) if (cache_dir and enable_onnx and not self.remote_url) else None
         self._pool: ProcessPoolExecutor | None = ProcessPoolExecutor(max_workers=1) if self.snapshot else None
@@ -129,9 +131,17 @@ class LocalEmbeddingService:
         else:
             self.backend_name = "deterministic-ngram-fallback"
 
+    @property
+    def space(self) -> str:
+        return self.backend_name + (":" + self.remote_model if self.remote_url else "")
+
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        return (await self.embed_with_space(texts))[1]
+
+    async def embed_with_space(self, texts: list[str]) -> tuple[str, list[list[float]]]:
+        """Keep the actual encoder attached to the batch even during fallback."""
         if not texts:
-            return []
+            return self.backend_name, []
         if self._http_client is not None and self.remote_url:
             try:
                 hdrs = {"Content-Type": "application/json"}
@@ -146,19 +156,23 @@ class LocalEmbeddingService:
                 items = resp.json().get("data") or []
                 items.sort(key=lambda x: int(x.get("index", 0)))
                 if len(items) == len(texts):
-                    return [list(map(float, item["embedding"])) for item in items]
+                    return self.space, [list(map(float, item["embedding"])) for item in items]
+            except DeadlineExceeded:
+                raise
             except Exception as exc:
                 logger.warning("Remote embeddings service failed, falling back to local: %s", exc)
 
         if self._pool is not None and self.snapshot is not None:
             loop = asyncio.get_running_loop()
             try:
-                return await loop.run_in_executor(
+                return self.backend_name, await loop.run_in_executor(
                     self._pool, _worker_embed_onnx, str(self.snapshot), texts
                 )
+            except DeadlineExceeded:
+                raise
             except Exception as exc:
                 logger.warning("ONNX embedding worker failed, falling back to ngram: %s", exc)
-        return [_deterministic_ngram_embed(t) for t in texts]
+        return "deterministic-ngram-fallback", [_deterministic_ngram_embed(t) for t in texts]
 
     async def embed_one(self, text: str) -> list[float]:
         res = await self.embed_batch([text])

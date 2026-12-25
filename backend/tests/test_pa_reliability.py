@@ -26,7 +26,6 @@ from aegis_pa.infra.worker_pool import DistributedTaskBroker, HarnessWorker
 from aegis_pa.llm.providers import AnthropicMessagesProvider, GeminiProvider
 from aegis_pa.runtime.history_tools import HistoryRecallService
 from aegis_pa.runtime.loop import _detect_missing_required_tool
-from aegis_pa.sandbox.code_container import IsolatedFileAnalyzer, register_file_analysis_tools
 from aegis_pa.sdk import AegisHarness
 from aegis_pa.tenancy import TenantContext, tenant_scope
 
@@ -99,7 +98,6 @@ async def test_workbench_exposes_the_required_first_turn_tools(tmp_path: Path) -
         "D2-05": {"weather_forecast"},
         "D2-06": {"news_search", "web_fetch_page"},
         "D2-07": {"calendar_check_conflicts"},
-        "D2-21": {"analyze_uploaded_csv"},
         "D2-23": {"fx_convert"},
         "D2-24": {"hotel_search"},
     }
@@ -111,25 +109,13 @@ async def test_workbench_exposes_the_required_first_turn_tools(tmp_path: Path) -
                 continue
             plan = await app.state.preflight_planner.plan(user_message=case["prompt"])
             tools = await app.state.runtime._resolve_tools_schema(plan.selected_domains)
-            assert required.pop(case["id"]) <= {tool["function"]["name"] for tool in tools}
+            registry = app.state.tool_registry
+            assert tools == registry.openai_schemas()
+            eager = {tool["function"]["name"] for tool in tools}
+            for name in required.pop(case["id"]) - eager:
+                result = await registry.get_spec("tool_search").handler({"query": name})
+                assert result.details["unlocked_tools"][0] == name
     assert not required
-
-
-async def test_merge_uses_all_sources_and_checks_columns(tmp_path: Path) -> None:
-    async with await AegisHarness.create(workspace_dir=tmp_path) as h:
-        analyzer = IsolatedFileAnalyzer(tmp_path, prefer_docker=False)
-        register_file_analysis_tools(h.tool_registry, analyzer)
-        analyze = h.tool_registry.get_spec("analyze_uploaded_csv").handler
-        analyzer.save_upload("a.csv", b"month,amount\nJan,21\nFeb,31\n")
-        analyzer.save_upload("b.csv", b"month,amount\nJan,4\n")
-        analyzer.save_upload("other.csv", b"amount,month\n2,Jan\n")
-        args = {"filenames": ["a.csv", "b.csv"], "group_by": "month", "value_col": "amount"}
-        result = await analyze(args)
-        assert result.ok and result.details["rows"] == 3
-        assert result.details["grouped"]["Jan"]["sum"] == 25
-        assert not (await analyze({**args, "filenames": ["a.csv", "other.csv"]})).ok
-        assert not (await analyze({**args, "filenames": ["a.csv", "a.csv"]})).ok
-        await analyzer.close()
 
 
 def test_hotel_values_follow_properties_not_column_labels() -> None:

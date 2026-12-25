@@ -41,6 +41,7 @@ export function ConversationTimeline({
   const [atBottom, setAtBottom] = useState(true);
   const rows = useMemo(() => {
     const visible = nodes.filter(node => {
+      if (node.provenance === "harness_recovery") return false;
       if (node.node_type === "compaction" || node.role === "user" || node.role === "tool") return true;
       if (node.role !== "assistant" || (!node.content && node.tool_calls?.length)) return false;
       if (node.node_type === "task_handoff" && node.meta?.task_status === "WAITING_APPROVAL") {

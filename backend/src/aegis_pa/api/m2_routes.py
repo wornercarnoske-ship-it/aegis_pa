@@ -78,6 +78,8 @@ async def decide_approval(
         )
     except KeyError:
         raise HTTPException(status_code=404, detail="审批单不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     updated = resolved["action"]
     is_replay = bool(resolved["idempotent_replay"])

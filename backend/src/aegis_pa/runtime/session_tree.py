@@ -14,8 +14,29 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord, SessionNodeRecord, SessionRecord
+from aegis_pa.db.models import (
+    ActionExecutionRecord,
+    RunExecutionRecord,
+    SessionNodeRecord,
+    SessionRecord,
+)
+from aegis_pa.harness.safety import safe_history_text
+from aegis_pa.runtime.task_plan import initial_steps, replan
 from aegis_pa.tenancy import TenantContext, get_tenant_context
+
+
+def _matches_action(call: dict[str, Any], action: ActionExecutionRecord) -> bool:
+    if call.get("id") != action.tool_call_id:
+        return False
+    if call.get("name") == action.tool_name:
+        return True
+    if call.get("name") != "call_deferred_tool":
+        return False
+    try:
+        args = json.loads(call.get("arguments") or "{}")
+    except (TypeError, ValueError):
+        return False
+    return isinstance(args, dict) and args.get("tool_name") == action.tool_name
 
 
 def _tokenize_history(text_val: str) -> str:
@@ -37,6 +58,10 @@ def _iso(dt: datetime | None) -> str:
     if dt is None:
         return datetime.now(timezone.utc).isoformat()
     return dt.isoformat()
+
+
+class SteeringPending(Exception):
+    pass
 
 
 class SessionTreeStore:
@@ -105,6 +130,7 @@ class SessionTreeStore:
             task_status=task_status,
             task_run_id=task_run_id,
             task_goal=task_goal,
+            plan_steps_json=json.dumps(initial_steps(task_goal, plan) if session_kind == "task" else [], ensure_ascii=False),
             title=title[:200],
             model_override=model_override,
         )
@@ -212,6 +238,49 @@ class SessionTreeStore:
             ).scalar_one_or_none()
             return self._session_dict(rec) if rec else None
 
+    async def enqueue_steering(self, session_id: str, content: str, run_id: str) -> str:
+        async with self.db.session() as db:
+            session = await self.lock_session(db, session_id)
+            if not session or session.task_status == "CANCELLED":
+                raise KeyError(session_id)
+            entry = {"id": uuid.uuid4().hex, "content": content, "run_id": run_id}
+            inbox = json.loads(session.steering_json or "[]")
+            session.steering_json = json.dumps([*inbox, entry], ensure_ascii=False)
+            return entry["id"]
+
+    async def consume_steering(self, session_id: str, run_id: str, head: str | None, step: int):
+        async with self.db.session() as db:
+            session = await self.lock_session(db, session_id)
+            if not session or session.task_status == "CANCELLED":
+                return None
+            inbox = json.loads(session.steering_json or "[]")
+            entries = [v for v in inbox if v["run_id"] == run_id]
+            if not entries:
+                return None
+            session.steering_json = json.dumps([v for v in inbox if v not in entries])
+            node = SessionNodeRecord(
+                id=f"node_{uuid.uuid4().hex[:12]}", session_id=session_id,
+                tenant_id=session.tenant_id, user_id=session.user_id,
+                parent_id=session.active_head_id or head, node_type="user", role="user",
+                content="[用户实时插话 / Steering] " + "\n".join(v["content"] for v in entries),
+                turn_index=step, provenance="owner_direct",
+                meta_json=json.dumps({"steering": True, "ids": [v["id"] for v in entries]}),
+            )
+            await self.persist_node(db, node)
+            await db.flush()
+            return self._node_dict(node)
+
+    async def replan_task(self, session_id: str, changes: list[dict]) -> list[dict]:
+        async with self.db.session() as db:
+            rec = await self.lock_session(db, session_id)
+            if not rec or rec.session_kind != "task":
+                raise KeyError(session_id)
+            steps = json.loads(rec.plan_steps_json or "[]")
+            if rec.task_status not in {"CANCELLED", "SUCCEEDED", "FAILED", "TIMED_OUT"}:
+                steps = replan(steps, changes)
+                rec.plan_steps_json = json.dumps(steps, ensure_ascii=False)
+            return steps
+
     async def update_session(
         self,
         session_id: str,
@@ -220,6 +289,7 @@ class SessionTreeStore:
         active_head_id: str | None = None,
         model_override: str | None = None,
         clear_model_override: bool = False,
+        unlocked_deferred_tools: list[str] | None = None,
         task_status: str | None = None,
         result_summary: str | None = None,
         artifact_refs: list[dict[str, Any]] | None = None,
@@ -244,6 +314,8 @@ class SessionTreeStore:
                 rec.title = title[:200]
             if active_head_id is not None:
                 rec.active_head_id = active_head_id
+            if unlocked_deferred_tools is not None:
+                rec.unlocked_tools_json = json.dumps(sorted(set(unlocked_deferred_tools)))
             if clear_model_override:
                 rec.model_override = None
             elif model_override is not None:
@@ -281,6 +353,7 @@ class SessionTreeStore:
         turn_index: int = 0,
         meta: dict[str, Any] | None = None,
         advance_head: bool = True,
+        guarded_run: str | None = None,
         tenant: TenantContext | None = None,
     ) -> dict[str, Any]:
         ctx = tenant or get_tenant_context()
@@ -304,6 +377,12 @@ class SessionTreeStore:
             meta_json=json.dumps(meta, ensure_ascii=False, default=str) if meta else None,
         )
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
+            if guarded_run:
+                session = await self.lock_session(sess, session_id)
+                if not session or session.task_status == "CANCELLED":
+                    raise SteeringPending
+                if any(v["run_id"] == guarded_run for v in json.loads(session.steering_json or "[]")):
+                    raise SteeringPending
             await self.persist_node(sess, rec, advance_head=advance_head)
         node_dict = self._node_dict(rec)
         if not self.stateless_mode:
@@ -353,6 +432,12 @@ class SessionTreeStore:
                 )
                 .values(active_head_id=rec.id, updated_at=datetime.now(timezone.utc))
             )
+        if rec.node_type == "compaction" or (
+            advance_head and rec.role == "assistant" and not rec.tool_calls_json and rec.content.strip()
+        ):
+            from aegis_pa.memory.archive import close_dialog
+
+            await close_dialog(self.db, sess, rec)
         if not self.db.is_postgres and rec.role in ("user", "assistant") and rec.content.strip():
             tokens = _tokenize_history(rec.content)
             if tokens:
@@ -388,7 +473,7 @@ class SessionTreeStore:
                 return None
             if node.role != "tool":
                 if node.role != "assistant" or not any(
-                    call.get("id") == action.tool_call_id and call.get("name") == action.tool_name
+                    _matches_action(call, action)
                     for call in json.loads(node.tool_calls_json or "[]")
                 ):
                     return None
@@ -495,6 +580,7 @@ class SessionTreeStore:
 
     def _ancestor_query(
         self, session: SessionRecord, head: str, compact: bool, inherited_cut: str | None, limit: int | None,
+        *, stop_at: str | None = None,
     ):
         # Only carry identifiers through recursion. Scope follows the current row so
         # SQLite can use the parent PK. UNION bounds cycles for unbounded reads.
@@ -513,6 +599,8 @@ class SessionTreeStore:
             n.user_id == session.user_id,
         ).cte("chain", recursive=True)
         filters = [n.session_id == chain.c.session_id, n.tenant_id == chain.c.tenant_id, n.user_id == chain.c.user_id]
+        if stop_at is not None:
+            filters.append(chain.c.id != stop_at)
         if limit is not None:
             step.append(chain.c.depth + 1)
             filters.append(chain.c.depth < limit)
@@ -619,6 +707,51 @@ class SessionTreeStore:
             srec.updated_at = datetime.now(timezone.utc)
             await sess.flush()
 
+    async def _can_extend_compaction(
+        self, sess: AsyncSession, session: SessionRecord, parent_id: str, cut_node_id: str,
+    ) -> bool:
+        # 一次有界查询，只读同一会话的连接关系和工具字段，不加载消息正文。
+        head = session.active_head_id
+        if not head:
+            return False
+        n = SessionNodeRecord
+        stmt = self._ancestor_query(
+            session, head, compact=False, inherited_cut=None, limit=129, stop_at=parent_id,
+        ).with_only_columns(n.id, n.parent_id, n.node_type, n.role, n.tool_calls_json, n.tool_call_id)
+        rows = {row.id: row for row in await sess.execute(stmt)}
+        if parent_id not in rows:
+            return False
+        tail = []
+        while head != parent_id:
+            node = rows.pop(head, None)
+            if node is None or node.id == cut_node_id or node.node_type not in {
+                "user", "assistant", "message", "tool_result",
+            }:
+                return False
+            tail.append(node)
+            head = node.parent_id
+
+        # 摘要不能插在工具批次中间，否则后续审批回执找不到原始调用。
+        parent = rows[parent_id]
+        if parent.tool_calls_json:
+            if parent_id == cut_node_id:
+                return False
+            tail.append(parent)
+        pending: set[str] = set()
+        for node in reversed(tail):
+            if node.role == "tool":
+                if node.tool_call_id not in pending:
+                    return False
+                pending.remove(node.tool_call_id)
+            elif pending or node.role not in {"user", "assistant"}:
+                return False
+            elif node.tool_calls_json:
+                calls = json.loads(node.tool_calls_json)
+                pending = {call.get("id") for call in calls}
+                if node.role != "assistant" or not all(pending) or len(pending) != len(calls):
+                    return False
+        return not pending
+
     async def cas_commit_compaction(
         self,
         *,
@@ -627,32 +760,33 @@ class SessionTreeStore:
         parent_id: str,
         summary_text: str,
         cut_node_id: str,
+        revision: int = 0,
         tenant: TenantContext | None = None,
     ) -> dict[str, Any] | None:
         """Commit the summary, version and head atomically only on the original branch."""
         ctx = tenant or get_tenant_context()
-        node = SessionNodeRecord(
-            id=f"node_{uuid.uuid4().hex[:12]}", session_id=session_id,
-            tenant_id=ctx.tenant_id, user_id=ctx.user_id, parent_id=parent_id,
-            node_type="compaction", role="system", content=summary_text,
-            provenance="system_compaction",
-            meta_json=json.dumps({"cut_node_id": cut_node_id, "compaction_version": expected_version + 1}),
-        )
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            res = await sess.execute(
-                update(SessionRecord)
-                .where(
-                    SessionRecord.id == session_id,
-                    SessionRecord.tenant_id == ctx.tenant_id,
-                    SessionRecord.user_id == ctx.user_id,
-                    SessionRecord.active_head_id == parent_id,
-                    SessionRecord.compaction_version == expected_version,
-                )
-                .values(compaction_version=expected_version + 1, active_head_id=node.id)
-            )
-            if (res.rowcount or 0) == 0:
+            session = await self.lock_session(sess, session_id, tenant=ctx)
+            if session is None or session.compaction_version != expected_version:
+                return None
+            if session.active_head_id != parent_id and not await self._can_extend_compaction(
+                sess, session, parent_id, cut_node_id,
+            ):
                 return None
 
+            # cut 保持原位置，get_context_path 会把摘要放在全部未压缩原文之前。
+            session.compaction_version += 1
+            node = SessionNodeRecord(
+                id=f"node_{uuid.uuid4().hex[:12]}", session_id=session_id,
+                tenant_id=ctx.tenant_id, user_id=ctx.user_id, parent_id=session.active_head_id,
+                node_type="compaction", role="system", content=summary_text,
+                provenance="system_compaction",
+                meta_json=json.dumps({
+                    "cut_node_id": cut_node_id, "compaction_version": session.compaction_version,
+                    "revision": revision,
+                }),
+            )
+            session.active_head_id = node.id
             await self.persist_node(sess, node, advance_head=False)
             await sess.flush()
         result = self._node_dict(node)
@@ -681,6 +815,7 @@ class SessionTreeStore:
             "fork_node_id": rec.fork_node_id,
             "task_status": rec.task_status or "IDLE",
             "task_goal": rec.task_goal or "",
+            "plan_steps": json.loads(rec.plan_steps_json or "[]"),
             "result_summary": rec.result_summary or "",
             "artifact_refs": json.loads(rec.artifact_refs_json) if rec.artifact_refs_json else [],
             "pending_question": json.loads(rec.pending_question_json) if rec.pending_question_json else None,
@@ -688,6 +823,7 @@ class SessionTreeStore:
             "active_head_id": rec.active_head_id,
             "model_override": rec.model_override,
             "compaction_version": rec.compaction_version,
+            "unlocked_deferred_tools": json.loads(rec.unlocked_tools_json or "[]"),
             "created_at": _iso(rec.created_at),
             "updated_at": _iso(rec.updated_at),
         }
@@ -700,9 +836,9 @@ class SessionTreeStore:
             "user_id": rec.user_id,
             "session_id": rec.session_id,
             "parent_id": rec.parent_id,
-            "node_type": rec.node_type,
-            "role": rec.role,
-            "content": rec.content,
+            "node_type": "system_note" if rec.provenance == "harness_recovery" else rec.node_type,
+            "role": "system" if rec.provenance == "harness_recovery" else rec.role,
+            "content": safe_history_text(rec.content) if rec.role == "assistant" else rec.content,
             "tool_calls": json.loads(rec.tool_calls_json) if rec.tool_calls_json else None,
             "tool_call_id": rec.tool_call_id,
             "tool_name": rec.tool_name,

@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+
+from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded
 from bs4 import BeautifulSoup
 
 from aegis_pa.config import Settings
@@ -101,6 +103,8 @@ def _is_safe_public_url(url: str) -> tuple[bool, str]:
         try:
             infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
             ips = [ipaddress.ip_address(info[4][0]) for info in infos]
+        except DeadlineExceeded:
+            raise
         except Exception as exc:
             return False, f"DNS resolution failed for {host}: {exc}"
 
@@ -330,7 +334,7 @@ async def run_multi_provider_search(
 ) -> tuple[str, list[dict[str, str]]]:
     """Deterministic fallback chain: Tavily -> Brave -> Google CSE -> DuckDuckGo -> Bing RSS."""
     domains = TOPIC_DOMAINS.get(topic or "", []) or None
-    async with httpx.AsyncClient(timeout=14.0) as client:
+    async with DeadlineClient(timeout=14.0) as client:
         # 1. Tavily (supports native topic="news" + include_domains domain boost)
         if settings.tavily_api_key:
             try:
@@ -356,6 +360,8 @@ async def run_multi_provider_search(
                     )
                 if items:
                     return "tavily", items
+            except DeadlineExceeded:
+                raise
             except Exception as exc:
                 logger.warning("Tavily search failed, falling back: %s", exc)
 
@@ -372,6 +378,8 @@ async def run_multi_provider_search(
                 )
                 if items:
                     return "brave", items
+            except DeadlineExceeded:
+                raise
             except Exception as exc:
                 logger.warning("Brave search failed, falling back: %s", exc)
 
@@ -388,6 +396,8 @@ async def run_multi_provider_search(
                 )
                 if items:
                     return "google_cse", items
+            except DeadlineExceeded:
+                raise
             except Exception as exc:
                 logger.warning("Google CSE search failed, falling back: %s", exc)
 
@@ -396,6 +406,8 @@ async def run_multi_provider_search(
             items = await _search_duckduckgo_html(client, query, limit)
             if items:
                 return "duckduckgo", items
+        except DeadlineExceeded:
+            raise
         except Exception as exc:
             logger.warning("DDG fallback failed: %s", exc)
 
@@ -403,6 +415,8 @@ async def run_multi_provider_search(
             items = await _search_bing_rss(client, query, limit)
             if items:
                 return "bing_rss", items
+        except DeadlineExceeded:
+            raise
         except Exception as exc:
             logger.warning("Bing RSS fallback failed: %s", exc)
 
@@ -541,7 +555,7 @@ def register_web_research_tools(
             )
 
         try:
-            async with httpx.AsyncClient(timeout=14.0) as client:
+            async with DeadlineClient(timeout=14.0) as client:
                 answer, sources = await _query_perplexity_agent(
                     client, settings.perplexity_api_key, query
                 )
@@ -550,6 +564,8 @@ def register_web_research_tools(
                 await redis_cp.set_cooldown(cooldown_key, 30.0)
             logger.warning("Perplexity HTTP %s; falling back to native search", exc.response.status_code)
             return await web_search({"query": query, "max_results": 5})
+        except DeadlineExceeded:
+            raise
         except Exception as exc:
             await redis_cp.set_cooldown(cooldown_key, 20.0)
             logger.warning("Perplexity failed (%s); falling back to native search", exc)
@@ -587,7 +603,7 @@ def register_web_research_tools(
                 ok=False,
             )
 
-        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True, max_redirects=4) as client:
+        async with DeadlineClient(timeout=12.0, follow_redirects=True, max_redirects=4) as client:
             resp = await client.get(url, headers={"User-Agent": _UA})
             resp.raise_for_status()
             final_url = str(resp.url)

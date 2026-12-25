@@ -14,7 +14,7 @@ from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.recovery import DEFAULT_STALE_AFTER_SECONDS, CrashRecoveryManager
 from aegis_pa.infra.artifact_store import ArtifactStore, DatabaseArtifactStore
 from aegis_pa.infra.redis_client import InMemoryRedisBroker, RedisControlPlane
-from aegis_pa.infra.worker_pool import DistributedTaskBroker
+from aegis_pa.infra.queue_backend import TaskQueueBackend, create_task_broker
 from aegis_pa.llm.providers import BaseLLMProvider, ProviderRegistry
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.plugins import AgentPlugin, PluginContext, PluginRegistry
@@ -140,7 +140,7 @@ class AegisHarness:
         gap_ledger: CapabilityGapLedger,
         orchestrator: ResidentSessionOrchestrator,
         artifact_store: ArtifactStore | None = None,
-        task_broker: DistributedTaskBroker | None = None,
+        task_broker: TaskQueueBackend | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -215,6 +215,7 @@ class AegisHarness:
             pool_size=cfg.aegis_db_pool_size,
             max_overflow=cfg.aegis_db_max_overflow,
             enable_rls=cfg.aegis_db_enable_rls,
+            enable_pgvector=cfg.aegis_vector_backend.strip().lower() == "pgvector",
             rls_role=cfg.aegis_db_rls_role,
         )
         await db.init_schema()
@@ -276,7 +277,8 @@ class AegisHarness:
             db=db, tree_store=tree_store, tool_registry=tool_registry, delivery_outbox=delivery_outbox, instance_id=inst_id
         )
         compactor = StructuredCompactor(tree_store=tree_store, llm_router=llm_router)
-        task_broker = DistributedTaskBroker(
+        task_broker = create_task_broker(
+            cfg,
             redis_cp=redis_cp,
             max_pending_per_tenant=cfg.tenant_default_max_concurrency * 2,
         )
@@ -432,6 +434,8 @@ class AegisHarness:
 
     async def close(self) -> None:
         await self.orchestrator.close()
+        if hasattr(self.task_broker, "stop"):
+            await self.task_broker.stop()
         if self._owns_router:
             await self.llm_router.close()
         await self.redis_cp.close()

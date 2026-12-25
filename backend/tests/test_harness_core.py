@@ -180,7 +180,7 @@ async def test_session_tree_recursive_cte_and_zero_copy_branching(offline_env) -
     assert [node["id"] for node in full["active_path"]] == [n1["id"], n2["id"], n3a["id"]]
 
 
-async def test_prefix_cache_5_turn_stability_and_observation_masking(offline_env) -> None:
+async def test_prefix_cache_5_turn_stability_and_original_observations(offline_env) -> None:
     _settings, _db, _redis, tree, projector, registry = offline_env
     sess = await tree.create_session("前缀稳定测试")
     sid = sess["id"]
@@ -222,12 +222,12 @@ async def test_prefix_cache_5_turn_stability_and_observation_masking(offline_env
 
     assert len(set(hashes)) == 1, f"Prefix hash drifted across 5 turns: {hashes}"
 
-    # Verify Stage 1 Observation Masking masked older tool outputs (> keep_recent_turns=2)
+    # 已入历史的工具正文跨轮保持原样。
     path = await tree.get_branch_path(sid, head)
     msgs, stats = projector.project(session_id=sid, branch_nodes=path, tools_schema=registry.openai_schemas())
-    assert stats.masked_observations_count >= 2
+    assert stats.masked_observations_count == 0
     tool_msgs = [m for m in msgs if m["role"] == "tool"]
-    assert "[Observation masked" in tool_msgs[0]["content"]
+    assert [m["content"] for m in tool_msgs] == ["X" * 400] * 5
     assert tool_msgs[-1]["content"] == "X" * 400
 
 

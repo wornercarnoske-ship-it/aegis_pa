@@ -3,13 +3,12 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from aegis_pa.api.auth import require_local_auth
 from aegis_pa.tenancy import get_tenant_context
 from aegis_pa.connectors.mcp_client import MCPSchemaPinningError
-from aegis_pa.sandbox.code_container import MAX_UPLOAD_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +44,7 @@ class ConnectMCPRequest(BaseModel):
     transport: Literal["stdio", "streamable_http"] = "stdio"
     command_or_url: str = Field(min_length=1, max_length=500)
     args: list[str] = Field(default_factory=list)
+    allowed_tools: set[str] | None = None
     allow_initial_pin: bool = False
 
 
@@ -73,13 +73,16 @@ async def search_memory_items(body: MemorySearchRequest, request: Request) -> di
 
 @m3_router.post("/memory/dream", dependencies=[Depends(require_local_auth)])
 async def trigger_dreaming(request: Request) -> dict[str, Any]:
-    summary = await request.app.state.dreaming.run_consolidation()
+    try:
+        summary = await request.app.state.dreaming.run_consolidation()
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="记忆文件格式或容量校验失败，未提交变更") from exc
     return {"summary": summary}
 
 
 @m3_router.get("/memory/dreams", dependencies=[Depends(require_local_auth)])
 async def get_dreams_audit(request: Request) -> dict[str, Any]:
-    return {"dreams_md": await request.app.state.artifact_store.get_text("DREAMS.md") or ""}
+    return {"dreams_md": await request.app.state.dreaming.artifacts.get_text("DREAMS.md") or ""}
 
 
 # ---- Proactive Routines ----
@@ -141,6 +144,7 @@ async def connect_mcp_server(body: ConnectMCPRequest, request: Request) -> dict[
             command_or_url=body.command_or_url,
             args=body.args,
             allow_initial_pin=body.allow_initial_pin,
+            allowed_tools=body.allowed_tools,
         )
         return {"server": info}
     except MCPSchemaPinningError as exc:
@@ -155,7 +159,7 @@ async def disconnect_mcp_server(name: str, request: Request) -> dict[str, Any]:
     return {"disconnected": True}
 
 
-# ---- Sub-Agents & Isolated File Uploads ----
+# ---- Sub-Agents ----
 
 @m3_router.get("/subagents", dependencies=[Depends(require_local_auth)])
 async def list_subagent_tasks(
@@ -175,23 +179,6 @@ async def handoff_subagent_task(task_id: str, request: Request) -> dict[str, Any
         raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-
-
-@m3_router.get("/uploads", dependencies=[Depends(require_local_auth)])
-async def list_uploads(request: Request) -> dict[str, Any]:
-    return {"files": await request.app.state.file_analyzer.list_uploads_async()}
-
-
-@m3_router.post("/uploads", dependencies=[Depends(require_local_auth)])
-async def upload_file(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
-    raw = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(raw) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="文件超过 10MB 上限")
-    try:
-        info = await request.app.state.file_analyzer.save_upload_async(file.filename or "data.csv", raw)
-    except (PermissionError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"file": info}
 
 
 # ---- Crash Recovery & Interrupted Run Resume ----

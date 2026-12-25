@@ -285,23 +285,3 @@ def test_comparative_sentence_validates_both_operands_direction_and_delta() -> N
         text + "。北京的最高温是12.4°C。",
     ):
         assert not verify_numeric_grounding(evidence, invalid)[0]
-
-
-async def test_monty_preserves_real_subcalls_on_partial_failure(tmp_path: Path) -> None:
-    app = workbench(tmp_path)
-    async with app.router.lifespan_context(app):
-        tool = app.state.tool_registry.get_spec("codemode_run")
-        # Both real lookups complete before the script encounters a missing field.
-        code = (
-            'import asyncio\n'
-            'a, b = await asyncio.gather(call_tool("datetime_calc", {"timezone":"Asia/Shanghai"}), '
-            'call_tool("datetime_calc", {"timezone":"Europe/London"}))\n'
-            'a["missing"]'
-        )
-        failed = await tool.handler({"code": code})
-        assert not failed.ok and not failed.details["ok"]
-        assert failed.details["subcalls_count"] == len(failed.details["subcalls"]) == 2
-        assert all(item["ok"] for item in failed.details["subcalls"])
-        assert failed.details["raw_subcall_chars"] > 0
-        valid = await tool.handler({"code": code.replace('a["missing"]', 'a["details"]')})
-        assert valid.ok and valid.details["result"] and valid.details["subcalls_count"] == 2

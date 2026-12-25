@@ -1,0 +1,36 @@
+{"kind":"exact","query":"DigiWindow 和控制指环的 IP54 防护能扛暴雨吗？","expected_doc_ids":["dw-water"]}
+{"kind":"exact","query":"Halliday G2 的单眼分辨率和视场角是多少？","expected_doc_ids":["g2-display"]}
+{"kind":"exact","query":"G2 支持 Bluetooth 哪个版本，OTA 走什么连接？","expected_doc_ids":["g2-link"]}
+{"kind":"exact","query":"R0 能直接查看没有授权的邮箱吗？","expected_doc_ids":["pa-read"]}
+{"kind":"exact","query":"email_draft 属于 W1 吗？","expected_doc_ids":["pa-draft"]}
+{"kind":"exact","query":"写入日历需要 W2 审批吗？","expected_doc_ids":["pa-send"]}
+{"kind":"exact","query":"W3 会拦截代客转账吗？","expected_doc_ids":["pa-block"]}
+{"kind":"exact","acl_role":"internal_support","query":"X-Halliday-Deadline-Ms 传到下一跳前扣多少？","expected_doc_ids":["pa-deadline"]}
+{"kind":"exact","acl_role":"internal_support","query":"X-Halliday-Deadline-Outcome 返回 hop_cap 意味着什么？","expected_doc_ids":["pa-outcome"]}
+{"kind":"exact","acl_role":"internal_support","query":"接口报 HTTP 400 Invalid deadline，怎么检查格式？","expected_doc_ids":["pa-bad-header"]}
+{"kind":"exact","acl_role":"internal_support","query":"邮件出站触发 DLP_OTP_CODE 是哪类风险？","expected_doc_ids":["pa-dlp"]}
+{"kind":"exact","acl_role":"internal_support","query":"收到 FAILED_NEEDS_REVIEW 还能直接重试吗？","expected_doc_ids":["pa-review"]}
+{"kind":"paraphrase","query":"眼镜淋雨怎么办，指环也得摘吗？","expected_doc_ids":["dw-water"]}
+{"kind":"paraphrase","query":"连点两次同意会不会发两封邮件？","expected_doc_ids":["pa-idempotency"]}
+{"kind":"paraphrase","query":"我让助手先把信写好放着，对方这时看得到吗？","expected_doc_ids":["pa-draft"]}
+{"kind":"paraphrase","query":"任务中途叫停，已经寄出的信还能收回来吗？","expected_doc_ids":["pa-cancel"]}
+{"kind":"paraphrase","query":"戴这个出门能随手拍一段小视频吗？","expected_doc_ids":["g2-camera"]}
+{"kind":"paraphrase","query":"高强度用一下午，二代眼镜的电够撑几个钟头？","expected_doc_ids":["g2-power"]}
+{"kind":"paraphrase","query":"只收到下单确认信，去哪看快递走到哪儿了？","expected_doc_ids":["shipping"]}
+{"kind":"paraphrase","query":"眼镜掉地上摔坏了，厂家给免费修吗？","expected_doc_ids":["warranty-scope"]}
+{"kind":"paraphrase","query":"要走售后报修，得拿什么来证明是我买的？","expected_doc_ids":["warranty-claim"]}
+{"kind":"paraphrase","query":"翻译的时候想把两种文字一起看，散会后还能翻出来吗？","expected_doc_ids":["g2-transcript"]}
+{"kind":"mixed","query":"G2 从没电充到八成大约几分钟，用磁吸吗？","expected_doc_ids":["g2-charge"]}
+{"kind":"mixed","query":"G2 能翻译日语的话，眼镜和 App 的设置菜单也能改成日文吗？","expected_doc_ids":["g2-menu"]}
+{"kind":"mixed","query":"说韩语和中文的同事一起开会，Meeting Flow 支持这两个语种吗？","expected_doc_ids":["g2-language"]}
+{"kind":"mixed","query":"手里是 DigiWindow，能去街边眼镜店配太阳镜片吗，影响保修吗？","expected_doc_ids":["dw-lens"]}
+{"kind":"mixed","query":"G2 的近视镜片一定要官方配吗？我家附近有眼镜店。","expected_doc_ids":["g2-lens"]}
+{"kind":"mixed","query":"两副平光眼镜隔了一周才分别收到，第二副从哪天算退货期？","expected_doc_ids":["return-standard"]}
+{"kind":"mixed","query":"近视定制片已装好，发错货也不让退吗？","expected_doc_ids":["return-custom"]}
+{"kind":"mixed","query":"G2 的一年质保从付款还是签收开始？当地期限更长怎么办？","expected_doc_ids":["warranty-term"]}
+{"kind":"mixed","acl_role":"internal_support","query":"QA 使用 X-Halliday-PA-Grant 授权多少秒后过期，可以写入吗？","expected_doc_ids":["pa-grant"]}
+{"kind":"reject","query":"E-4012 错误码要怎么修复？","expected_doc_ids":[]}
+{"kind":"reject","query":"能给我一份东京地铁末班车时刻表吗？","expected_doc_ids":[]}
+{"kind":"reject","query":"无线充电板支持 Qi2 协议吗？","expected_doc_ids":[]}
+{"kind":"reject","query":"怎么把 Kindle 的电子书导出为 PDF？","expected_doc_ids":[]}
+{"kind":"reject","query":"眼镜丢了可以用 GPS 定位找回吗？","expected_doc_ids":[]}

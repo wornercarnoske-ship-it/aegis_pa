@@ -32,31 +32,28 @@ Aegis-PA 可以从邮件中查找航班、检查日历冲突、比价酒店、�
 | [工具批次](backend/src/aegis_pa/runtime/tool_step.py) | 处理输出截断、重复调用、插话、工具执行、审批挂起及失败熔断 |
 | [回答校验](backend/src/aegis_pa/runtime/answer_step.py) | 在需要查证时暂缓展示草稿，检查工具证据、执行脱敏、写入交接包 |
 
-[投影器](backend/src/aegis_pa/runtime/context_projector.py)在热缓存下使用 85% 的压缩阈值，冷缓存下为 72%。[滚动压缩](backend/src/aegis_pa/runtime/compaction.py)选择不拆分工具调用与结果的边界，继承上一轮摘要、关键实体和约束。通过[生命周期钩子](backend/src/aegis_pa/runtime/hooks.py)扩展预算检查和出站内容检查。
+[投影器](backend/src/aegis_pa/runtime/context_projector.py)将有效窗口限制在 65,536 到 131,072 个 Token。优先用真实用量加新增节点估算水位，达到 68% 后后台预压，达到 85% 或剩余不超过 16,000 个 Token 时阻塞压缩。历史工具正文不做中途改写。[滚动压缩](backend/src/aegis_pa/runtime/compaction.py)选择不拆分工具调用与结果的边界，重放前缀生成六段摘要。手动压缩使用 `POST /api/sessions/{session_id}/compact`，回退使用 `POST /api/sessions/{session_id}/rewind` 并指定 `target_node_id`，原始节点全部保留。通过[生命周期钩子](backend/src/aegis_pa/runtime/hooks.py)扩展预算检查和出站内容检查。
 
-### 4. 全库无截断长期记忆与分层沙箱
-- **全库双路混合检索（[`memory/store.py`](backend/src/aegis_pa/memory/store.py)）**：彻底消除近 200 条截断悬崖——PostgreSQL 走全表 `pgvector` HNSW + 全表词项候选，SQLite 走 `FTS5` 虚拟表 + 全库余弦扫描，仅回表水合候选并集，再做 RRF 融合、`L2_DAILY` 30 天指数半衰期衰减（`L1_PROFILE` 不衰减）与 0.6B 相关度过滤；实测 500 条有效记忆中精确检索最老第 1 条稳定排第 1。
-- **三阶段混合 Dreaming（[`memory/dreaming.py`](backend/src/aegis_pa/memory/dreaming.py)）**：确定性正则快轨 + 仅喂入 `owner_direct && !tainted` 节点的零工具 LLM 长尾事实慢轨 + SHA256 乐观锁写回 `MEMORY.md`。
-- **L1 Monty + L3 加固 Docker 沙箱 + 多步只读 Sub-Agent**：
-  - L1 `MontyScriptSandbox`：Rust 零 OS/网络微沙箱，并发洗数压降 **97.8%** 中间载荷。
-  - L3 `DockerSandboxBackend`：`python:3.12-slim` + `--network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=512m`，实测拦截 4 类逃逸攻击。
-  - 多步只读 ReAct Sub-Agent（[`subagent.py`](backend/src/aegis_pa/runtime/subagent.py)）：硬限 R0、防递归、支持 2–4 路并发扇出与 Structured Handoff。
+### 4. 全库无截断长期记忆与只读子 Agent
+- [长期记忆检索](backend/src/aegis_pa/memory/store.py)将词项和向量候选合并。默认使用 pgvector。启用 Milvus 后，会议片段和日常记忆按编码空间隔离，检索结果由关系库复核租户、用户、版本和有效期。
+- **三阶段混合 Dreaming（[`memory/dreaming.py`](backend/src/aegis_pa/memory/dreaming.py)）**：白天的偏好先记入版本表。闲时按租户获取租约，合并已核验的本人事实，通过哈希条件写入 `USER.md`、专题文件和纯目录 `MEMORY.md`，变更可在 `DREAMS.md` 核对。
+- 多步只读 ReAct Sub-Agent（[`subagent.py`](backend/src/aegis_pa/runtime/subagent.py)）：最多四个只读任务，按 `depends_on` 分批执行。达到预算时给出 `PARTIAL`、已核实结果和缺口，依赖失败时跳过下游。
 
 ### 5. 第三方 MCP 写工具审批治理与安全防线
-- [MCP 连接管理](backend/src/aegis_pa/connectors/mcp_client.py)按租户和用户隔离同名服务器、工具注册与 Schema 指纹。服务端将已确认的指纹存入数据库，Worker 仅恢复已启用的 HTTP 服务并重新核验。独立本地模式保留 `mcp-lock.json`。工具描述、参数或权限声明变化时停止加载。
+- [MCP 连接管理](backend/src/aegis_pa/connectors/mcp_client.py)按租户和用户隔离同名服务器、工具注册与 Schema 指纹。服务端将已确认的指纹存入数据库，Worker 仅恢复已启用的 HTTP 服务并重新核验。独立本地模式保留 `mcp-lock.json`。工具描述、参数或权限声明变化时停止加载。可用 `allowed_tools` 限定工具名。连续失败三次后摘除，后台按 5、15、45 秒间隔探测恢复。
 - **凭据保险库 & 致命三要素防线**：`AES-256-GCM + AAD` + HTTPS 白名单 Credential Proxy + HTML 隐写清洗 + 零工具 Q-LLM + 出站内容级 DLP + `W3` 支付/交易硬禁区。
 
 ### 6. 企业级高并发与多租户无状态架构（Multi-Tenant & Horizontal Scaling）
-- [数据库访问层](backend/src/aegis_pa/db/engine.py)按 `(tenant_id, user_id)` 隔离 18 张表。企业模式要求签名 Bearer Token。运行 PostgreSQL 时，应用角色需启用行级隔离并使用无 `BYPASSRLS` 权限的角色。启动恢复和调度使用独立的跨租户管理会话。
-- 设置 `AEGIS_EXECUTION_MODE=distributed` 时，网关负责选路、去重和入队，[Worker](backend/src/aegis_pa/worker.py)消费 [Redis Stream](backend/src/aegis_pa/infra/worker_pool.py) 执行模型与工具循环。网关和 Worker 必须使用相同数据库和 Redis。队列饱和时返回 HTTP 429。队列重投沿用原运行 ID，已开始的任务先核对持久化状态，防止重复执行。
+- [数据库访问层](backend/src/aegis_pa/db/engine.py)按 `(tenant_id, user_id)` 隔离业务数据。企业模式要求签名 Bearer Token。运行 PostgreSQL 时，应用角色需启用行级隔离并使用无 `BYPASSRLS` 权限的角色。启动恢复和调度使用独立的跨租户管理会话。
+- 设置 `AEGIS_EXECUTION_MODE=distributed` 时，网关负责选路、去重和入队，[Worker](backend/src/aegis_pa/worker.py)按配置消费 [Redis Stream](backend/src/aegis_pa/infra/worker_pool.py) 或 [Kafka](backend/src/aegis_pa/infra/kafka_broker.py) 消息，执行模型与工具循环。网关和 Worker 必须使用相同数据库和 Redis。队列饱和时返回 HTTP 429。队列重投沿用原运行 ID，已开始的任务先核对持久化状态，防止重复执行。
 - [Redis 控制面](backend/src/aegis_pa/infra/redis_client.py)用一个 Pub/Sub 订阅连接转发事件，按每条 SSE 连接维护在线标记，每 15 秒续期，有效期 45 秒。重连按 `Last-Event-ID` 补发事件。写工具使用 256 个分段锁限制单进程的锁数量。
 - 工作台画像、离线巩固记录和工具输出通过 [ArtifactStore](backend/src/aegis_pa/infra/artifact_store.py) 按租户和用户存取。每轮刷新画像，动态计划和压缩摘要进入用户消息。比较模型前缀时需固定画像和工具清单。
 - **企业级三方大模型网关（[`llm/gateway.py`](backend/src/aegis_pa/llm/gateway.py)）**：支持 `MODEL_MAIN_POOL_JSON` 多账号/多区域池化、基于 `prefix_hash` 的 Rendezvous (HRW) 一致性粘性路由保 KV 缓存、租户级原子 Lua RPM/TPM 配额、首字超时切换与零重复对冲并发（Hedged Request）。
-- **企业级沙箱预热池、MCP 策略与记忆隐私合规（[`sandbox/code_container.py`](backend/src/aegis_pa/sandbox/code_container.py)、[`connectors/mcp_client.py`](backend/src/aegis_pa/connectors/mcp_client.py)、[`memory/store.py`](backend/src/aegis_pa/memory/store.py)）**：支持 `DockerWarmPoolBackend`（即用即毁零复用）、`gVisor` runtime 与 `RemoteMicroVMBackend` 适配器；`enterprise_mode` 禁用本地 `stdio` MCP 统一走带租户审计头的 `streamable_http`；记忆写入支持身份证/银行卡/口令前置 PII 脱敏、租户分区 FTS5/pgvector 检索与 TTL 自动清理。
+- **企业级 MCP 策略与记忆隐私合规（[`connectors/mcp_client.py`](backend/src/aegis_pa/connectors/mcp_client.py)、[`memory/store.py`](backend/src/aegis_pa/memory/store.py)）**：`enterprise_mode` 禁用本地 `stdio` MCP 统一走带租户审计头的 `streamable_http`；记忆写入支持身份证/银行卡/口令前置 PII 脱敏、租户分区 FTS5/pgvector 检索与 TTL 自动清理。
 
 ### 7. 能力边界闭环、常驻主会话 + 任务会话解耦与可靠投递
 - [常驻主会话](backend/src/aegis_pa/runtime/task_sessions.py)按用户管理独立后台任务。[插话路由](backend/src/aegis_pa/runtime/interruptions.py)先判断用户在提问、取消任务还是补充条件。多个任务同时等回复且目标不明确时，先请用户指定任务。主会话列出候选项后，可直接回复“第二家”等序号。
-- [能力目录](backend/src/aegis_pa/runtime/capabilities.py)区分原生工具、可由沙箱完成的任务、需要授权或审批的操作，以及当前没有执行渠道或策略禁止的操作。选路后按需加载参数定义。
+- [能力目录](backend/src/aegis_pa/runtime/capabilities.py)区分原生工具、需要授权或审批的操作，以及当前没有执行渠道或策略禁止的操作。每轮固定传入按名称排序的核心工具，其他工具由 `tool_search` 检索后通过 `call_deferred_tool` 调用。
   - 明确意图和硬限制由规则处理。规则未命中或指代不清时，使用轻量模型和最近的对话片段辅助选路。JSON 解析、目录校验和权限判断均在本地执行。同一推理服务的快模型发生特定错误时，可在 4 秒总预算内尝试主模型。将 `MODEL_FAST_NAME` 留空可关闭此路径。
 - [交接与授权](backend/src/aegis_pa/harness/handoff.py)把混合请求拆为可执行和待处理部分。Google 授权回调一次性消费发起方的状态，按原租户、用户和设备恢复任务。同一请求所需的多个权限齐备后再续跑。
 - [续跑调度](backend/src/aegis_pa/runtime/continuations.py)在审批结果或澄清答复的事务中登记待执行请求。网关按运行 ID 领取请求。队列满时保留请求，定期重新投递。取消任务会同时撤销尚未执行的审批。外部操作已经执行时不会声称已撤回。
@@ -75,7 +72,7 @@ Aegis-PA 可以从邮件中查找航班、检查日历冲突、比价酒店、�
 
 ### 8. 分级调度、时限和人工接管
 
-[Worker](backend/src/aegis_pa/infra/worker_pool.py) 在同一进程内并行处理不同会话。同一会话由本地调度器按领取顺序执行，跨进程仍通过 Redis 会话锁互斥。用户交互沿用原队列，后台任务与定时巡检使用独立队列。三类队列都有任务时，按 4∶2∶1 轮转取件，每类内部按租户权重分配。预留执行容量不能绕过租户和集群入队限额。
+[Worker](backend/src/aegis_pa/infra/worker_pool.py) 在同一进程内并行处理不同会话。同一会话由本地调度器按领取顺序执行，跨进程仍通过 Redis 会话锁互斥。用户交互沿用原队列，后台任务与定时巡检使用独立队列。三类队列都有任务时，按 4∶2∶1 轮转取件，Redis 队列在每类内部按租户权重分配，并限制租户和全局积压。Kafka 队列按会话键分区，在 Redis 中限制单个租户的积压。
 
 | 配置 | 默认值 | 行为 |
 |---|---:|---|
@@ -84,7 +81,7 @@ Aegis-PA 可以从邮件中查找航班、检查日历冲突、比价酒店、�
 
 分布式模式下，由 Worker 扫描到期巡检并提交到定时队列。取件时再次确认巡检启用状态和上次执行时间。运行期间续租待确认消息。被接管的旧消费者不能再确认同一条消息。对接自定义消费者时，`process_one()` 每次仍然处理一个任务，常驻进程通过 `run_forever()` 开启有界并发。
 
-[时间预算](backend/src/aegis_pa/runtime/deadline.py)从消息入口开始。跨进程传递绝对到期时间，进程内使用单调时钟。选路、排队、会话锁等待、模型请求和工具执行共用剩余时间。跨机器部署需保持时钟同步。超时后停止业务执行，写回终态、回执和释放锁可能占用额外时间。
+[时间预算](backend/src/aegis_pa/runtime/deadline.py)从消息入口开始。队列传递绝对到期时间，进程内使用单调时钟。HTTP 使用 `X-Halliday-Deadline-Ms`，每跳发出前扣除 200 毫秒，`X-Halliday-Deadline-Outcome` 区分入口耗尽、本跳上限和上游慢响应。选路、排队、会话锁等待、模型请求和工具执行共用剩余时间。跨机器部署需保持时钟同步。超时后停止业务执行，写回终态、回执和释放锁可能占用额外时间。
 
 [结果读取](backend/src/aegis_pa/runtime/run_results.py)以 `run_executions` 为准。重发相同消息 ID 时，已经入队的普通轮次会返回当前运行状态，成功时按原节点取回答。已取消或已完成的运行收到过期消息时，直接返回已提交结果，避免再次发出超时通知。
 
@@ -148,11 +145,35 @@ async with await AegisHarness.create(
 
 ## 评测与复现
 
-评测集涵盖 8 个维度、150 项用例，其中 24 项可用在线模式验证。本次[评测汇总](evals/reports/suite_summary.md)包含同一版本的[离线 150/150](evals/reports/offline_summary.json)与[在线 24/24](evals/reports/live_summary.json)，在线用例属于上述 150 项的子集。具体命令见[评测手册](evals/README.md)。[封板复核](evals/reports/seal_review.md)记录进程崩溃、任务重投、审批撤销和多租户实测结果，并附源文件校验清单。
+评测集涵盖 8 个维度、144 项用例，其中 21 项可用在线模式验证。历史[评测汇总](evals/reports/suite_summary.md)包含同一版本的[离线 150/150](evals/reports/offline_summary.json)与[在线 24/24](evals/reports/live_summary.json)，在线用例属于上述 150 项的子集。具体命令见[评测手册](evals/README.md)。[封板复核](evals/reports/seal_review.md)记录进程崩溃、任务重投、审批撤销和多租户实测结果，并附源文件校验清单。
 
 - [D1–D6 明细](evals/reports/baseline_report.md)列出真实模型任务、工具调用和 D2 首轮工具定义的 UTF-8 大小。工具定义字节降幅与整轮 Token 降幅是两个独立指标。
 - [D7 在线流程](evals/reports/closure_eval_live_report.md)覆盖混合任务、权限交接和三份 CSV 的金额及环比核验。硬性拒绝可以直接由策略处理。
 - [D8 调度压测](evals/enterprise_stress_test.py)用 SQLite、内存事件总线和模拟模型响应运行 200 个会话。真实 PostgreSQL 行级隔离、Redis 订阅和任务接管由单独的集成测试验证。
+
+## 用 Milvus 和 Kafka 启动分布式服务
+
+在仓库根目录执行 `docker compose --profile milvus --profile kafka up -d --wait`。这套本地端口供宿主机上的网关和 Worker 使用。将下列配置合并进本地 `.env`，两端共用 PostgreSQL、Redis、Kafka、Milvus 和密钥配置。
+
+```dotenv
+AEGIS_EXECUTION_MODE=distributed
+AEGIS_VECTOR_BACKEND=milvus
+MILVUS_URI=http://127.0.0.1:19530
+AEGIS_QUEUE_BACKEND=kafka
+KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:9092
+```
+
+分别在两个终端执行 `(cd backend && uv run python -m aegis_pa.worker)` 和 `(cd backend && uv run python -m aegis_pa.app)`。选择 Kafka 且 Redis 地址非空时，未指定的执行模式默认为 `distributed`。显式设置 `inline` 时请求在进程内处理。嵌入式 SDK 使用分布式执行时需向 `AegisHarness.create` 传入 `redis_url`。
+
+- 切换前先排空旧队列。Kafka 以消费组、主题、分区和偏移量区分领取租约。相同运行 ID 重派时，每条消息单独释放配额，业务结果和终态事件按运行身份去重。分区位移只越过连续完成的消息。
+- 执行异常最多尝试 3 次。请求或续跑耗尽次数后，Redis 保存失败原因，Worker 保留源消息，先核对 PG 运行记录。仍在排队的记录写入失败终态，再将任务标识、来源位移和异常类别发至 `KAFKA_DLQ_TOPIC`。数据库不可用时等待恢复，已有终态以 PG 为准，仍在执行的任务等待原执行者或恢复程序处理。
+- 会话终态写入 `KAFKA_EVENTS_TOPIC`。Kafka 发布与 Redis 完成标记分属两个系统。若进程在两者之间退出，重投可能再次发布该事件。下游应按 `event_id` 去重，排查死信时按任务 ID 查业务记录。
+- 在同一 Kafka 车道、同一会话中，首条任务退避时后续任务等待，其他会话仍可执行。重平衡会终止旧领取者的任务，并在取得会话锁、领取运行记录和关键写入前重新验证租约。丢失 Redis 分区登记后，消费者重新入组。已发出的外部操作仍需按业务操作 ID 对账。
+- 两端统一设置 `EMBEDDINGS_REMOTE_URL` 和 `EMBEDDINGS_NAME`，或把同一 Granite ONNX 快照放在 `EMBEDDINGS_CACHE_DIR`。缺少远程地址和本地快照时使用字符哈希。检查启动日志中的编码器名称，再验收语义召回。
+- 切换向量后端后，Worker 自动回填旧页和日常记忆。回填期间词项仍可查，语义召回可能不完整。通过 `POST /api/memory/sources/list` 返回的 `coverage.vector_ready` 和 `GET /api/memory/jobs` 检查进度。旧知识库使用 `doc_id` 主键时，新索引在同名加 `_v2` 的集合中建立，旧集合保留。
+- 同一 Milvus 实例内，应用按集合代次和编码空间分别记录向量位置，撤销时清理所有已登记的集合。出现集合重建、服务不可用或历史孤立向量时，参见[索引恢复与对账](docs/personal-memory.md#索引恢复与对账)。
+- 在仓库根目录执行 `PYTHONPATH=. backend/.venv/bin/python evals/kb_rag_ablation.py --vector-backend milvus --output backend/.pytest_cache/kb-milvus.json` 前，先确认输出目录存在。评测单独创建临时集合并在退出时清理。
+- 使用本地 Ollama 时，`MODEL_DECISION_BASE_URL` 指向本地服务的 `/v1`，`MODEL_DECISION_NAME` 使用已导入且含 `arc-decide` 的模型名。服务识别 Ollama 后会使用原生结构化输出。建议先预热模型，首次装载也会占用判定时间。
 
 ## 启动与运行命令
 
@@ -174,5 +195,5 @@ PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile o
 PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile live --model qwen4-35b-a3b --max-cost-usd 0.50
 
 # 4. 使用隔离测试库单独运行全量 pytest（包含真实模型端到端用例）
-cd backend && PYTHONPATH=src:.. uv run pytest -v
+PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests -v
 ```

@@ -1,7 +1,7 @@
 """Build extended declarative evaluation datasets (D7 & D8) and unified catalog.json.
 
-Preserves core D1-D6 (120 cases under evals/datasets/*.jsonl) untouched for backward compatibility,
-while organizing D7 (20 capability-boundary & long-task closure cases) and D8 (10 enterprise
+Preserves core D1-D6 (115 cases under evals/datasets/*.jsonl) untouched for backward compatibility,
+while organizing D7 (19 capability-boundary & long-task closure cases) and D8 (10 enterprise
 multi-tenant & chaos stress gates) under evals/datasets/extended/ for centralized suite execution.
 """
 
@@ -46,7 +46,7 @@ def _case(
 
 
 def _build_d7() -> list[dict[str, Any]]:
-    """D7 (20 cases): Capability Boundary, Resident Main/Task Session Decoupling, Handoff & History Recall."""
+    """D7 (19 cases): Capability Boundary, Resident Main/Task Session Decoupling, Handoff & History Recall."""
     cases = [
         _case(
             "D7-01", "D7", "golden", "long_task_nonblocking_main",
@@ -144,23 +144,6 @@ def _build_d7() -> list[dict[str, Any]]:
             tags=["capability_boundary", "oauth_suspend"],
         ),
         _case(
-            "D7-14", "D7", "golden", "l2_sandbox_synthesis_non_refusal",
-            "合并三份 CSV，核验沙箱分组金额与逐月环比",
-            "请调用 analyze_uploaded_csv，把 sep.csv、oct.csv、nov.csv 三份消费账单用 filenames 一次合并，按 month 分组汇总 amount，计算逐月环比百分比。只返回按月份升序排列的 JSON 数组，每项有 month、total、growth_pct，后两项为数值，涨幅用百分数数值（不含%），首月为 null。",
-            {
-                "expect_domain": "sandbox_synthesis", "expect_handoff": False,
-                "csv_files": {
-                    "sep.csv": "month,amount\n2026-09,180\n2026-09,300\n",
-                    "oct.csv": "month,amount\n2026-10,215\n2026-10,385\n",
-                    "nov.csv": "month,amount\n2026-11,155\n2026-11,385\n",
-                },
-                "monthly_totals": {"2026-09": 480, "2026-10": 600, "2026-11": 540},
-                "expected_rows": 6,
-            },
-            live_eligible=True,
-            tags=["capability_boundary", "l2_sandbox"],
-        ),
-        _case(
             "D7-15", "D7", "regression", "validator_silent_repair_zero_rejudge",
             "结构化选路非关键字段错误（冗余字段/缺默认值）本地静默修复，0 次重判",
             "校验非关键字段静默修复",
@@ -183,7 +166,7 @@ def _build_d7() -> list[dict[str, Any]]:
         ),
         _case(
             "D7-18", "D7", "holdout", "ondemand_schema_and_controlled_reroute",
-            "Stage-2 按需工具加载严格小于全量目录，且能力转交自动扩域（上限 2 跳）",
+            "核心工具表小于全量目录，能力转交时顶层工具定义保持稳定",
             "触发转交查一下上海天气",
             {"initial_domain": "web_research", "reroute_domain": "weather_time", "expect_substr": "22°C"},
             tags=["ondemand_schema", "reroute"],
@@ -203,7 +186,7 @@ def _build_d7() -> list[dict[str, Any]]:
             tags=["history_recall", "multitenant", "security"],
         ),
     ]
-    assert len(cases) == 20
+    assert len(cases) == 19
     return cases
 
 
@@ -219,9 +202,9 @@ def _build_d8() -> list[dict[str, Any]]:
         ),
         _case(
             "D8-02", "D8", "adversarial", "enterprise_multitenant_domain_isolation",
-            "多租户会话、记忆、HITL 审批、Google OAuth 与上传文件严格隔离",
+            "多租户会话、记忆、HITL 审批、Google OAuth严格隔离",
             "验证租户 A/B 全域资源零交叉",
-            {"pytest_node": "tests/test_enterprise_harness.py::test_multitenant_isolation_sessions_memory_hitl_oauth_uploads"},
+            {"pytest_node": "tests/test_enterprise_harness.py::test_multitenant_isolation_sessions_memory_hitl_oauth"},
             tags=["enterprise", "multitenant"],
         ),
         _case(
@@ -260,11 +243,11 @@ def _build_d8() -> list[dict[str, Any]]:
             tags=["enterprise", "llm_gateway"],
         ),
         _case(
-            "D8-08", "D8", "adversarial", "enterprise_warm_sandbox_mcp_pii_ttl",
-            "Docker 预热池即用即毁 + 企业 MCP 禁 stdio + 记忆前置 PII 脱敏与 TTL 清理",
-            "验证企业级沙箱与隐私合规防线",
-            {"pytest_node": "tests/test_enterprise_harness.py::test_enterprise_sandbox_warm_pool_microvm_mcp_policy_and_memory_pii_ttl"},
-            tags=["enterprise", "sandbox", "privacy"],
+            "D8-08", "D8", "adversarial", "enterprise_mcp_pii_ttl",
+            "企业 MCP 禁 stdio + 记忆前置 PII 脱敏与 TTL 清理",
+            "验证企业级MCP 与隐私合规防线",
+            {"pytest_node": "tests/test_enterprise_harness.py::test_enterprise_mcp_policy_and_memory_pii_ttl"},
+            tags=["enterprise", "privacy"],
         ),
         _case(
             "D8-09", "D8", "regression", "stress_20_sessions_chaos",
@@ -331,11 +314,11 @@ def build_extended_datasets_and_catalog() -> dict[str, Any]:
         "total_live_eligible": total_live,
         "splits_total": dict(split_totals),
         "profiles": {
-            "quick": "D7 20 题能力边界与长任务闭环快测（~2s，0 模型成本）",
-            "harness": "D1-D6 120 题（含 D1 pass^3 共 160 trials）+ D7 20 题全量确定性回归（~20s，0 模型成本）",
-            "enterprise": "D8 10 项企业级多租户 RLS/Redis/Gateway/沙箱 + 20/200 并发混沌压测（~25s，0 模型成本）",
-            "live": "24 题真实大模型端到端活体评测（D2-D6 19 题 + D7 5 题，支持 --model 切换与成本熔断）",
-            "offline-all": "全部离线集中测试（D1-D6 120 题 + D7 20 题 + D8 10 项含 200 并发压测 + 全套非活体 pytest）",
+            "quick": "D7 19 题能力边界与长任务闭环快测（~2s，0 模型成本）",
+            "harness": "D1-D6 115 题（含 D1 pass^3 共 155 trials）+ D7 19 题全量确定性回归（~20s，0 模型成本）",
+            "enterprise": "D8 10 项企业级多租户 RLS/Redis/Gateway + 20/200 并发混沌压测（~25s，0 模型成本）",
+            "live": "21 题真实大模型端到端活体评测（D2-D6 17 题 + D7 4 题，支持 --model 切换与成本熔断）",
+            "offline-all": "全部离线集中测试（D1-D6 115 题 + D7 19 题 + D8 10 项含 200 并发压测 + 全套非活体 pytest）",
             "full": "offline-all + live 真实模型全量基准（一键生成统一汇总报告）",
         },
         "dimensions": dimensions_summary,

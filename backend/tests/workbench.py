@@ -8,9 +8,10 @@ from aegis_pa.app import create_app
 from aegis_pa.config import Settings
 
 
-def workbench(tmp_path: Path, redis_url: str = ""):
+def workbench(tmp_path: Path, redis_url: str = "", *, vector_backend: str | None = None):
     cfg = Settings(
         _env_file=None,
+        **({"AEGIS_VECTOR_BACKEND": vector_backend} if vector_backend else {}),
         DATABASE_URL=f"sqlite+aiosqlite:///{tmp_path / 'app.db'}",
         REDIS_URL=redis_url,
         AEGIS_EXECUTION_MODE="distributed" if redis_url else "inline",
@@ -21,7 +22,6 @@ def workbench(tmp_path: Path, redis_url: str = ""):
         AEGIS_ENABLE_LOCAL_MAIL_CAL_SANDBOX=True,
         HARNESS_MAX_TOKENS_PER_RUN=0,
         MODEL_DECISION_ENABLED=False,
-        AEGIS_L3_WARM_POOL_SIZE=0,
     )
     cfg.workspace_dir = tmp_path
     cfg.mcp_lock_path = tmp_path / "mcp-lock.json"

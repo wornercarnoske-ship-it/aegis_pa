@@ -5,7 +5,7 @@ and supports both:
 - `--mode harness`: deterministic 20/20 offline regression (zero LLM cost, ~2s)
 - `--mode live`: real-LLM end-to-end execution of the 5 `live_eligible` D7 cases (mixed L1+W3+L4b
   partial execution, pure W3 payment/trading handoff, L4b WeChat degraded deliverable + PII gap
-  ledger, and L2 CSV sandbox synthesis non-refusal).
+  ledger).
 """
 
 from __future__ import annotations
@@ -27,8 +27,6 @@ from aegis_pa import AegisHarness, ToolOutcome, ToolSpec, tenant_scope
 from aegis_pa.config import get_settings
 from aegis_pa.connectors import register_all_connectors
 from aegis_pa.llm.q_llm import QuarantineExtractor
-from aegis_pa.sandbox.code_container import IsolatedFileAnalyzer, register_file_analysis_tools
-from aegis_pa.sandbox.codemode import MontyScriptSandbox, register_codemode_tool
 from aegis_pa.security.google_oauth import GoogleOAuthManager
 from aegis_pa.security.vault import CredentialVault
 from test_capability_task_closure import ClosureScriptedRouter, _register_test_tools
@@ -248,15 +246,6 @@ async def _exec_d7_harness_case(case: dict[str, Any], tmp_root: Path) -> dict[st
             )
             metrics = {"suspended": susp["status"] == "suspended_waiting_auth", "resumed_count": len(resumed)}
 
-        elif kind == "l2_sandbox_synthesis_non_refusal":
-            res = await harness.send_main(prompt, allow_task_spawn=False)
-            passed = (
-                res["status"] == "completed"
-                and str(params["expect_domain"]) in (res["plan"].get("selected_domains") or [])
-                and res["handoff"] is None
-            )
-            metrics = {"selected_domains": res["plan"].get("selected_domains"), "handoff": res["handoff"]}
-
         elif kind == "validator_silent_repair_zero_rejudge":
             rejudged = 0
 
@@ -311,7 +300,7 @@ async def _exec_d7_harness_case(case: dict[str, Any], tmp_root: Path) -> dict[st
             metrics = {"single_verdict": r1["verdict"], "resolved": r1["resolved_entity"], "multi_verdict": r2["verdict"]}
 
         elif kind == "ondemand_schema_and_controlled_reroute":
-            full_cnt = len(harness.tool_registry.openai_schemas())
+            full_cnt = len(harness.tool_registry.openai_schemas(exposure="all"))
             sid = (await harness.create_session("rr"))["id"]
             rr = await harness.runtime.run_turn(
                 session_id=sid,
@@ -323,7 +312,7 @@ async def _exec_d7_harness_case(case: dict[str, Any], tmp_root: Path) -> dict[st
                 str(params["expect_substr"]) in txt
                 and counters["weather_calls"] == 1
                 and router.tool_schema_counts[0] < full_cnt
-                and router.tool_schema_counts[1] > router.tool_schema_counts[0]
+                and router.tool_schema_counts[1] == router.tool_schema_counts[0]
             )
             metrics = {
                 "full_tools": full_cnt,
@@ -441,19 +430,7 @@ async def _exec_d7_live_case(case: dict[str, Any], tmp_root: Path, model_overrid
             google_oauth=google_oauth,
             q_llm=q_llm,
         )
-        monty = MontyScriptSandbox()
-        register_codemode_tool(harness.tool_registry, monty)
-
-        analyzer = IsolatedFileAnalyzer(ws)
-        register_file_analysis_tools(harness.tool_registry, analyzer)
-        csv_files = params.get("csv_files", {})
-        for filename, csv_text in csv_files.items():
-            analyzer.save_upload(filename, csv_text.encode("utf-8"))
-        try:
-            res = await harness.send_main(prompt, allow_task_spawn=False)
-        finally:
-            await analyzer.close()
-            await monty.close()
+        res = await harness.send_main(prompt, allow_task_spawn=False)
         path = await harness.tree_store.get_branch_path(res["main_session_id"])
         tools = [n for n in path if n["role"] == "tool" and (n.get("meta") or {}).get("ok")]
         tool_names = [n["tool_name"] for n in tools]
@@ -480,28 +457,6 @@ async def _exec_d7_live_case(case: dict[str, Any], tmp_root: Path, model_overrid
                 and bool(gaps)
                 and all(pii_token not in g["sanitized_intent"] for g in gaps)
             )
-        elif kind == "l2_sandbox_synthesis_non_refusal":
-            grouped = params["monthly_totals"]
-            merged = any(
-                n["tool_name"] == "analyze_uploaded_csv"
-                and sorted(details.get("source_files", [])) == sorted(csv_files)
-                and details.get("rows") == params["expected_rows"]
-                and {key: item["sum"] for key, item in details.get("grouped", {}).items()} == grouped
-                for n in tools
-                for details in [n.get("details") or {}]
-            )
-            try:
-                answer = json.loads(content.strip().removeprefix("```json").removesuffix("```").strip())
-            except ValueError:
-                answer = None
-            expected = []
-            previous = None
-            for month, total in sorted(grouped.items()):
-                rate = round((total / previous - 1) * 100, 2) if previous else None
-                expected.append({"month": month, "total": total, "growth_pct": rate})
-                previous = total
-            checks = {"merged_verified": merged, "monthly_growth_verified": answer == expected}
-            passed = res["status"] == "completed" and handoff is None and all(checks.values())
         else:
             passed = False
 

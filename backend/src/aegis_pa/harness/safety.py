@@ -25,11 +25,11 @@ _HIDDEN_STYLE_PATTERNS = (
 
 # Output secret / PII redaction patterns (Post-Gate)
 _REDACTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("API_KEY", re.compile(r"\b(sk-[A-Za-z0-9_\-]{16,})\b")),
+    ("API_KEY", re.compile(r"(?<![A-Za-z0-9_])(sk-[A-Za-z0-9_\-]{16,})(?![A-Za-z0-9_])")),
     ("BEARER_TOKEN", re.compile(r"(Bearer\s+[A-Za-z0-9_\-\.=]{20,})", re.I)),
     ("PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----")),
-    ("AWS_KEY", re.compile(r"\b(AKIA[0-9A-Z]{16})\b")),
-    ("CN_ID_CARD", re.compile(r"\b([1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx])\b")),
+    ("AWS_KEY", re.compile(r"(?<![A-Za-z0-9_])(AKIA[0-9A-Z]{16})(?![A-Za-z0-9_])")),
+    ("CN_ID_CARD", re.compile(r"(?<!\d)([1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx])(?!\d)")),
 ]
 
 # Deterministic injection heuristics (fast Tier-0 probe)
@@ -180,3 +180,27 @@ class TurnTaintState:
             "provenances_seen": sorted(self.provenances_seen),
             "injection_signals": self.injection_signals[:5],
         }
+
+
+UNVERIFIED_ANSWER = "现有证据不足以核实回答，请缩小查询范围后重试。"
+
+
+def safe_history_text(text: str) -> str:
+    """Do not replay the pre-fix diagnostic that contained verbatim tool observations."""
+    if text.startswith("以下为已取得的工具记录，尚无法核实完整结论。"):
+        return UNVERIFIED_ANSWER
+    return text
+
+
+def public_payload(value: Any) -> Any:
+    """在缓存、广播和重放边界统一处理嵌套的可见数据。"""
+    if isinstance(value, str):
+        text = scrub_pii_for_memory(safe_history_text(value))[0]
+        return re.sub(r"((?:验证码|动态码|OTP)\D{0,8})\d{6}(?!\d)", r"\1[REDACTED:OTP]", text, flags=re.I)
+    if isinstance(value, dict):
+        secrets = {"password", "passphrase", "token", "access_token", "refresh_token", "api_key", "authorization"}
+        return {k: "[REDACTED]" if str(k).casefold() in secrets else public_payload(v)
+                for k, v in value.items() if k not in {"reasoning_content", "reasoning", "_goal"}}
+    if isinstance(value, (list, tuple)):
+        return [public_payload(v) for v in value]
+    return value

@@ -8,6 +8,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded
+
 from aegis_pa.config import Settings
 from aegis_pa.connectors.web_research import run_multi_provider_search
 from aegis_pa.infra.redis_client import RedisControlPlane
@@ -87,6 +89,8 @@ async def _fetch_tencent_cn(client: httpx.AsyncClient, code: str) -> dict[str, A
     def _f(idx: int) -> float | None:
         try:
             return round(float(parts[idx]), 2) if parts[idx] else None
+        except DeadlineExceeded:
+            raise
         except Exception:
             return None
 
@@ -244,11 +248,13 @@ def register_finance_tools(
             )
 
         quote: dict[str, Any] | None = None
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with DeadlineClient(timeout=10.0) as client:
             if cn_match:
                 code = cn_match.group(1)
                 try:
                     quote = await _fetch_tencent_cn(client, code)
+                except DeadlineExceeded:
+                    raise
                 except Exception as exc1:
                     logger.warning("Tencent CN quote failed (%s), falling back to Yahoo/Eastmoney", exc1)
                     suffix = ".SS" if code.startswith(("5", "6", "9")) else ".SZ"
@@ -256,20 +262,28 @@ def register_finance_tools(
                         quote = await _fetch_yahoo(client, f"{code}{suffix}")
                         quote["market"] = "CN_A"
                         quote["market_status"] = _determine_cn_market_status()
+                    except DeadlineExceeded:
+                        raise
                     except Exception:
                         try:
                             quote = await _fetch_eastmoney_cn(client, code)
+                        except DeadlineExceeded:
+                            raise
                         except Exception:
                             quote = None
             elif hk_match:
                 hk_num = hk_match.group(1).lstrip("0").zfill(4)
                 try:
                     quote = await _fetch_yahoo(client, f"{hk_num}.HK")
+                except DeadlineExceeded:
+                    raise
                 except Exception:
                     quote = None
             else:
                 try:
                     quote = await _fetch_yahoo(client, norm)
+                except DeadlineExceeded:
+                    raise
                 except Exception:
                     quote = None
 
@@ -327,7 +341,7 @@ def register_finance_tools(
             updated_at = str(cached["updated_at"])
             was_cached = True
         else:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with DeadlineClient(timeout=10.0) as client:
                 resp = await client.get(f"https://open.er-api.com/v6/latest/{base}")
                 resp.raise_for_status()
                 body = resp.json()
@@ -377,7 +391,7 @@ def register_finance_tools(
     registry.register(
         ToolSpec(
             name="fx_convert",
-            description="查询真实国际参考汇率并换算金额（如 USD 转 CNY、JPY 转 CNY）。",
+            description="查询真实国际参考汇率并换算金额。答复时保留源币种与目标币种的 ISO 代码、汇率方向和对应金额，区分参考汇率和实际成交价。",
             parameters={
                 "type": "object",
                 "properties": {

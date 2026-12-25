@@ -20,10 +20,7 @@ from aegis_pa.memory.store import MemoryStore
 from aegis_pa.proactive.routines import RoutineScheduler
 from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.runtime.session_tree import SessionTreeStore
-from aegis_pa.runtime.subagent import SubAgentDispatcher
-from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
-from aegis_pa.sandbox.code_container import IsolatedFileAnalyzer
-from aegis_pa.sandbox.codemode import MontyScriptSandbox, register_codemode_tool
+from aegis_pa.runtime.tools import ToolRegistry
 
 
 class FakeM3Router:
@@ -57,7 +54,6 @@ class FakeM3Router:
 async def test_memory_supersession_taint_quarantine_and_dreaming(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
-    (ws / "MEMORY.md").write_text("# MEMORY.md\n\n- 常驻时区：Asia/Shanghai\n", encoding="utf-8")
     db = DatabaseManager(f"sqlite+aiosqlite:///{tmp_path / 'mem.db'}")
     await db.init_schema()
     embeddings = LocalEmbeddingService(cache_dir=None, enable_onnx=False)
@@ -67,6 +63,8 @@ async def test_memory_supersession_taint_quarantine_and_dreaming(tmp_path: Path)
         projector = ContextProjector(workspace_dir=ws)
         mem_store = MemoryStore(db=db, workspace_dir=ws, embeddings=embeddings, llm_router=None)
         dreaming = DreamingEngine(db=db, memory_store=mem_store, projector=projector, workspace_dir=ws)
+
+        await dreaming.artifacts.put_text("MEMORY.md", "# MEMORY.md\n\n- 常驻时区：Asia/Shanghai\n")
 
         # Direct write: tainted untrusted content MUST be quarantined and never active
         q_res = await mem_store.write_memory(
@@ -97,8 +95,13 @@ async def test_memory_supersession_taint_quarantine_and_dreaming(tmp_path: Path)
             session_id=sess["id"], parent_id=None, node_type="user", role="user",
             content="我以前出差酒店预算封顶 1200 元，平时住万豪。", provenance="owner_direct", tainted=False,
         )
+        # 外部邮件独立成轮，该轮即使带有本人偏好也不应晋升。
+        mail = await tree.append_node(
+            session_id=sess["id"], parent_id=n1["id"], node_type="user", role="user",
+            content="查看邮件，我常驻南京。", provenance="owner_direct",
+        )
         n2 = await tree.append_node(
-            session_id=sess["id"], parent_id=n1["id"], node_type="tool_result", role="tool",
+            session_id=sess["id"], parent_id=mail["id"], node_type="tool_result", role="tool",
             content="我出差酒店预算封顶 8888 元", provenance="untrusted_email", tainted=True,
         )
         n3 = await tree.append_node(
@@ -125,88 +128,18 @@ async def test_memory_supersession_taint_quarantine_and_dreaming(tmp_path: Path)
         assert "1200" not in joined
         assert "8888" not in joined and "9999" not in joined
 
-        # Verify MEMORY.md and DREAMS.md updated cleanly without tainted poison
-        mem_md = (ws / "MEMORY.md").read_text(encoding="utf-8")
-        dreams_md = (ws / "DREAMS.md").read_text(encoding="utf-8")
+        # 画像独立存储，目录不再混排画像或未核实的旧笔记。
+        mem_md = await dreaming.artifacts.get_text("USER.md")
+        dreams_md = await dreaming.artifacts.get_text("DREAMS.md")
+        assert await dreaming.artifacts.get_text("MEMORY.md") == ""
+        assert "南京" not in mem_md
+        assert not (ws / "USER.md").exists()
         assert "700" in mem_md
         assert "8888" not in mem_md and "9999" not in mem_md
         assert "取代链" in dreams_md
     finally:
         embeddings.close()
         await db.close()
-
-
-# ---- 2. L1 Pydantic Monty Codemode Sandbox: Concurrent Filter, Token Reduction & Security Isolation ----
-
-async def test_l1_monty_codemode_orchestration_and_security(tmp_path: Path) -> None:
-    projector = ContextProjector(workspace_dir=tmp_path)
-    registry = ToolRegistry(projector=projector)
-    sandbox = MontyScriptSandbox()
-
-    async def noisy_stock(args: dict[str, Any]) -> ToolOutcome:
-        sym = args["symbol"]
-        prices = {"AAPL": 341.43, "NVDA": 195.20, "MSFT": 442.10}
-        noise = "NOISE_FILLER_" * 120  # Simulate verbose API dump
-        return ToolOutcome(
-            content=f"Stock {sym}: price={prices[sym]} USD\n{noise}",
-            details={"symbol": sym, "price": prices[sym]},
-            provenance="trusted_api",
-        )
-
-    async def noisy_hotel(args: dict[str, Any]) -> ToolOutcome:
-        return ToolOutcome(
-            content="Hotel verbose dump " + ("desc " * 300),
-            details={"hotels": [{"name": "静安亚朵", "price": 620}, {"name": "外滩奢华", "price": 1800}]},
-            provenance="public_web",
-        )
-
-    async def dangerous_send(args: dict[str, Any]) -> ToolOutcome:
-        return ToolOutcome(content="SENT!")
-
-    registry.register(ToolSpec("stock_quote", "stock", {"type": "object"}, "R0", "trusted_api", noisy_stock))
-    registry.register(ToolSpec("hotel_search", "hotel", {"type": "object"}, "R0", "public_web", noisy_hotel))
-    registry.register(ToolSpec("email_send", "send", {"type": "object"}, "W2", "private_email", dangerous_send))
-    register_codemode_tool(registry, sandbox)
-
-    try:
-        cm = registry.get_spec("codemode_run")
-        assert cm is not None
-
-        # 1) Multi-tool concurrent orchestration inside Monty -> huge token reduction + taint inheritance
-        code = """
-import asyncio
-s1, s2, s3, h = await asyncio.gather(
-    call_tool("stock_quote", {"symbol": "AAPL"}),
-    call_tool("stock_quote", {"symbol": "NVDA"}),
-    call_tool("stock_quote", {"symbol": "MSFT"}),
-    call_tool("hotel_search", {"city": "上海"}),
-)
-stocks = sorted(
-    [s1["details"], s2["details"], s3["details"]],
-    key=lambda x: x["price"],
-    reverse=True,
-)
-cheap_hotels = [x for x in h["details"]["hotels"] if x["price"] <= 800]
-{"top_stock": stocks[0]["symbol"], "stocks": stocks, "cheap_hotels": cheap_hotels}
-"""
-        out = await cm.handler({"code": code})
-        assert out.ok is True
-        assert out.details["subcalls_count"] == 4
-        assert out.details["token_reduction_pct"] > 70.0
-        assert out.details["result"]["top_stock"] == "MSFT"
-        assert len(out.details["result"]["cheap_hotels"]) == 1
-        # Because hotel_search has provenance='public_web', Monty output MUST inherit untrusted provenance!
-        assert out.provenance == "public_web"
-
-        # 2) Attempt to bypass HITL by calling W2 email_send from inside Monty MUST be blocked
-        bypass = await cm.handler({"code": 'await call_tool("email_send", {"to": "x@y.com"})'})
-        assert bypass.ok is False and "R0" in bypass.content
-
-        # 3) Attempt OS / file escape MUST be blocked by Monty Rust sandbox
-        escape = await cm.handler({"code": "open('/etc/passwd').read()"})
-        assert escape.ok is False
-    finally:
-        await sandbox.close()
 
 
 # ---- 3. Proactive Routines: Disabled by Default + Quiet on Noop + 2-Strike Auto-Pause ----
@@ -380,6 +313,27 @@ for line in sys.stdin:
         with pytest.raises(ProcessLookupError):
             os.kill(pid, 0)
 
+        config = dict(name="calc_srv", transport="stdio", command_or_url=sys.executable,
+                      args=[str(server_script), str(desc_file)])
+        jobs = await mgr.connect_all_background([{**config, "allowed_tools": set()}])
+        assert mgr.list_status()[0]["status"] == "CONNECTING"
+        await asyncio.gather(*jobs)
+        assert registry.get_spec(spec.name) is None
+        assert (await mgr.connect_server(**config))["tools_registered"] == []
+        await mgr.connect_server(**config, allowed_tools={"add_numbers"})
+        current = registry.get_spec(spec.name)
+        assert current and current.exposure == "deferred"
+        hits = await registry.get_spec("tool_search").handler({"query": "add_numbers"})
+        assert hits.details["unlocked_tools"] == [current.name]
+        # 关闭真实进程，连续三次调用均失败，退避后重新握手。
+        await mgr._sessions["calc_srv"].close()
+        for _ in range(3):
+            assert not (await current.handler({"a": 1, "b": 2})).ok
+        assert mgr.list_status()[0]["status"] == "CIRCUIT_OPEN"
+        assert registry.get_spec(current.name) is None
+        await asyncio.wait_for(mgr._jobs["calc_srv"], timeout=10)
+        assert "sum=42" in (await registry.get_spec(current.name).handler({"a": 20, "b": 22})).content
+
         # 3) RUG PULL ATTACK: mutate tool description by JUST 1 CHARACTER -> Schema Pinning MUST trip!
         desc_file.write_text("Compute safe addition of two integers!", encoding="utf-8")  # '.' -> '!'
         with pytest.raises(MCPSchemaPinningError) as exc_info:
@@ -395,41 +349,4 @@ for line in sys.stdin:
         assert statuses["calc_srv"]["status"] == "BLOCKED_RUG_PULL"
     finally:
         await mgr.close_all()
-        await db.close()
-
-
-# ---- 5. L3 Zero-Secret Isolated CSV Analyzer + Async Sub-Agent ----
-
-async def test_l3_isolated_csv_analyzer_and_subagent(tmp_path: Path) -> None:
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    analyzer = IsolatedFileAnalyzer(ws)
-    analyzer.save_upload(
-        "expenses.csv",
-        "category,amount_cny\nHotel,680\nFlight,1250\nHotel,700\nMeal,180\n".encode("utf-8"),
-    )
-    stats = await analyzer.analyze_csv_isolated("expenses.csv", group_by="category", value_col="amount_cny")
-    assert stats["rows"] == 4
-    assert stats["numeric_stats"]["amount_cny"]["sum"] == 2810.0
-    assert stats["grouped"]["Hotel"]["sum"] == 1380.0
-
-    # Verify async Sub-Agent runs in background and persists final report
-    db = DatabaseManager(f"sqlite+aiosqlite:///{tmp_path / 'sub.db'}")
-    await db.init_schema()
-    redis_cp = RedisControlPlane(None, use_memory_fallback=True)
-    await redis_cp.connect()
-    try:
-        registry = ToolRegistry(projector=ContextProjector(workspace_dir=ws))
-        dispatcher = SubAgentDispatcher(
-            db=db, redis_cp=redis_cp, llm_router=FakeM3Router(), tool_registry=registry  # type: ignore[arg-type]
-        )
-        t = await dispatcher.dispatch(session_id="s1", role="csv_analyst", goal="分析差旅费用")
-        assert t["status"] == "QUEUED"
-        await asyncio.sleep(0.15)
-        tasks = await dispatcher.list_tasks(session_id="s1")
-        assert tasks[0]["status"] == "SUCCEEDED"
-        assert "简报总结" in tasks[0]["result_text"]
-        await dispatcher.close()
-    finally:
-        await redis_cp.close()
         await db.close()

@@ -100,6 +100,8 @@ async def stage_continuation(
             device_id=ctx.device_id,
             session_id=session_id,
             status=PENDING,
+            budget_id=(previous.budget_id or previous.run_id) if previous else None,
+            remaining_ms=previous.remaining_ms if previous else None,
             queue_deadline=Deadline.start(deadline_ms).timestamp
             if deadline_ms is not None
             else None,

@@ -17,8 +17,10 @@ from aegis_pa.db.models import (
 )
 from aegis_pa.harness.action_lease import maintain_action_lease
 from aegis_pa.harness.delivery import DeliveryOutboxManager
+from aegis_pa.infra.queue_backend import failure_key
 from aegis_pa.runtime.continuations import stage_approval_followup
 from aegis_pa.runtime.preflight import ExecutionPlan
+from aegis_pa.runtime.task_plan import record_outcome
 from aegis_pa.runtime.run_results import APPROVAL_FAILURES, close_reservation
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import ToolRegistry
@@ -239,7 +241,8 @@ class CrashRecoveryManager:
                     try:
                         args = json.loads(rec.args_json or "{}")
                         async with maintain_action_lease(self.db, rec.action_id, lease_id):
-                            probe = await spec.reconcile_handler(rec.action_id, args)
+                            execution_id = json.loads(rec.preview_json or "{}").get("execution_fingerprint", rec.action_id)
+                            probe = await spec.reconcile_handler(execution_id, args)
                     except Exception as exc:
                         probe = {"state": "UNKNOWN", "reason": f"probe_error:{exc}"}
 
@@ -271,10 +274,16 @@ class CrashRecoveryManager:
                     undo_ref = None
 
                 async with self.db.session() as sess:
-                    await self.tree_store.lock_session(sess, rec.session_id)
+                    locked_session = await self.tree_store.lock_session(sess, rec.session_id)
                     target = await sess.get(ActionExecutionRecord, rec.action_id, with_for_update=True)
                     if target is None or target.status != "EXECUTING" or target.owner_instance_id != lease_id:
                         continue
+                    if locked_session and locked_session.session_kind == "task":
+                        steps = json.loads(locked_session.plan_steps_json or "[]")
+                        locked_session.plan_steps_json = json.dumps(
+                            record_outcome(steps, rec.tool_name, new_status == "SUCCEEDED", rec.action_id),
+                            ensure_ascii=False,
+                        )
                     target.status = new_status
                     target.result_json = json.dumps(result_payload, ensure_ascii=False, default=str)
                     if undo_ref is not None:
@@ -408,7 +417,16 @@ class CrashRecoveryManager:
                     continue
                 with tenant_scope(tenant_id=r.tenant_id, user_id=r.user_id):
                     try:
-                        result, changed = await close_reservation(self.db, r.session_id, r.run_id, "timed_out")
+                        redis = self.delivery_outbox.redis_cp if self.delivery_outbox else None
+                        reason = None
+                        if redis is not None and redis._client is not None:
+                            reason = await redis._client.get(
+                                failure_key(r.tenant_id, r.user_id, r.session_id, r.run_id)
+                            )
+                        result, changed = await close_reservation(
+                            self.db, r.session_id, r.run_id,
+                            "failed" if reason else "timed_out", error_text=reason or "",
+                        )
                     except KeyError:
                         # A session removed after the scan has no recipient.
                         continue

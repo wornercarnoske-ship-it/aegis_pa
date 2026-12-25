@@ -1,0 +1,9 @@
+etcd:
+  use:
+    embed: true
+  data:
+    dir: /var/lib/milvus/etcd
+common:
+  storageType: local
+localStorage:
+  path: /var/lib/milvus/data

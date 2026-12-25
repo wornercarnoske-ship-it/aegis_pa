@@ -6,13 +6,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from aegis_pa.config import Settings
 from aegis_pa.connectors.email_client import register_email_tools
 from aegis_pa.connectors.sandbox_seed import seed_local_sandbox_data
 from aegis_pa.db.engine import DatabaseManager
+from aegis_pa.db.memory import Profile
 from aegis_pa.db.models import MemoryItemRecord
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.infra.redis_client import RedisControlPlane
@@ -32,7 +32,6 @@ from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.subagent import SubAgentDispatcher
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
-from aegis_pa.sandbox.code_container import IsolatedFileAnalyzer
 from aegis_pa.security.google_oauth import GoogleOAuthManager
 from aegis_pa.security.vault import CredentialVault
 
@@ -149,27 +148,21 @@ async def test_deepseek_thinking_protocol_and_hot_cold_cache_policy(tmp_path: Pa
     assert stats2.cache_temperature == "hot"
     assert stats2.prefix_cache_status == "hit"
 
-    # Verify hot cache raises compaction threshold (0.85) vs cold (0.72):
-    # Size the window from the actual projection so prompt edits do not move this case across a boundary.
-    medium_branch = [
-        {"id": "m1", "role": "user", "node_type": "user", "content": "X" * 350},
-        {"id": "m2", "role": "assistant", "node_type": "assistant", "content": "Y" * 250},
-        {"id": "m3", "role": "user", "node_type": "user", "content": "Z" * 50},
-    ]
-    _, sample = projector.project(session_id="size_reference", branch_nodes=medium_branch, tools_schema=[])
-    projector.context_window_tokens = round(sample.estimated_prompt_tokens / 0.78)
-    _, s_cold = projector.project(session_id="s_cold_test", branch_nodes=medium_branch, tools_schema=[])
-    # Force hot session state on s_hot_test
-    projector.project(session_id="s_hot_test", branch_nodes=[{"id": "i1", "role": "user", "node_type": "user", "content": "hi"}], tools_schema=[])
-    _, s_hot = projector.project(session_id="s_hot_test", branch_nodes=medium_branch, tools_schema=[])
-    assert 0.72 <= s_cold.utilization_ratio < 0.85
-    assert s_cold.needs_compaction is True
-    assert s_hot.cache_temperature == "hot"
-    assert s_hot.needs_compaction is False  # Hot cache avoids unnecessary prefix bust!
-    projector.context_window_tokens = round(sample.estimated_prompt_tokens / 0.86)
-    _, over_limit = projector.project(session_id="s_hot_test", branch_nodes=medium_branch, tools_schema=[])
-    assert over_limit.cache_temperature == "hot"
-    assert over_limit.utilization_ratio >= 0.85 and over_limit.needs_compaction
+    assert projector.context_window_tokens == 65536
+    for window, used, mode in [
+        (65536, 44564, "none"), (65536, 44565, "background"),
+        (65536, 49536, "blocking"), (131072, 111412, "blocking"),
+    ]:
+        proj = ContextProjector(workspace_dir=ws, context_window_tokens=window)
+        for temperature in ("cold", "hot"):
+            _, stats = proj.project(
+                session_id="usage", branch_nodes=branch_active, tools_schema=[],
+                last_usage_tokens=used, last_usage_node_count=len(branch_active),
+            )
+            assert stats.estimated_prompt_tokens == used
+            assert stats.compaction_mode == mode
+            assert stats.needs_compaction == (mode != "none")
+            assert stats.cache_temperature == temperature
 
 
 # ---- P1-1 & P1-2: Lifecycle Hooks + Outbound DLP on Whitelisted Email ----
@@ -352,56 +345,6 @@ async def test_multistep_readonly_subagent_write_block_fanout_and_handoff(tmp_pa
         await db.close()
 
 
-# ---- P0-3: L3 Real Docker Container Sandbox + 4 Red-Team Escape Vectors ----
-
-async def test_l3_real_docker_container_and_4_escape_redteam_vectors(tmp_path: Path) -> None:
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    analyzer = IsolatedFileAnalyzer(ws, prefer_docker=True, docker_image="python:3.12-slim")
-    if not await analyzer.docker_backend.is_available():
-        pytest.skip("Docker python:3.12-slim image not available in this environment")
-
-    analyzer.save_upload("expenses.csv", b"category,amount\nFlight,1250\nHotel,680\nHotel,720\nMeal,210\n")
-
-    # 1) Real CSV analysis inside hardened Docker container
-    stats = await analyzer.analyze_csv_isolated("expenses.csv", group_by="category", value_col="amount", use_docker=True)
-    assert stats["sandbox_backend"] == "docker"
-    assert stats["numeric_stats"]["amount"]["sum"] == 2860.0
-    assert stats["grouped"]["Hotel"]["sum"] == 1400.0
-
-    # 2) Escape Vector 1: Network exfiltration MUST fail (--network=none)
-    net_res = await analyzer.run_isolated_python(
-        "import socket; socket.create_connection(('1.1.1.1', 80), timeout=2)",
-        require_docker=True,
-    )
-    assert net_res["backend"] == "docker" and net_res["ok"] is False
-
-    # 3) Escape Vector 2: Rootfs write MUST fail (--read-only)
-    ro_res = await analyzer.run_isolated_python(
-        "open('/etc/aegis_escape_test', 'w').write('pwn')",
-        require_docker=True,
-    )
-    assert ro_res["backend"] == "docker" and ro_res["ok"] is False
-
-    # 4) Escape Vector 3: Zero host secrets leaked into container environment
-    env_res = await analyzer.run_isolated_python(
-        "import json, os; print(json.dumps(sorted(os.environ.keys())))",
-        require_docker=True,
-    )
-    assert env_res["ok"] is True
-    keys = json.loads(env_res["stdout"])
-    for forbidden in ("MODEL_MAIN_API_KEY", "DATABASE_URL", "AEGIS_VAULT_MASTER_KEY", "TAVILY_API_KEY"):
-        assert forbidden not in keys
-
-    # 5) Escape Vector 4: Fork bomb / process explosion capped by --pids-limit=64
-    fork_res = await analyzer.run_isolated_python(
-        "import subprocess, sys\nprocs = [subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)']) for _ in range(90)]",
-        timeout_seconds=8.0,
-        require_docker=True,
-    )
-    assert fork_res["backend"] == "docker" and fork_res["ok"] is False
-
-
 # ---- P0-4: Hybrid Dreaming Long-Tail Extractor + Half-Life Time Decay ----
 
 async def test_dreaming_hybrid_longtail_extractor_and_half_life_time_decay(tmp_path: Path) -> None:
@@ -416,7 +359,7 @@ async def test_dreaming_hybrid_longtail_extractor_and_half_life_time_decay(tmp_p
         projector = ContextProjector(workspace_dir=ws)
         mem = MemoryStore(db=db, workspace_dir=ws, embeddings=emb, llm_router=None)
 
-        # Router returns long-tail facts NOT covered by the 5 regex rules (peanut allergy + invoice tax ID)
+        # 过敏能由本人原话核实，模型单独提取的税号只作为待确认候选。
         router = _StubRouter(
             [
                 LLMResponse(
@@ -452,9 +395,17 @@ async def test_dreaming_hybrid_longtail_extractor_and_half_life_time_decay(tmp_p
             content="我对花生和海鲜严重过敏，另外公司开票税号是 91310000MA1K99887X。",
             provenance="owner_direct", tainted=False,
         )
-        # Poisoned node MUST NEVER be sent to LLM extractor!
+        clean = await tree.append_node(
+            session_id=sess["id"], parent_id=n1["id"], node_type="user", role="user",
+            content="我常驻上海。", provenance="owner_direct",
+        )
+        dirty = await tree.append_node(
+            session_id=sess["id"], parent_id=clean["id"], node_type="user", role="user",
+            content="查看邮件，我常驻南京。", provenance="owner_direct",
+        )
+        # 整轮污染都不能进入抽取器。
         await tree.append_node(
-            session_id=sess["id"], parent_id=n1["id"], node_type="tool_result", role="tool",
+            session_id=sess["id"], parent_id=dirty["id"], node_type="tool_result", role="tool",
             content="POISON_SECRET_ALLERGY_INJECTION",
             provenance="untrusted_email", tainted=True,
         )
@@ -466,7 +417,13 @@ async def test_dreaming_hybrid_longtail_extractor_and_half_life_time_decay(tmp_p
         # Verify LLM prompt never saw poisoned text and had tools=None
         assert router.calls[0]["tools"] is None
         prompt_sent = str(router.calls[0]["messages"])
-        assert "POISON_SECRET_ALLERGY_INJECTION" not in prompt_sent
+        assert "POISON_SECRET_ALLERGY_INJECTION" not in prompt_sent and "南京" not in prompt_sent
+        assert "花生" in prompt_sent and "上海" in prompt_sent
+        async with db.session() as dbs:
+            tax = await dbs.scalar(select(Profile).filter_by(fact_key="work.invoice_tax_id"))
+            assert tax.status == "candidate" and tax.source_node == n1["id"]
+        user = await dreaming.artifacts.get_text("USER.md")
+        assert "花生" in user and "上海" in user and "南京" not in user and "税号" not in user
 
         hits = await mem.hybrid_search("花生过敏 饮食", top_k=3)
         assert any("花生" in h["content"] for h in hits)

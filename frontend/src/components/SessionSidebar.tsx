@@ -18,6 +18,7 @@ interface SessionSidebarProps {
   loading: { sessions?: boolean; nodes?: boolean };
   onOpenMemory: () => void;
   onOpenConnectors: () => void;
+  unreadMemory: number;
   onOpenRoutines: () => void;
 }
 
@@ -35,6 +36,7 @@ export function SessionSidebar({
   moreSessions, onMore, loading,
   onOpenConnectors,
   onOpenRoutines,
+  unreadMemory,
 }: SessionSidebarProps) {
   const activeSet = useMemo(() => new Set(tree?.active_node_ids ?? []), [tree?.active_node_ids]);
   const treeRows = useMemo(() => {
@@ -185,6 +187,7 @@ export function SessionSidebar({
         >
           <Clock className="h-4 w-4 text-[var(--accent)]" />
           巡检、Dreaming 与 MCP
+          {unreadMemory > 0 && <span className="ml-auto rounded-full bg-[var(--accent)] px-2 text-white">{unreadMemory}</span>}
         </button>
         <button
           type="button"

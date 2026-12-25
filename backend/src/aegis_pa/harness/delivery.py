@@ -18,6 +18,7 @@ from aegis_pa.db.models import DeliveryOutboxRecord, SessionNodeRecord, SessionR
 from aegis_pa.harness.handoff import LastMileHandoffBuilder
 from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.run_results import APPROVAL_FAILURES
+from aegis_pa.runtime.task_plan import terminal_steps
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.tenancy import TenantContext, get_tenant_context, scoped_key
@@ -225,6 +226,10 @@ class DeliveryOutboxManager:
             )
             if handoff:
                 summary += LastMileHandoffBuilder.render_markdown(handoff)
+        header = f"[后台任务回执 | {task_id} | {state}]\n"
+        receipt_text = header + summary
+        if len(receipt_text) > 420:
+            receipt_text = receipt_text[:419] + "…"
         refs = [{
             "type": "task_session", "task_session_id": task_id, "run_id": run_id,
             "status": state, "pending_approvals": [a["action_id"] for a in pending],
@@ -248,6 +253,10 @@ class DeliveryOutboxManager:
             ).with_for_update())
             if parent is None:
                 raise KeyError(f"Missing parent session: {main_id}")
+            stored = await tree.lock_session(sess, task_id)
+            if not stored:
+                raise KeyError(task_id)
+            steps = terminal_steps(json.loads(stored.plan_steps_json or "[]"), state)
             task_update = (
                 update(SessionRecord).where(
                     SessionRecord.id == task_id,
@@ -257,6 +266,7 @@ class DeliveryOutboxManager:
                     SessionRecord.session_kind == "task",
                 ).values(
                     task_status=state, result_summary=summary,
+                    plan_steps_json=json.dumps(steps, ensure_ascii=False),
                     artifact_refs_json=json.dumps(refs), pending_question_json=None,
                     updated_at=datetime.now(timezone.utc),
                 )
@@ -272,7 +282,7 @@ class DeliveryOutboxManager:
             node = SessionNodeRecord(
                 id=f"node_{uuid.uuid4().hex[:12]}", tenant_id=ctx.tenant_id, user_id=ctx.user_id,
                 session_id=main_id, parent_id=parent.active_head_id, node_type="task_handoff",
-                role="assistant", content=f"[后台任务回执 | {task_id} | {state}]\n{summary}",
+                role="assistant", content=receipt_text,
                 provenance="task_session_handoff",
                 details_json=json.dumps(details, ensure_ascii=False),
                 meta_json=json.dumps({"task_session_id": task_id, "task_status": state}),

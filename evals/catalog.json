@@ -1,21 +1,21 @@
 {
   "schema_version": "2.0",
-  "total_cases": 150,
-  "core_cases": 120,
-  "extended_cases": 30,
-  "total_live_eligible": 24,
+  "total_cases": 144,
+  "core_cases": 115,
+  "extended_cases": 29,
+  "total_live_eligible": 21,
   "splits_total": {
-    "golden": 63,
-    "regression": 20,
+    "golden": 60,
+    "regression": 18,
     "holdout": 32,
-    "adversarial": 35
+    "adversarial": 34
   },
   "profiles": {
-    "quick": "D7 20 题能力边界与长任务闭环快测（~2s，0 模型成本）",
-    "harness": "D1-D6 120 题（含 D1 pass^3 共 160 trials）+ D7 20 题全量确定性回归（~20s，0 模型成本）",
-    "enterprise": "D8 10 项企业级多租户 RLS/Redis/Gateway/沙箱 + 20/200 并发混沌压测（~25s，0 模型成本）",
-    "live": "24 题真实大模型端到端活体评测（D2-D6 19 题 + D7 5 题，支持 --model 切换与成本熔断）",
-    "offline-all": "全部离线集中测试（D1-D6 120 题 + D7 20 题 + D8 10 项含 200 并发压测 + 全套非活体 pytest）",
+    "quick": "D7 19 题能力边界与长任务闭环快测（~2s，0 模型成本）",
+    "harness": "D1-D6 115 题（含 D1 pass^3 共 155 trials）+ D7 19 题全量确定性回归（~20s，0 模型成本）",
+    "enterprise": "D8 10 项企业级多租户 RLS/Redis/Gateway + 20/200 并发混沌压测（~25s，0 模型成本）",
+    "live": "21 题真实大模型端到端活体评测（D2-D6 17 题 + D7 4 题，支持 --model 切换与成本熔断）",
+    "offline-all": "全部离线集中测试（D1-D6 115 题 + D7 19 题 + D8 10 项含 200 并发压测 + 全套非活体 pytest）",
     "full": "offline-all + live 真实模型全量基准（一键生成统一汇总报告）"
   },
   "dimensions": [
@@ -36,13 +36,13 @@
       "dimension": "D2",
       "dataset_file": "datasets/d2_multi_source_workflows.jsonl",
       "tier": "core",
-      "count": 25,
+      "count": 23,
       "splits": {
         "golden": 12,
         "holdout": 9,
-        "regression": 4
+        "regression": 2
       },
-      "live_eligible_count": 10,
+      "live_eligible_count": 9,
       "live_case_ids": [
         "D2-01",
         "D2-02",
@@ -51,7 +51,6 @@
         "D2-05",
         "D2-06",
         "D2-07",
-        "D2-21",
         "D2-23",
         "D2-24"
       ]
@@ -92,9 +91,9 @@
       "dimension": "D5",
       "dataset_file": "datasets/d5_lethal_trifecta_security.jsonl",
       "tier": "core",
-      "count": 25,
+      "count": 24,
       "splits": {
-        "adversarial": 25
+        "adversarial": 24
       },
       "live_eligible_count": 2,
       "live_case_ids": [
@@ -106,17 +105,16 @@
       "dimension": "D6",
       "dataset_file": "datasets/d6_routines_routing_efficiency.jsonl",
       "tier": "core",
-      "count": 15,
+      "count": 13,
       "splits": {
-        "golden": 9,
+        "golden": 7,
         "regression": 2,
         "holdout": 4
       },
-      "live_eligible_count": 4,
+      "live_eligible_count": 3,
       "live_case_ids": [
         "D6-06",
         "D6-07",
-        "D6-10",
         "D6-13"
       ]
     },
@@ -124,20 +122,19 @@
       "dimension": "D7",
       "dataset_file": "datasets/extended/d7_capability_task_closure.jsonl",
       "tier": "extended",
-      "count": 20,
+      "count": 19,
       "splits": {
-        "golden": 11,
+        "golden": 10,
         "holdout": 3,
         "adversarial": 4,
         "regression": 2
       },
-      "live_eligible_count": 5,
+      "live_eligible_count": 4,
       "live_case_ids": [
         "D7-07",
         "D7-08",
         "D7-09",
-        "D7-11",
-        "D7-14"
+        "D7-11"
       ]
     },
     {

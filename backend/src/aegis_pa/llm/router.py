@@ -11,7 +11,10 @@ from typing import Any, Callable, Awaitable
 
 import httpx
 
+from aegis_pa.runtime.deadline import DeadlineClient
+
 from aegis_pa.config import Settings
+from aegis_pa.runtime.budget import budgeted, current_budget, reservation
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import UsageEntryRecord
 from aegis_pa.harness.observability import (
@@ -58,6 +61,7 @@ class LLMResponse:
     usage: LLMUsage = field(default_factory=LLMUsage)
     latency_ms: float = 0.0
     fallback_used: bool = False
+    prompt_estimated: bool = False
 
 
 @dataclass
@@ -110,8 +114,9 @@ class LLMRouter:
         self._probe_lock = asyncio.Lock()
         self._probe_cache: dict[str, Any] | None = None
         self._probe_expires_at = 0.0
+        self._ollama_decision_url: str | None = None
         self._main_sem = asyncio.Semaphore(max(1, settings.model_main_max_concurrency))
-        self._client = httpx.AsyncClient(
+        self._client = DeadlineClient(
             timeout=httpx.Timeout(connect=10.0, read=settings.model_main_timeout_seconds, write=20.0, pool=10.0),
             limits=httpx.Limits(max_connections=256, max_keepalive_connections=64),
             trust_env=False,  # Intranet model endpoints bypass external HTTP_PROXY
@@ -183,6 +188,7 @@ class LLMRouter:
                 }
         return results
 
+    @budgeted
     async def stream_chat(
         self,
         *,
@@ -199,6 +205,9 @@ class LLMRouter:
         on_reasoning: Callable[[str], Awaitable[None]] | None = None,
         cancel_event: asyncio.Event | None = None,
         enforce_quota: bool = True,
+        allow_main_fallback: bool = False,
+        json_mode: bool = False,
+        response_schema: dict[str, Any] | None = None,
     ) -> LLMResponse:
         """Stream a chat completion via enterprise EndpointPool (HRW sticky cache, tenant quotas, TTFT guard)."""
         ctx = get_tenant_context()
@@ -245,6 +254,13 @@ class LLMRouter:
                 tier=tier, sticky_key=sticky_key, model_override=model_override, cooldowns=cooldowns
             )
 
+        if allow_main_fallback and tier == "fast" and not model_override:
+            # Only readers whose final synthesis already uses main have this permission.
+            existing = {ep.id for ep in candidates}
+            candidates.extend(ep for ep in self.endpoint_pool.rank_endpoints(
+                tier="main", sticky_key=sticky_key, cooldowns=cooldowns
+            ) if ep.tier == "main" and ep.id not in existing)
+
         raw, chosen_ep, fallback_used = await stream_with_ttft_and_hedge(
             candidates=candidates,
             pool=self.endpoint_pool,
@@ -262,6 +278,8 @@ class LLMRouter:
             cancel_event=cancel_event,
             ttft_timeout_seconds=self.settings.model_ttft_timeout_seconds,
             hedge_delay_seconds=self.settings.model_hedge_delay_seconds,
+            json_mode=json_mode,
+            response_schema=response_schema,
         )
 
         resp = self._build_llm_response(
@@ -303,7 +321,8 @@ class LLMRouter:
             completion_tokens=int(raw.get("completion_tokens") or 0),
             cached_tokens=int(raw.get("cached_tokens") or 0),
         )
-        if usage.prompt_tokens == 0:
+        prompt_estimated = usage.prompt_tokens == 0
+        if prompt_estimated:
             approx_prompt = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) // 3
             usage.prompt_tokens = max(1, approx_prompt)
         if usage.completion_tokens == 0 and (content or raw_tcs):
@@ -334,6 +353,7 @@ class LLMRouter:
             reasoning_content=reasoning,
             tool_calls=tool_calls,
             finish_reason=finish_reason,
+            prompt_estimated=prompt_estimated,
             model=actual_model,
             tier=tier,
             usage=usage,
@@ -390,7 +410,8 @@ class LLMRouter:
             cached_tokens=int(raw.get("cached_tokens") or 0),
         )
         # Estimate tokens if backend omitted usage chunk
-        if usage.prompt_tokens == 0:
+        prompt_estimated = usage.prompt_tokens == 0
+        if prompt_estimated:
             approx_prompt = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) // 3
             usage.prompt_tokens = max(1, approx_prompt)
         if usage.completion_tokens == 0 and (content or raw_tcs):
@@ -421,12 +442,62 @@ class LLMRouter:
             reasoning_content=reasoning,
             tool_calls=tool_calls,
             finish_reason=finish_reason,
+            prompt_estimated=prompt_estimated,
             model=actual_model,
             tier=tier,
             usage=usage,
             latency_ms=latency_ms,
         )
 
+    async def _arc_prediction(self, base_url, headers, payload):
+        timeout = self.settings.model_decision_timeout_seconds
+        async with asyncio.timeout(timeout):
+            if self._ollama_decision_url != base_url:
+                for attempt in range(2):
+                    resp = await self._client.post(
+                        f"{base_url}/completions", headers=headers, json=payload, timeout=timeout
+                    )
+                    if attempt or resp.status_code not in (400, 422):
+                        resp.raise_for_status()
+                        break
+                    payload = {
+                        k: v for k, v in payload.items()
+                        if k not in {"allowed_token_ids", "return_tokens_as_token_ids"}
+                    }
+                body = resp.json()
+                if body.get("system_fingerprint") != "fp_ollama":
+                    choice = (body.get("choices") or [{}])[0]
+                    entries = (choice.get("logprobs") or {}).get("top_logprobs")
+                    top = (entries[0] or {}) if entries else {}
+                    return choice.get("text"), top, body.get("usage") or {}
+                # Ollama accepts the extensions but can silently ignore both
+                # token restrictions and logprobs on the completions endpoint.
+                self._ollama_decision_url = base_url
+
+            resp = await self._client.post(
+                base_url.removesuffix("/v1") + "/api/generate",
+                headers=headers,
+                json={
+                    "model": payload["model"], "prompt": payload["prompt"],
+                    "raw": True, "stream": False,
+                    "format": {"type": "string", "enum": ["yes", "no"]},
+                    "logprobs": True, "top_logprobs": 8,
+                    "options": {"temperature": 0, "num_predict": 6},
+                },
+                timeout=timeout,
+            )
+            resp.raise_for_status()
+            body = resp.json()
+            label = json.loads(body["response"])
+            top = {}
+            for step in body.get("logprobs") or []:
+                if step.get("token", "").strip().lower() in {"yes", "no"}:
+                    top = {t["token"]: t["logprob"] for t in step.get("top_logprobs") or []}
+                    break
+            usage = {"prompt_tokens": body.get("prompt_eval_count"), "completion_tokens": body.get("eval_count")}
+            return label, top, usage
+
+    @budgeted
     async def decide_binary(
         self,
         *,
@@ -498,25 +569,26 @@ class LLMRouter:
                     "return_tokens_as_token_ids": True,
                 }
                 with traced_span("llm.decide_binary", {"llm.tier": "decision", "llm.model": model_name}):
-                    resp = await self._client.post(
-                        f"{base_url}/completions",
-                        headers=headers,
-                        json=payload,
-                        timeout=self.settings.model_decision_timeout_seconds,
-                    )
-                    resp.raise_for_status()
-                    body = resp.json()
-
+                    label, top, u = await self._arc_prediction(base_url, headers, payload)
                 latency_ms = round((time.perf_counter() - t0) * 1000, 1)
-                top = (body.get("choices") or [{}])[0].get("logprobs", {}).get("top_logprobs", [{}])[0]
                 by_id: dict[int, float] = {}
+                by_word: dict[str, float] = {}
                 for tok, lp in top.items():
+                    if not isinstance(lp, (int, float)) or not math.isfinite(lp):
+                        continue
                     prefix, _, num = str(tok).partition("token_id:")
                     if not prefix and num.isdigit():
                         by_id[int(num)] = float(lp)
-                if 9834 in by_id and 902 in by_id:
-                    s_yes = (by_id[9834] + noul_bias) / temp
-                    s_no = (by_id[902] - noul_bias) / temp
+                    word = str(tok).strip().lower()
+                    if word in ("yes", "no"):
+                        val = float(lp)
+                        if word not in by_word or val > by_word[word]:
+                            by_word[word] = val
+                yes_lp = by_id.get(9834) if 9834 in by_id else by_word.get("yes")
+                no_lp = by_id.get(902) if 902 in by_id else by_word.get("no")
+                if yes_lp is not None and no_lp is not None:
+                    s_yes = (yes_lp + noul_bias) / temp
+                    s_no = (no_lp - noul_bias) / temp
                     m_val = max(s_yes, s_no)
                     e_yes = math.exp(s_yes - m_val)
                     e_no = math.exp(s_no - m_val)
@@ -525,8 +597,10 @@ class LLMRouter:
                     confidence = round(p_yes if verdict else (1.0 - p_yes), 4)
                     reason = f"p_yes={p_yes:.3f}"
                 else:
-                    raw_txt = str(((body.get("choices") or [{}])[0]).get("text") or "").strip().lower()
-                    verdict = "no" not in raw_txt
+                    raw_txt = str(label or "").strip().lower().rstrip(".!")
+                    if raw_txt not in {"yes", "no"}:
+                        raise ValueError("Decision response has no binary label")
+                    verdict = raw_txt == "yes"
                     confidence = 0.75
                     reason = raw_txt or "ok"
             else:
@@ -559,7 +633,7 @@ class LLMRouter:
                 confidence = 0.85
                 reason = raw_text[:80] or "ok"
 
-            u = body.get("usage") or {}
+                u = body.get("usage") or {}
             usage = LLMUsage(
                 prompt_tokens=int(u.get("prompt_tokens") or len(task_prompt) // 4),
                 completion_tokens=int(u.get("completion_tokens") or 1),
@@ -611,9 +685,11 @@ class LLMRouter:
         ctx = get_tenant_context()
         try:
             async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as db_sess:
-                db_sess.add(
+                rid = reservation.get()
+                await db_sess.merge(
                     UsageEntryRecord(
-                        id=uuid.uuid4().hex,
+                        id=rid or uuid.uuid4().hex,
+                        budget_id=current_budget.get() or None,
                         tenant_id=ctx.tenant_id,
                         user_id=ctx.user_id,
                         session_id=session_id,
@@ -631,4 +707,6 @@ class LLMRouter:
                     )
                 )
         except Exception as exc:
+            if current_budget.get():
+                raise
             logger.warning("Failed to persist UsageEntry: %s", exc)

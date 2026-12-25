@@ -187,6 +187,13 @@ export function ConnectorDialog({ open, onClose, onUpdated }: ConnectorDialogPro
               </button>
             </div>
 
+            {!!google.excluded_scopes?.length && (
+              <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                Google 还授予了 {google.excluded_scopes.length} 项额外权限，应用已禁用这些权限。
+                如需移除 Google 端的额外授权，请使用独立的 OAuth 项目重新绑定。
+              </p>
+            )}
+
             {google.network_error && (
               <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                 {google.network_error}（请在 .env 中配置 HTTPS_PROXY，同时将内网模型网关地址保留在 NO_PROXY）

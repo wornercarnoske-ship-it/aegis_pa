@@ -101,6 +101,26 @@ export default function App() {
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
+  const [unreadMemory, setUnreadMemory] = useState(0);
+  useEffect(() => {
+    if (!authenticated) return;
+    let active = true;
+    const poll = async () => {
+      if (document.hidden) return;
+      try {
+        const { count } = await api.unreadMemory();
+        if (active) setUnreadMemory(count);
+      } catch { /* A delayed reminder must not interrupt chat. */ }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 60000);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [authenticated, routinesOpen]);
 
   // Live streaming state
   const [isRunning, setIsRunning] = useState(false);
@@ -522,7 +542,9 @@ export default function App() {
       edited_args: editedArgs ?? null,
       auto_resume: true,
     });
-    if (res.idempotent_replay) {
+    if (res.action.status === "PENDING_APPROVAL") {
+      setComposerFeedback("参数或风险已变化，请核对新审批卡后再次确认。");
+    } else if (res.idempotent_replay) {
       setComposerFeedback("幂等锁命中：该操作此前已处理，已阻止重复执行。");
     } else if (res.resume_pending) {
       setComposerFeedback("审批已处理，后续任务等待投递。请查看任务队列。");
@@ -633,6 +655,7 @@ export default function App() {
         onSwitchHead={handleSwitchHead}
         onOpenMemory={() => setMemoryOpen(true)}
         onOpenConnectors={() => setConnectorsOpen(true)}
+        unreadMemory={unreadMemory}
         onOpenRoutines={() => setRoutinesOpen(true)}
       />
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -7,7 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord, SessionNodeRecord
+from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord, SessionNodeRecord, SessionRecord
+from aegis_pa.infra.queue_backend import require_delivery
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.tenancy import get_tenant_context
 
@@ -48,6 +50,12 @@ async def snapshot(sess: AsyncSession, row: RunExecutionRecord) -> dict[str, Any
         "head_node_id": row.head_node_id,
         "idempotent_replay": True,
     }
+    if row.status == "TIMED_OUT":
+        result["deadline_outcome"] = row.deadline_outcome or "caller_exhausted"
+    if row.status == "CANCELLED":
+        session = await sess.get(SessionRecord, row.session_id)
+        if session and session.cancellation_json:
+            result.update(json.loads(session.cancellation_json))
     if row.status == "COMPLETED" and row.head_node_id:
         node = await sess.get(SessionNodeRecord, row.head_node_id)
         if (
@@ -94,6 +102,10 @@ async def read_run(db: DatabaseManager, session_id: str, run_id: str) -> dict[st
         return await snapshot(sess, row) if row else None
 
 
+class MissingReservation(KeyError):
+    """Neither a pending nor a completed run is available for this delivery."""
+
+
 async def close_reservation(
     db: DatabaseManager,
     session_id: str,
@@ -101,17 +113,18 @@ async def close_reservation(
     code: str,
     *,
     create_missing: bool = False,
+    error_text: str = "",
 ) -> tuple[dict[str, Any], bool]:
     """Only the transaction that wins a pending -> terminal transition may publish completion."""
     ctx = get_tenant_context()
     async with db.session() as sess:
         session = await SessionTreeStore.lock_session(sess, session_id)
         if session is None:
-            raise KeyError(session_id)
+            raise MissingReservation(session_id)
         row = await sess.get(RunExecutionRecord, run_id, with_for_update=True)
         if row is None:
             if not create_missing:
-                raise KeyError(run_id)
+                raise MissingReservation(run_id)
             row = RunExecutionRecord(
                 run_id=run_id,
                 session_id=session_id,
@@ -127,7 +140,10 @@ async def close_reservation(
             return await snapshot(sess, row), False
         if session.task_status == "CANCELLED":
             code = "cancelled"
+        await require_delivery()
         row.status = run_status(code)
+        if code == "failed" and error_text:
+            row.error_text = error_text
         row.outcome = code
         row.finished_at = datetime.now(UTC)
         row.resume_json = None

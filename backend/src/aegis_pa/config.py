@@ -47,6 +47,28 @@ class Settings(BaseSettings):
     )
     redis_url: str = Field(default="redis://127.0.0.1:6389/0", alias="REDIS_URL")
 
+    # Dedicated Vector Backend (pgvector | milvus)
+    aegis_vector_backend: str = Field(default="pgvector", alias="AEGIS_VECTOR_BACKEND")
+    milvus_uri: str = Field(default="http://127.0.0.1:19530", alias="MILVUS_URI")
+    milvus_token: str = Field(default="", alias="MILVUS_TOKEN", repr=False)
+    milvus_memory_collection: str = Field(
+        default="aegis_personal_memory", alias="MILVUS_MEMORY_COLLECTION"
+    )
+    milvus_kb_collection: str = Field(default="aegis_public_kb", alias="MILVUS_KB_COLLECTION")
+
+    # Dedicated Queue Backend (redis | kafka)
+    aegis_queue_backend: str = Field(default="redis", alias="AEGIS_QUEUE_BACKEND")
+    kafka_bootstrap_servers: str = Field(
+        default="127.0.0.1:9092", alias="KAFKA_BOOTSTRAP_SERVERS"
+    )
+    kafka_topic_prefix: str = Field(default="aegis.jobs", alias="KAFKA_TOPIC_PREFIX")
+    kafka_consumer_group: str = Field(default="aegis-workers", alias="KAFKA_CONSUMER_GROUP")
+    kafka_max_poll_interval_ms: int = Field(
+        default=600_000, alias="KAFKA_MAX_POLL_INTERVAL_MS"
+    )
+    kafka_dlq_topic: str = Field(default="aegis.jobs.dlq", alias="KAFKA_DLQ_TOPIC")
+    kafka_events_topic: str = Field(default="aegis.events.turns", alias="KAFKA_EVENTS_TOPIC")
+
     # Main LLM (Tier 2)
     model_main_provider: str = Field(default="openai", alias="MODEL_MAIN_PROVIDER")  # openai | anthropic | gemini
     model_main_name: str = Field(default="qwen4-35b-a3b", alias="MODEL_MAIN_NAME")
@@ -130,17 +152,18 @@ class Settings(BaseSettings):
     aegis_s3_bucket: str = Field(default="", alias="AEGIS_S3_BUCKET")
     aegis_s3_access_key: str = Field(default="", alias="AEGIS_S3_ACCESS_KEY")
     aegis_s3_secret_key: str = Field(default="", alias="AEGIS_S3_SECRET_KEY")
+    aegis_mcp_audience_keys: dict[str, str] = Field(
+        default_factory=dict, alias="AEGIS_MCP_AUDIENCE_KEYS", repr=False
+    )
     aegis_mcp_allow_stdio: bool = Field(default=True, alias="AEGIS_MCP_ALLOW_STDIO")
-    aegis_l3_backend: str = Field(default="docker", alias="AEGIS_L3_BACKEND")  # docker | docker_warm | gvisor | microvm_http | subprocess
-    aegis_l3_warm_pool_size: int = Field(default=0, alias="AEGIS_L3_WARM_POOL_SIZE")
-    aegis_docker_runtime: str = Field(default="", alias="AEGIS_DOCKER_RUNTIME")
-    aegis_sandbox_remote_url: str = Field(default="", alias="AEGIS_SANDBOX_REMOTE_URL")
-    aegis_sandbox_remote_token: str = Field(default="", alias="AEGIS_SANDBOX_REMOTE_TOKEN")
     embeddings_remote_url: str = Field(default="", alias="EMBEDDINGS_REMOTE_URL")
     embeddings_remote_api_key: str = Field(default="", alias="EMBEDDINGS_REMOTE_API_KEY")
     model_main_pool_json: str = Field(default="", alias="MODEL_MAIN_POOL_JSON")
     model_ttft_timeout_seconds: float = Field(default=30.0, alias="MODEL_TTFT_TIMEOUT_SECONDS")
     model_hedge_delay_seconds: float = Field(default=0.0, alias="MODEL_HEDGE_DELAY_SECONDS")
+    subagent_concurrency: int = Field(default=4, ge=1, le=32, alias="AEGIS_SUBAGENT_CONCURRENCY")
+    team_max_calls: int = Field(default=5, ge=0, le=5, alias="AEGIS_TEAM_MAX_CALLS")
+    team_timeout_ms: int = Field(default=18000, ge=300, le=120000, alias="AEGIS_TEAM_TIMEOUT_MS")
     worker_concurrency: int = Field(default=4, ge=1, le=128, alias="AEGIS_WORKER_CONCURRENCY")
     worker_interactive_reserved: int = Field(default=1, ge=0, le=127, alias="AEGIS_WORKER_INTERACTIVE_RESERVED")
     dispatch_max_attempts: int = Field(default=5, ge=1, le=100, alias="AEGIS_DISPATCH_MAX_ATTEMPTS")
@@ -150,8 +173,31 @@ class Settings(BaseSettings):
     tenant_default_rpm: int = Field(default=120, alias="AEGIS_TENANT_DEFAULT_RPM")
     tenant_default_tpm: int = Field(default=300_000, alias="AEGIS_TENANT_DEFAULT_TPM")
     tenant_default_max_concurrency: int = Field(default=10, alias="AEGIS_TENANT_DEFAULT_MAX_CONCURRENCY")
+    dreaming_enabled: bool = Field(default=False, alias="AEGIS_DREAMING_ENABLED")
+    dreaming_interval_seconds: int = Field(default=86400, ge=1, alias="AEGIS_DREAMING_INTERVAL_SECONDS")
+    memory_extract: bool = Field(default=False, alias="AEGIS_MEMORY_EXTRACT")
+    memory_rerank_url: str = Field(default="",alias="AEGIS_MEMORY_RERANK_URL")
+    memory_rerank_model: str = Field(default="Qwen/Qwen3-Reranker-0.6B",alias="AEGIS_MEMORY_RERANK_MODEL")
+    memory_rerank_key: str = Field(default="",alias="AEGIS_MEMORY_RERANK_KEY",repr=False)
+    memory_llm_rerank: bool = Field(default=False,alias="AEGIS_MEMORY_LLM_RERANK")
+    halliday_qa_secret: str = Field(default="",alias="AEGIS_HALLIDAY_QA_SECRET",repr=False)
     memory_default_ttl_days: int = Field(default=0, alias="AEGIS_MEMORY_DEFAULT_TTL_DAYS")
     memory_scrub_pii: bool = Field(default=True, alias="AEGIS_MEMORY_SCRUB_PII")
+
+    @model_validator(mode="after")
+    def queue_mode(self) -> Settings:
+        if not self.embeddings_cache_dir.is_absolute():
+            self.embeddings_cache_dir = REPO_ROOT / self.embeddings_cache_dir
+        self.aegis_queue_backend = self.aegis_queue_backend.strip().lower()
+        self.aegis_vector_backend = self.aegis_vector_backend.strip().lower()
+        # Embedded runtimes with an explicitly empty Redis URL run in-process.
+        if ("aegis_execution_mode" not in self.model_fields_set
+                and self.aegis_queue_backend == "kafka" and self.redis_url):
+            self.aegis_execution_mode = "distributed"
+        self.aegis_execution_mode = self.aegis_execution_mode.strip().lower()
+        if self.aegis_execution_mode not in {"distributed", "inline"}:
+            raise ValueError("Unsupported AEGIS_EXECUTION_MODE")
+        return self
 
     @model_validator(mode="after")
     def check_artifact_store(self) -> Settings:
@@ -171,6 +217,8 @@ class Settings(BaseSettings):
             "host": self.aegis_host,
             "port": self.aegis_port,
             "database_backend": "postgresql" if self.database_url.startswith("postgresql") else "sqlite",
+            "vector_backend": self.aegis_vector_backend,
+            "queue_backend": self.aegis_queue_backend,
             "redis_configured": bool(self.redis_url),
             "models": {
                 "main": {

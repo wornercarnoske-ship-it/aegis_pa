@@ -21,18 +21,19 @@ from aegis_pa.harness.observability import (
     traced_span,
 )
 from aegis_pa.harness.safety import TurnTaintState
+from aegis_pa.infra.queue_backend import TaskQueueBackend, delivery_guard, require_delivery
 from aegis_pa.infra.redis_client import RedisControlPlane
-from aegis_pa.infra.worker_pool import DistributedTaskBroker
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.runtime.answer_step import (
     _detect_missing_required_tool as _detect_missing_required_tool,
 )
 from aegis_pa.runtime.answer_step import accept_answer
+from aegis_pa.runtime.budget import BudgetExceeded, budget_scope
 from aegis_pa.runtime.capabilities import CapabilityRegistry
-from aegis_pa.runtime.compaction import StructuredCompactor
+from aegis_pa.runtime.compaction import StructuredCompactor, extract_entity_anchors
 from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.runtime.continuations import ContinuationDispatcher, approval_plan, stage_continuation
-from aegis_pa.runtime.deadline import Deadline
+from aegis_pa.runtime.deadline import Deadline, DeadlineExceeded, deadline_scope
 from aegis_pa.runtime.hooks import (
     HookRegistry,
     create_default_hook_registry,
@@ -42,7 +43,7 @@ from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.run_lifecycle import RunLifecycle
 from aegis_pa.runtime.run_results import close_reservation
 from aegis_pa.runtime.run_state import ActiveRunController, RunState, TurnState
-from aegis_pa.runtime.session_tree import SessionTreeStore
+from aegis_pa.runtime.session_tree import SessionTreeStore, SteeringPending
 from aegis_pa.runtime.tool_step import ToolStep
 from aegis_pa.runtime.tools import ToolRegistry
 from aegis_pa.security.google_oauth import GoogleOAuthManager
@@ -73,10 +74,11 @@ class AgentRuntime:
         compactor: StructuredCompactor | None = None,
         capability_registry: CapabilityRegistry | None = None,
         delivery_outbox: DeliveryOutboxManager | None = None,
-        task_broker: DistributedTaskBroker | None = None,
+        task_broker: TaskQueueBackend | None = None,
         instance_id: str | None = None,
     ) -> None:
         self.settings = settings
+        self.journal = None
         self.tree_store = tree_store
         self.projector = projector
         self.tool_registry = tool_registry
@@ -84,6 +86,7 @@ class AgentRuntime:
         self.redis_cp = redis_cp
         self.hitl_manager = hitl_manager
         self.google_oauth = google_oauth
+        self.tool_registry.visibility = self._tool_visibility
         self.hooks = hooks or create_default_hook_registry()
         self.compactor = compactor or StructuredCompactor(
             tree_store=tree_store, llm_router=llm_router
@@ -105,24 +108,19 @@ class AgentRuntime:
 
     async def inject_steering(self, session_id: str, content: str) -> bool:
         ctrl = self._active_runs.get(session_id)
-        if ctrl is not None:
-            await ctrl.steering_queue.put(content)
-            await self.redis_cp.publish_event(
-                session_id,
-                "steering_queued",
-                {"run_id": ctrl.run_id, "content": content},
-            )
-            return True
-        remote = await self.redis_cp.get_active_run_meta(session_id)
-        if remote is not None:
-            await self.redis_cp.publish_control_signal(session_id, "steer", {"content": content})
-            await self.redis_cp.publish_event(
-                session_id,
-                "steering_queued",
-                {"run_id": remote.get("run_id"), "content": content, "remote_routed": True},
-            )
-            return True
-        return False
+        remote = None if ctrl else await self.redis_cp.get_active_run_meta(session_id)
+        run_id = ctrl.run_id if ctrl else (remote or {}).get("run_id")
+        if not run_id:
+            session = await self.tree_store.get_session(session_id)
+            if not session or session["task_status"] != "QUEUED":
+                return False
+            run_id = session.get("task_run_id")
+        if not run_id:
+            return False
+        key = await self.tree_store.enqueue_steering(session_id, content, run_id)
+        await self.redis_cp.publish_control_signal(session_id, "steer", {"id": key, "run_id": run_id})
+        await self.redis_cp.publish_event(session_id, "steering_queued", {"id": key, "run_id": run_id})
+        return True
 
     async def enqueue_followup(self, session_id: str, content: str) -> bool:
         ctrl = self._active_runs.get(session_id)
@@ -145,9 +143,30 @@ class AgentRuntime:
             return True
         return False
 
-    async def cancel_run(self, session_id: str) -> bool:
+    async def cancel_run(self, session_id: str, *, with_receipt: bool = False) -> bool | dict[str, Any]:
+        manager = self.hitl_manager or HITLApprovalManager(self.tree_store.db, self.tool_registry)
+        controller = self.get_active_run(session_id)
+        active, run_id = await self.is_session_running(session_id)
+        receipt = await manager.cancel_run(session_id, run_id=run_id)
+        receipt["signalled"] = receipt["cancelled"] and active and await self._signal_cancel(session_id, run_id)
+        if receipt["cancelled"] and active:
+            try:
+                async with asyncio.timeout(2.5):
+                    if controller:
+                        await controller.stopped.wait()
+                    else:
+                        while (await self.is_session_running(session_id))[1] == run_id:
+                            await asyncio.sleep(0.03)
+            except TimeoutError:
+                receipt.update(aborted_read_steps=False, stopping=True)
+            else:
+                receipt.update(aborted_read_steps=True, stopping=False)
+                await manager.confirm_cancel(session_id)
+        return receipt if with_receipt else receipt["cancelled"]
+
+    async def _signal_cancel(self, session_id: str, run_id: str | None) -> bool:
         ctrl = self._active_runs.get(session_id)
-        if ctrl is not None:
+        if ctrl is not None and ctrl.run_id == run_id:
             ctrl.cancel_event.set()
             await self.redis_cp.publish_event(
                 session_id,
@@ -156,8 +175,8 @@ class AgentRuntime:
             )
             return True
         remote = await self.redis_cp.get_active_run_meta(session_id)
-        if remote is not None:
-            await self.redis_cp.publish_control_signal(session_id, "cancel", {})
+        if remote is not None and remote.get("run_id") == run_id:
+            await self.redis_cp.publish_control_signal(session_id, "cancel", {"run_id": run_id})
             await self.redis_cp.publish_event(
                 session_id,
                 "run_cancelling",
@@ -258,6 +277,7 @@ class AgentRuntime:
         )
         try:
             async with AsyncExitStack() as resources:
+                resources.enter_context(deadline_scope(clock))
                 if not clock.remaining_ms:
                     return await self.expire_run(session_id, run_id)
                 try:
@@ -271,6 +291,7 @@ class AgentRuntime:
                     return await self.expire_run(session_id, run_id)
                 if not clock.remaining_ms:
                     return await self.expire_run(session_id, run_id)
+                await require_delivery()
                 self._active_runs[session_id] = controller
                 with traced_span("agent.run_turn", {"session.id": session_id, "run.id": run_id}):
                     return await self._execute_double_loop(
@@ -286,6 +307,9 @@ class AgentRuntime:
         finally:
             if self._active_runs.get(session_id) is controller:
                 self._active_runs.pop(session_id, None)
+            controller.stopped.set()
+            if controller.cancel_event.is_set() and self.hitl_manager:
+                await self.hitl_manager.confirm_cancel(session_id)
             ctx_session_id.reset(tok_sess)
             ctx_run_id.reset(tok_run)
 
@@ -423,6 +447,7 @@ class AgentRuntime:
         status: str,
         *,
         create_missing: bool = False,
+        error_text: str = "",
     ) -> dict[str, Any]:
         result, changed = await close_reservation(
             self.tree_store.db,
@@ -430,35 +455,27 @@ class AgentRuntime:
             run_id,
             status,
             create_missing=create_missing,
+            error_text=error_text,
         )
         if changed:
             task = await self.tree_store.get_session(session_id)
             if task and task["session_kind"] == "task":
                 await self.delivery_outbox.finish_task(self.tree_store, task, result)
-            if result["run_status"] == "TIMED_OUT":
+            if result["run_status"] == "TIMED_OUT" or error_text:
                 await self.redis_cp.publish_event(session_id, "run_done", result)
         return result
+
+    async def _tool_visibility(self) -> dict[str, Any]:
+        status = await self.google_oauth.get_status() if self.google_oauth else None
+        return {
+            "granted_google_caps": status.capabilities if status and status.connected else {},
+            "local_sandbox_enabled": self.settings.enable_local_mail_cal_sandbox,
+        }
 
     async def _resolve_tools_schema(
         self, selected_domains: list[str] | None = None
     ) -> list[dict[str, Any]]:
-        if selected_domains == []:
-            return []
-        granted_caps: dict[str, bool] | None = None
-        if self.google_oauth is not None:
-            st = await self.google_oauth.get_status()
-            if st.connected:
-                granted_caps = st.capabilities
-        if self.capability_registry is not None and selected_domains:
-            return self.capability_registry.resolve_tools_for_domains(
-                selected_domains,
-                granted_google_caps=granted_caps,
-                local_sandbox_enabled=self.settings.enable_local_mail_cal_sandbox,
-            )
-        return self.tool_registry.openai_schemas(
-            granted_google_caps=granted_caps,
-            local_sandbox_enabled=self.settings.enable_local_mail_cal_sandbox,
-        )
+        return self.tool_registry.openai_schemas(**await self._tool_visibility())
 
     async def _execute_double_loop(
         self,
@@ -497,6 +514,7 @@ class AgentRuntime:
             redis=self.redis_cp,
             session=session_meta,
             model=model_override or session_meta.get("model_override"),
+            revision=await self.projector.memory_revision(),
             limit_ms=deadline.remaining_ms,
             clock=deadline,
             head=explicit_parent_id
@@ -506,16 +524,27 @@ class AgentRuntime:
             plan=task_plan,
             suspension_ids=suspension_ids,
         )
+        # A revoked delivery may return to the same process. Give every claim
+        # a distinct database owner so abandoned runs can expire there too.
+        owner = self.instance_id
+        if delivery_guard.get() is not None:
+            owner = f"{owner[:60]}:{uuid.uuid4().hex}"
         lifecycle = RunLifecycle(
             run,
             self.owner_host,
-            self.instance_id,
+            owner,
             run.model or self.settings.model_main_name,
             self.delivery_outbox,
         )
-        if prior := await lifecycle.claim(preflight_plan):
+        if prior := await lifecycle.claim(preflight_plan, continuing=initial_message is None):
             return prior
-        return await self._drive_run(lifecycle, initial_message, dynamic_guidance(preflight_plan))
+        if run.is_task:
+            steps = run.session.get("plan_steps", [])
+            if not any(s["status"] == "running" for s in steps):
+                if pending := next((s for s in steps if s["status"] == "pending"), None):
+                    await run.replan([{"id": pending["id"], "status": "running"}])
+        with budget_scope(run.budget_id), deadline_scope(run.clock):
+            return await self._drive_run(lifecycle, initial_message, dynamic_guidance(preflight_plan))
 
     async def _drive_run(
         self,
@@ -553,13 +582,24 @@ class AgentRuntime:
                                 break
                             next_message = run.controller.followup_queue.get_nowait()
                             await run.emit("followup_started", content=next_message)
+                            if run.plan and run.plan.team:
+                                # The previous read permission and selected sources are turn-local.
+                                run.plan = None
+                                run.domains = None
+                                guidance = ""
                             turn = TurnState(next_message, run.domains, [])
+                except BudgetExceeded as exc:
+                    status = str(exc)
+                except DeadlineExceeded as exc:
+                    run.deadline_outcome = exc.outcome
+                    status = "deadline_exceeded"
                 except TimeoutError:
                     if not budget.expired():
                         raise
                     status = "deadline_exceeded"
                 except TaskCancelledError:
                     status = "cancelled"
+                await run.settle_compaction(stop=True)
                 # Complete the checkpoint outside the model timeout; delivery is
                 # idempotent and can be recovered independently after that commit.
                 return await lifecycle.finish(status, turn)
@@ -570,6 +610,8 @@ class AgentRuntime:
             logger.exception("Agent run failed: %s", exc)
             await lifecycle.fail(exc)
             raise
+        finally:
+            await run.settle_compaction(stop=True)
 
     async def _run_turn_steps(
         self,
@@ -588,36 +630,108 @@ class AgentRuntime:
                 return "interrupted"
             if run.controller.cancel_event.is_set():
                 return "cancelled"
+            if await run.apply_steering():
+                turn.completed_reads.clear()
             if aborted := await model.check_budget(run):
                 return aborted
-            response = await model.request(run, turn, guidance)
+            if run.plan and run.plan.team and turn.prompt and step == 1:
+                from aegis_pa.runtime.team_turn import team_response
+
+                try:
+                    response = await team_response(self.journal, run, turn)
+                except TimeoutError:
+                    return "deadline_exceeded"
+            else:
+                from aegis_pa.runtime.agent_pool import until_cancelled
+
+                response = await until_cancelled(model.request(run, turn, guidance), run.controller.cancel_event.wait())
+                if response is None:
+                    return "cancelled"
+            if run.revision != await self.projector.memory_revision():
+                return "source_changed"
             if response.finish_reason == "cancelled" or run.controller.cancel_event.is_set():
                 return "cancelled"
-            if response.tool_calls:
-                status = await tools.execute(run, turn, response)
-            else:
-                status = await accept_answer(
-                    run, turn, response, hooks=self.hooks, router=self.llm_router
-                )
+            if await run.apply_steering():
+                continue
+            try:
+                if response.tool_calls:
+                    status = await tools.execute(run, turn, response)
+                else:
+                    status = await accept_answer(
+                        run, turn, response, hooks=self.hooks, router=self.llm_router, projector=self.projector
+                    )
+            except SteeringPending:
+                continue
             if status is not None:
                 return status
         return "step_budget_exceeded"
 
+    async def _confirmed_actions(self, run: RunState) -> list[str]:
+        """Carry committed receipts through approval resume without echoing private payloads."""
+        from aegis_pa.runtime.public_search import public_text
+        from aegis_pa.runtime.read_evidence import limited_request
+
+        pending = []
+        branch = await run.tree.get_recent_branch(run.session_id, run.head, limit=64)
+        for node in reversed(branch):
+            if node["role"] == "user" and node["provenance"] == "owner_direct":
+                if limited_request(node["content"]):
+                    return []
+                anchors = extract_entity_anchors([node])
+                break
+            if node["role"] == "assistant" and not node.get("tool_calls"):
+                return []
+            meta = node.get("meta") or {}
+            if (node["role"] == "tool" and node["provenance"] in {"harness_hitl", "crash_recovery"}
+                    and meta.get("hitl_decision") == "approve" and meta.get("action_id")):
+                pending.append(node)
+        else:
+            return []
+        receipts = []
+        for node in reversed(pending):
+            row = await self.hitl_manager.get_action(node["meta"]["action_id"])
+            if (not row or row["status"] != "SUCCEEDED" or row["session_id"] != run.session_id
+                    or row["tool_call_id"] != node["tool_call_id"] or row["tool_name"] != node["tool_name"]):
+                continue
+            if row["tool_name"] == "calendar_create_event":
+                title = str(row["args"].get("summary") or "")
+                # Only share public references explicitly named by the owner and present
+                # on the approved event. Never emit a title, attendee list, link or event ID.
+                common = [value for value in anchors if value in title and public_text(value)
+                          and value.isalnum() and not value.isdecimal()]
+                label = "（" + "、".join(common[:3]) + "）" if common else ""
+                receipts.append("已创建日程" + label)
+            elif row["tool_name"] == "email_send":
+                receipts.append("已发送邮件")
+        return receipts
+
     async def _open_turn(self, run: RunState, turn: TurnState) -> None:
         if turn.prompt is not None:
-            await run.append(
+            user_node = await run.append(
                 announce=True,
                 node_type="user",
                 role="user",
                 content=turn.prompt,
                 provenance="owner_direct",
             )
+            turn.request_id = user_node["id"]
         recent = await run.tree.get_recent_branch(run.session_id, run.head, limit=8)
+        if turn.prompt is None and self.hitl_manager:
+            turn.confirmed_actions = await self._confirmed_actions(run)
         for node in recent:
             source = str(node.get("provenance") or "")
+            if node.get("tainted") or source == "subagent_handoff":
+                turn.taint.record_source("public_web", str(node.get("content") or "")[:1000])
             if (
                 source in TurnTaintState.PRIVATE_PROVENANCES
                 or source in TurnTaintState.UNTRUSTED_PROVENANCES
             ):
                 turn.taint.record_source(source, str(node.get("content") or "")[:1000])
-        turn.tools = await self._resolve_tools_schema(turn.domains)
+        visibility = await self._tool_visibility()
+        turn.tools = self.tool_registry.openai_schemas(**visibility)
+        directory = self.tool_registry.deferred_directory(**visibility)
+        turn.deferred = {line.partition(":")[0] for line in directory}
+        turn.directory = "\n".join(directory)
+        loader = self.projector.skill_loader
+        if loader:
+            turn.skills = await loader.directory_summary()

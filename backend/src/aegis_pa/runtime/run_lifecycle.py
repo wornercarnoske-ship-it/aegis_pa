@@ -10,11 +10,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from aegis_pa.db.models import RunExecutionRecord
 from aegis_pa.harness.delivery import DeliveryOutboxManager
 from aegis_pa.harness.observability import METRIC_RUNS_TOTAL
+from aegis_pa.infra.queue_backend import require_delivery
 from aegis_pa.runtime.run_results import RESERVATIONS, run_status, snapshot
 from aegis_pa.runtime.run_state import RunState, TurnState, usage_dict
 from aegis_pa.tenancy import get_tenant_context
@@ -30,7 +31,7 @@ class RunLifecycle:
     model: str
     delivery: DeliveryOutboxManager
 
-    async def claim(self, plan: dict[str, Any] | None) -> dict[str, Any] | None:
+    async def claim(self, plan: dict[str, Any] | None, *, continuing: bool = False) -> dict[str, Any] | None:
         """Consume each reservation once even after a lost Redis ACK."""
         session_id, run_id, head_id = self.run.session_id, self.run.run_id, self.run.head
         ctx = get_tenant_context()
@@ -39,6 +40,7 @@ class RunLifecycle:
             if session is None:
                 raise KeyError(session_id)
             rec = await sess.get(RunExecutionRecord, run_id, with_for_update=True)
+            await require_delivery()
             if rec is not None:
                 if (
                     rec.session_id != session_id
@@ -68,6 +70,16 @@ class RunLifecycle:
                     device_id=ctx.device_id,
                 )
                 sess.add(rec)
+            if continuing and not rec.budget_id:
+                previous = await sess.scalar(select(RunExecutionRecord).filter_by(
+                    session_id=session_id, tenant_id=ctx.tenant_id, user_id=ctx.user_id,
+                ).where(RunExecutionRecord.run_id != run_id).order_by(RunExecutionRecord.started_at.desc()).limit(1))
+                if previous and previous.status in {"AWAITING_APPROVAL", "INTERRUPTED"}:
+                    rec.budget_id = previous.budget_id or previous.run_id
+                    rec.remaining_ms = previous.remaining_ms
+            self.run.budget_id = rec.budget_id = rec.budget_id or run_id
+            if rec.remaining_ms is not None:
+                self.run.clock = self.run.clock.capped(rec.remaining_ms)
             if plan and not rec.plan_json:
                 rec.plan_json = json.dumps(plan, ensure_ascii=False)
             rec.status = "RUNNING"
@@ -88,6 +100,7 @@ class RunLifecycle:
         run = self.run
         now = datetime.now(timezone.utc)
         async with run.tree.db.session() as sess:
+            await require_delivery()
             updated = await sess.execute(
                 update(RunExecutionRecord)
                 .where(
@@ -99,6 +112,8 @@ class RunLifecycle:
                 .values(
                     status=status,
                     outcome=outcome,
+                    remaining_ms=run.clock.remaining_ms,
+                    deadline_outcome=(run.deadline_outcome or run.clock.outcome) if status == "TIMED_OUT" else None,
                     step=run.step,
                     head_node_id=run.head,
                     heartbeat_at=now,
@@ -116,6 +131,8 @@ class RunLifecycle:
                 while True:
                     # Subscribe first. Pub/Sub wakes us, only the durable queue carries messages.
                     for kind, payload in await run.redis.drain_control_signals(run.session_id):
+                        if payload.get("run_id") and payload["run_id"] != run.run_id:
+                            continue
                         if kind == "cancel":
                             controller.cancel_event.set()
                         elif kind == "steer" and payload.get("content"):
@@ -200,6 +217,7 @@ class RunLifecycle:
         if status == "completed" and not (run.answer or {}).get("content", "").strip():
             status = "empty_response"
         terminal = run_status(status)
+        await run.refresh_usage()
         if not await self.checkpoint(
             terminal, status if terminal in ("FAILED", "TIMED_OUT") else "", outcome=status
         ):
@@ -222,6 +240,8 @@ class RunLifecycle:
             "evidence": run.evidence,
             "usage": usage_dict(run.usage),
         }
+        if terminal == "TIMED_OUT":
+            result["deadline_outcome"] = run.deadline_outcome or run.clock.outcome
         if run.is_task:
             if terminal == "TIMED_OUT":
                 nodes = await run.tree.get_branch_path(run.session_id)

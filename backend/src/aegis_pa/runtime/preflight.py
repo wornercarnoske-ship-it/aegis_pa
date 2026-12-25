@@ -108,6 +108,7 @@ class ExecutionPlan:
     validation_repairs: list[str] = field(default_factory=list)
     rejudge_count: int = 0
     reroute_count: int = 0
+    team: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -125,6 +126,7 @@ class ExecutionPlan:
             "validation_repairs": list(self.validation_repairs),
             "rejudge_count": self.rejudge_count,
             "reroute_count": self.reroute_count,
+            **({"team": self.team} if self.team else {}),
         }
 
     @classmethod

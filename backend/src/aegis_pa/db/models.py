@@ -36,6 +36,10 @@ class SessionRecord(Base):
     title: Mapped[str] = mapped_column(String(200), default="新对话")
     active_head_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     model_override: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    steering_json: Mapped[str] = mapped_column(Text, default="[]")
+    plan_steps_json: Mapped[str] = mapped_column(Text, default="[]")
+    cancellation_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    unlocked_tools_json: Mapped[str] = mapped_column(Text, default="[]")
     compaction_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -86,6 +90,7 @@ class UsageEntryRecord(Base):
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     run_id: Mapped[str] = mapped_column(String(64), index=True)
     trace_id: Mapped[str] = mapped_column(String(64), default="")
+    budget_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tier: Mapped[str] = mapped_column(String(32), default="main")  # main | fast | decision | compaction
     model: Mapped[str] = mapped_column(String(128))
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -209,6 +214,8 @@ class MemoryItemRecord(Base):
     source_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     source_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     embedding_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    vector_target: Mapped[str | None] = mapped_column(String(64))
+    pg_vector_target: Mapped[str | None] = mapped_column(String(64))
     recall_count: Mapped[int] = mapped_column(Integer, default=0)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -245,7 +252,7 @@ class RoutineRecord(Base):
 
 
 class SubAgentTaskRecord(Base):
-    """Async Sub-Agent background tasks (deep research / CSV file analysis in L3 sandbox)."""
+    """Async Sub-Agent background tasks (read-only research)."""
 
     __tablename__ = "subagent_tasks"
 
@@ -255,7 +262,12 @@ class SubAgentTaskRecord(Base):
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     role: Mapped[str] = mapped_column(String(64), default="analyst")
     goal: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(24), default="QUEUED")  # QUEUED | RUNNING | SUCCEEDED | FAILED
+    batch_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    job_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    job_payload: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    dispatched_until: Mapped[float | None] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="QUEUED")  # 包括 PARTIAL 和 SKIPPED_DEPENDENCY_FAILED
     result_text: Mapped[str] = mapped_column(Text, default="")
     artifacts_json: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -308,6 +320,9 @@ class RunExecutionRecord(Base):
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     status: Mapped[str] = mapped_column(String(32), default="RUNNING", index=True)
     outcome: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    budget_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    remaining_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    deadline_outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)
     plan_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     resume_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     dispatch_attempts: Mapped[int] = mapped_column(Integer, default=0)

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Clock, Play, Plug, Sparkles, X } from "lucide-react";
 import { api } from "../api";
+import { JournalPanel } from "./JournalPanel";
 import type { MCPServerStatus, MemoryItem, RoutineItem } from "../types";
 
 interface RoutinesMemoryDialogProps {
@@ -11,7 +12,7 @@ interface RoutinesMemoryDialogProps {
 export function RoutinesMemoryDialog({ open, onClose }: RoutinesMemoryDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [tab, setTab] = useState<"routines" | "memory" | "mcp">("routines");
+  const [tab, setTab] = useState<"routines" | "memory" | "journal" | "mcp">("routines");
   const [routines, setRoutines] = useState<RoutineItem[]>([]);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [embedBackend, setEmbedBackend] = useState("");
@@ -126,11 +127,12 @@ export function RoutinesMemoryDialog({ open, onClose }: RoutinesMemoryDialogProp
       </div>
 
       <div className="border-b border-[var(--border-hairline)] px-5 pt-2">
-        <div role="tablist" className="flex gap-5 text-[13px]">
+        <div role="tablist" className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
           {(
             [
               ["routines", `主动巡检 Routines (${routines.length})`],
-              ["memory", `五层记忆与 Dreaming (${memories.length})`],
+              ["journal", "个人记忆与技能"],
+              ["memory", `历史记忆整理 (${memories.length})`],
               ["mcp", `MCP 钉扎状态 (${mcpServers.length})`],
             ] as const
           ).map(([id, label]) => (
@@ -153,6 +155,7 @@ export function RoutinesMemoryDialog({ open, onClose }: RoutinesMemoryDialogProp
       </div>
 
       <div className="max-h-[70vh] space-y-4 overflow-y-auto p-5 text-[13px]">
+        {tab === "journal" && open && <JournalPanel />}
         {tab === "routines" && (
           <div className="space-y-3">
             <p className="text-xs text-[var(--text-secondary)]">

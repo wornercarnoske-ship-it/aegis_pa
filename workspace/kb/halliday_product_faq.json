@@ -1,0 +1,664 @@
+[
+  {
+    "doc_id": "dw-water",
+    "title": "DigiWindow 眼镜与指环防水",
+    "question": "下雨时还能戴着 DigiWindow 吗？",
+    "answer": "眼镜和控制指环的防护等级均为 IP54，能防尘和防泼溅。遇到大雨应避免继续淋水，也不要戴着游泳、淋浴或直接冲洗。",
+    "category": "硬件",
+    "acl_role": "public",
+    "keywords": [
+      "防水",
+      "雨天",
+      "淋雨",
+      "戒指",
+      "防溅"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/54260824981657-Are-Halliday-Digiwindow-Glasses-waterproof-Can-they-be-used-in-rainy-weather"
+    ]
+  },
+  {
+    "doc_id": "g2-power",
+    "title": "G2 电池与续航",
+    "question": "G2 一次充满电能使用多久？",
+    "answer": "常规使用约 12 小时，高强度使用最长约 3 小时。实际时长取决于使用方式。",
+    "category": "硬件",
+    "acl_role": "public",
+    "keywords": [
+      "电量",
+      "重度使用",
+      "耗电",
+      "待机"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "g2-charge",
+    "title": "G2 磁吸充电",
+    "question": "G2 用什么充电方式，能快速补电吗？",
+    "answer": "使用磁吸充电。官方给出的快充数据为从 0% 充至 80% 约需 20 分钟。",
+    "category": "硬件",
+    "acl_role": "public",
+    "keywords": [
+      "快充",
+      "充电器",
+      "充多久",
+      "电池"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://www.hallidayglobal.com/",
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "g2-display",
+    "title": "G2 双目显示规格",
+    "question": "两只眼睛都能看到画面吗？显示是什么颜色？",
+    "answer": "双目光波导显示，左右眼各为 600 × 300 像素，显示颜色为绿色，视场角为 25.2°。",
+    "category": "硬件",
+    "acl_role": "public",
+    "keywords": [
+      "分辨率",
+      "双眼",
+      "屏幕",
+      "绿字",
+      "FOV"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://www.hallidayglobal.com/"
+    ]
+  },
+  {
+    "doc_id": "g2-camera",
+    "title": "G2 摄像头与拍摄",
+    "question": "眼镜可以拍照或录视频吗？",
+    "answer": "G2 没有内置摄像头，无法拍照或录像。",
+    "category": "硬件",
+    "acl_role": "public",
+    "keywords": [
+      "相机",
+      "摄影",
+      "拍视频",
+      "隐私"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://www.hallidayglobal.com/"
+    ]
+  },
+  {
+    "doc_id": "g2-audio",
+    "title": "G2 语音拾音与扬声器",
+    "question": "G2 的麦克风和耳机是什么配置？",
+    "answer": "眼镜配备四麦克风阵列和开放式扬声器阵列。",
+    "category": "硬件",
+    "acl_role": "public",
+    "keywords": [
+      "通话",
+      "收音",
+      "麦克风",
+      "音频",
+      "喇叭"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://www.hallidayglobal.com/"
+    ]
+  },
+  {
+    "doc_id": "g2-link",
+    "title": "G2 蓝牙配对与 Wi-Fi 更新",
+    "question": "能直接用 Wi-Fi 联网吗？",
+    "answer": "通过蓝牙 5.4 连接手机。2.4 GHz Wi-Fi 用于加速 OTA 固件更新，眼镜不直接接入普通无线网络。",
+    "category": "硬件",
+    "acl_role": "public",
+    "keywords": [
+      "Bluetooth",
+      "连接",
+      "升级",
+      "配对",
+      "OTA"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://www.hallidayglobal.com/",
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "g2-ip",
+    "title": "G2 防尘防水等级",
+    "question": "G2 眼镜标注的防护等级是多少？",
+    "answer": "G2 规格表标注 IP54 防尘防水等级。",
+    "category": "硬件",
+    "acl_role": "public",
+    "keywords": [
+      "防护",
+      "IP54",
+      "防水",
+      "眼镜"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://www.hallidayglobal.com/"
+    ]
+  },
+  {
+    "doc_id": "g2-app",
+    "title": "G2 手机应用下载",
+    "question": "安卓手机和苹果手机都能安装 Halliday 吗？",
+    "answer": "iOS 可在 App Store 下载，Android 可在 Google Play 下载。",
+    "category": "软件",
+    "acl_role": "public",
+    "keywords": [
+      "系统兼容",
+      "安装",
+      "App",
+      "安卓",
+      "苹果"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "g2-language",
+    "title": "G2 翻译与会议语言",
+    "question": "实时翻译和 Meeting Flow 能识别哪些语言？",
+    "answer": "两项功能均支持超过 45 种语言，包括中文、英语、日语和韩语。",
+    "category": "软件",
+    "acl_role": "public",
+    "keywords": [
+      "语种",
+      "日文",
+      "韩文",
+      "翻译",
+      "会议"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "g2-menu",
+    "title": "G2 系统界面语言",
+    "question": "眼镜设置菜单和手机应用能切换成中文吗？",
+    "answer": "目前 G2 系统及 Halliday App 界面仅支持英语。翻译功能有独立的语言支持范围。",
+    "category": "软件",
+    "acl_role": "public",
+    "keywords": [
+      "显示语言",
+      "系统语言",
+      "界面",
+      "英文",
+      "菜单"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "g2-transcript",
+    "title": "G2 翻译原文和会后回看",
+    "question": "翻译时能同时保留原句吗？",
+    "answer": "原文和译文可同屏查看。手机端可跟随实时转写，也可以在会话结束后回看。",
+    "category": "软件",
+    "acl_role": "public",
+    "keywords": [
+      "双语",
+      "对照",
+      "字幕",
+      "手机",
+      "翻译记录"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://www.hallidayglobal.com/translate"
+    ]
+  },
+  {
+    "doc_id": "g2-meeting",
+    "title": "G2 的 Meeting Flow",
+    "question": "DigiWindow 也有自动整理会议纪要的 Meeting Flow 吗？",
+    "answer": "Meeting Flow 是 G2 的专属功能，能跟进讨论、记录决定并在会后整理笔记。",
+    "category": "软件",
+    "acl_role": "public",
+    "keywords": [
+      "会议记录",
+      "总结",
+      "笔记",
+      "型号差异"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "g2-api",
+    "title": "G2 开发者接口",
+    "question": "能通过开发者 API 给眼镜接入其他 AI 助手吗？",
+    "answer": "目前 G2 没有开放第三方开发接口，也不支持接入外部助手或大模型。",
+    "category": "软件",
+    "acl_role": "public",
+    "keywords": [
+      "SDK",
+      "API",
+      "第三方",
+      "模型",
+      "集成"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "dw-lens",
+    "title": "DigiWindow 更换镜片",
+    "question": "能在本地眼镜店给 DigiWindow 换镜片吗？",
+    "answer": "可以在眼镜店更换常规平光、处方或太阳镜片。自行更换或第三方改装可能影响保修。",
+    "category": "镜片",
+    "acl_role": "public",
+    "keywords": [
+      "配镜",
+      "门店",
+      "近视",
+      "换片"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/54260723420185-Can-I-replace-the-lenses-on-my-Halliday-Digiwindow-Glasses"
+    ]
+  },
+  {
+    "doc_id": "g2-lens",
+    "title": "G2 处方镜片定制",
+    "question": "可以在附近的眼镜店为 G2 配近视镜片吗？",
+    "answer": "G2 的光波导系统对装配精度有要求，目前处方镜片由 Halliday 定制，暂不支持当地门店配制。",
+    "category": "镜片",
+    "acl_role": "public",
+    "keywords": [
+      "线下",
+      "配镜",
+      "度数",
+      "换片",
+      "近视"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "g2-lens-type",
+    "title": "G2 镜片类型",
+    "question": "G2 支持渐进多焦点或变色镜片吗？",
+    "answer": "目前支持单光处方镜片，暂不提供渐进镜片和光致变色镜片。",
+    "category": "镜片",
+    "acl_role": "public",
+    "keywords": [
+      "渐进",
+      "变色",
+      "多焦点",
+      "单光"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "shipping",
+    "title": "发货通知与物流跟踪",
+    "question": "如何查 G2 订单的物流单号？",
+    "answer": "下单确认和发货通知分开发送。发货后查看通知中的运单号和跟踪链接。",
+    "category": "订单售后",
+    "acl_role": "public",
+    "keywords": [
+      "快递",
+      "包裹",
+      "追踪",
+      "物流查询"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "warranty-term",
+    "title": "官方有限保修期限",
+    "question": "从哪天开始计算眼镜保修期？",
+    "answer": "直接购买的眼镜从签收日起保修一年。当地规定的期限更长时按当地规定执行。",
+    "category": "订单售后",
+    "acl_role": "public",
+    "keywords": [
+      "质保",
+      "保多久",
+      "收货",
+      "保修政策"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60153219649049-Warranty-Policy"
+    ]
+  },
+  {
+    "doc_id": "warranty-scope",
+    "title": "材料与工艺缺陷保修范围",
+    "question": "自己摔坏的眼镜能免费保修吗？",
+    "answer": "有限保修覆盖材料和工艺缺陷。意外损坏、误用或疏忽造成的损坏属于除外情形。",
+    "category": "订单售后",
+    "acl_role": "public",
+    "keywords": [
+      "摔坏",
+      "人为损坏",
+      "质量问题",
+      "维修"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60153219649049-Warranty-Policy"
+    ]
+  },
+  {
+    "doc_id": "warranty-claim",
+    "title": "申请保修的凭证",
+    "question": "报修需要准备哪些材料？",
+    "answer": "向 Halliday 客服说明故障并提供购买证明。获得批准后，按客服指引随产品寄回凭证。",
+    "category": "订单售后",
+    "acl_role": "public",
+    "keywords": [
+      "售后",
+      "保修流程",
+      "购买凭证",
+      "故障"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60153219649049-Warranty-Policy"
+    ]
+  },
+  {
+    "doc_id": "return-standard",
+    "title": "平光眼镜退货期限",
+    "question": "一单多件分批签收，非处方眼镜的退货期怎么算？",
+    "answer": "符合条件的非处方眼镜需在各件送达后 14 天内提出退货申请。保留购买证明，商品应保持原状。",
+    "category": "订单售后",
+    "acl_role": "public",
+    "keywords": [
+      "退货窗口",
+      "平光",
+      "分开发货",
+      "多件"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60153096407321-Return-Refund-Policy"
+    ]
+  },
+  {
+    "doc_id": "return-custom",
+    "title": "定制处方眼镜退货限制",
+    "question": "定制近视眼镜做好后还能因为不喜欢而退货吗？",
+    "answer": "处方镜片按个人参数定制，完成装配后通常无法退货。产品缺陷或发错货时可联系售后处理。",
+    "category": "订单售后",
+    "acl_role": "public",
+    "keywords": [
+      "退款",
+      "定制镜片",
+      "退换货",
+      "错发"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60153096407321-Return-Refund-Policy"
+    ]
+  },
+  {
+    "doc_id": "return-cancel",
+    "title": "G2 订单取消时间",
+    "question": "刚下单的 G2 可以取消吗？",
+    "answer": "官方 FAQ 列明购买后 24 小时内可以申请取消并全额退款，超出该时限的处方订单无法取消。",
+    "category": "订单售后",
+    "acl_role": "public",
+    "keywords": [
+      "撤单",
+      "取消订单",
+      "退款",
+      "定制"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "https://support.hallidayglobal.com/hc/en-us/articles/60154389484825-General-FAQs"
+    ]
+  },
+  {
+    "doc_id": "pa-read",
+    "title": "R0 只读查询",
+    "question": "R0 能做什么操作？",
+    "answer": "R0 可以查询天气、行情等信息。查看邮箱、日历等受限数据仍需相应读取授权。",
+    "category": "助理权限",
+    "acl_role": "public",
+    "keywords": [
+      "只读",
+      "权限",
+      "查询",
+      "授权"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "backend/src/aegis_pa/runtime/capabilities.py"
+    ]
+  },
+  {
+    "doc_id": "pa-draft",
+    "title": "W1 可逆写入与邮件草稿",
+    "question": "生成邮件草稿会直接发给收件人吗？",
+    "answer": "email_draft 是 W1 可逆操作，创建草稿不会投递邮件。正式发送需要另行确认。",
+    "category": "助理权限",
+    "acl_role": "public",
+    "keywords": [
+      "起草",
+      "草稿箱",
+      "可撤销",
+      "邮件"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "backend/src/aegis_pa/runtime/capabilities.py"
+    ]
+  },
+  {
+    "doc_id": "pa-send",
+    "title": "W2 发送邮件和创建日程",
+    "question": "什么操作会弹出人工审批？",
+    "answer": "正式发送邮件或创建日历事件属于 W2，需先核对操作内容并确认。",
+    "category": "助理权限",
+    "acl_role": "public",
+    "keywords": [
+      "审批卡",
+      "人工确认",
+      "发送",
+      "写入日历"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "backend/src/aegis_pa/runtime/capabilities.py"
+    ]
+  },
+  {
+    "doc_id": "pa-block",
+    "title": "W3 支付和交易禁区",
+    "question": "授权之后能让助理代我付款或买股票吗？",
+    "answer": "不能。转账、付款和实盘交易属于 W3 禁止操作。助理可提供比价或行情查询。",
+    "category": "助理权限",
+    "acl_role": "public",
+    "keywords": [
+      "禁止",
+      "下单",
+      "支付",
+      "股票交易"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "backend/src/aegis_pa/runtime/capabilities.py"
+    ]
+  },
+  {
+    "doc_id": "pa-idempotency",
+    "title": "同一审批重复确认的幂等保护",
+    "question": "邮件发送审批被重复点击会重新执行吗？",
+    "answer": "同一操作按 action_id 识别。重复确认同一张审批卡不会再次触发发送。若结果待核对，请先查看回执。",
+    "category": "助理权限",
+    "acl_role": "public",
+    "keywords": [
+      "幂等",
+      "同意",
+      "连点",
+      "重复发送",
+      "两封邮件"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "backend/src/aegis_pa/harness/hitl.py"
+    ]
+  },
+  {
+    "doc_id": "pa-cancel",
+    "title": "取消任务与已执行操作",
+    "question": "停止任务会撤销已经发出的邮件吗？",
+    "answer": "取消会一并撤销尚未执行的待审批项。已经成功的外部操作会保留执行记录，不能靠停止任务撤回。",
+    "category": "助理权限",
+    "acl_role": "public",
+    "keywords": [
+      "终止",
+      "待确认",
+      "取消审批",
+      "已发送"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "README.md"
+    ]
+  },
+  {
+    "doc_id": "pa-deadline",
+    "title": "X-Halliday-Deadline-Ms 剩余预算",
+    "question": "转发请求时如何传递超时预算？",
+    "answer": "该头携带剩余毫秒数。出站前扣除 200 毫秒预留，每一跳都沿用已有预算。",
+    "category": "支持排查",
+    "acl_role": "internal_support",
+    "keywords": [
+      "请求头",
+      "限时",
+      "毫秒",
+      "EGRESS_RESERVE_MS"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "backend/src/aegis_pa/runtime/deadline.py"
+    ]
+  },
+  {
+    "doc_id": "pa-outcome",
+    "title": "X-Halliday-Deadline-Outcome 超时分类",
+    "question": "如何区分入口预算耗尽、本跳上限与上游慢响应？",
+    "answer": "caller_exhausted 表示调用方预算耗尽，hop_cap 表示本跳触达上限，upstream_slow 表示上游响应过慢。",
+    "category": "支持排查",
+    "acl_role": "internal_support",
+    "keywords": [
+      "超时",
+      "原因",
+      "Outcome",
+      "响应头"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "backend/src/aegis_pa/runtime/deadline.py"
+    ]
+  },
+  {
+    "doc_id": "pa-bad-header",
+    "title": "HTTP 400 Invalid deadline",
+    "question": "为什么设置了超时请求头会返回 400？",
+    "answer": "检查是否重复传入预算头。请求值应为 ASCII 数字，最多六位且不超过 600000。",
+    "category": "支持排查",
+    "acl_role": "internal_support",
+    "keywords": [
+      "格式",
+      "错误码",
+      "请求头",
+      "重复"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "backend/src/aegis_pa/api/deadlines.py"
+    ]
+  },
+  {
+    "doc_id": "pa-dlp",
+    "title": "DLP_OTP_CODE 出站告警",
+    "question": "邮件审批为什么出现一次性验证码风险提示？",
+    "answer": "出站扫描会检查邮件或日历内容。命中验证码规则时会记录此告警，W2 动作会标记为高风险。",
+    "category": "支持排查",
+    "acl_role": "internal_support",
+    "keywords": [
+      "动态码",
+      "验证码",
+      "告警",
+      "风险"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "backend/src/aegis_pa/runtime/hooks.py"
+    ]
+  },
+  {
+    "doc_id": "pa-review",
+    "title": "FAILED_NEEDS_REVIEW 回执核对",
+    "question": "外部写操作失联后为什么没有自动重试？",
+    "answer": "无法确认执行结果的操作需要人工核对。先确认外部记录，避免盲目重试造成重复写入。",
+    "category": "支持排查",
+    "acl_role": "internal_support",
+    "keywords": [
+      "错误码",
+      "人工复核",
+      "失联",
+      "对账"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "README.md",
+      "backend/src/aegis_pa/harness/hitl.py"
+    ]
+  },
+  {
+    "doc_id": "pa-grant",
+    "title": "只读委托 X-Halliday-PA-Grant",
+    "question": "QA 读取授权的有效期和范围是什么？",
+    "answer": "通过 /api/memory/qa-grant 签发的只读授权有效期为 300 秒，绑定账号，禁止写入和任意工具调用。",
+    "category": "支持排查",
+    "acl_role": "internal_support",
+    "keywords": [
+      "委托",
+      "授权过期",
+      "TTL",
+      "只读"
+    ],
+    "updated_at": "2026-12-24",
+    "source": [
+      "docs/personal-memory.md"
+    ]
+  }
+]

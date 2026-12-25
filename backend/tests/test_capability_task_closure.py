@@ -62,13 +62,6 @@ class ClosureScriptedRouter:
                 usage=LLMUsage(prompt_tokens=65, completion_tokens=24),
             )
 
-        # Scenario: L2 CSV sandbox synthesis
-        if "CSV" in last_user or "环比" in last_user:
-            return LLMResponse(
-                content="已通过 L2 沙箱脚本完成 3 份账单 CSV 合并与环比计算：本月总支出 ¥12,480，环比下降 8.4%。",
-                usage=LLMUsage(prompt_tokens=75, completion_tokens=28),
-            )
-
         # Scenario: Mixed request (executable hotel/weather + blocked payment/wechat)
         if "静安寺" in last_user and "酒店" in last_user and "行程规划" not in last_user:
             if not any(m.get("name") == "hotel_search" or "静安雅致酒店 ¥680" in str(m.get("content") or "") for m in tool_msgs):
@@ -185,9 +178,6 @@ def _register_test_tools(harness: AegisHarness, *, slow_delay: float = 0.35) -> 
     async def email_search(args: dict[str, Any]) -> ToolOutcome:
         return ToolOutcome(content="航班确认单 MU5101。", provenance="trusted_local")
 
-    async def codemode_run(args: dict[str, Any]) -> ToolOutcome:
-        return ToolOutcome(content="环比计算完成：-8.4%。", provenance="trusted_local")
-
     for spec in (
         ToolSpec(
             name="slow_research",
@@ -234,15 +224,6 @@ def _register_test_tools(harness: AegisHarness, *, slow_delay: float = 0.35) -> 
             handler=email_search,
             category="email",
             required_google_capability="gmail_read",
-        ),
-        ToolSpec(
-            name="codemode_run",
-            description="沙箱代码计算",
-            parameters={"type": "object", "properties": {"code": {"type": "string"}}},
-            risk_level="R0",
-            provenance="trusted_local",
-            handler=codemode_run,
-            category="sandbox",
         ),
     ):
         harness.register_tool(spec)
@@ -434,8 +415,8 @@ async def test_3_mixed_capability_boundary_handoff_gap_ledger_and_dynamic_mcp_un
 
 
 @pytest.mark.asyncio
-async def test_4_missing_auth_suspend_resume_and_l2_sandbox_non_refusal(tmp_path: Path) -> None:
-    """Scenario 4: Missing OAuth suspends with minimal scope & auto-resumes on grant; L2 CSV synthesis is NOT refused."""
+async def test_4_missing_auth_suspend_resume(tmp_path: Path) -> None:
+    """Scenario 4: Missing OAuth suspends with minimal scope & auto-resumes on grant."""
     router = ClosureScriptedRouter()
     async with await AegisHarness.create(
         workspace_dir=tmp_path,
@@ -469,12 +450,6 @@ async def test_4_missing_auth_suspend_resume_and_l2_sandbox_non_refusal(tmp_path
         remaining = await harness.suspension_manager.list_suspensions(status="SUSPENDED")
         assert remaining == []
 
-        # L2 Synthesizable long-tail CSV calculation is routed to sandbox_synthesis (NOT refused!)
-        csv_res = await harness.send_main("把这 3 份消费账单 CSV 合并并计算环比增长率")
-        assert csv_res["status"] == "completed"
-        assert csv_res["plan"]["selected_domains"] == ["sandbox_synthesis"]
-        assert csv_res["handoff"] is None
-        assert "-8.4%" in csv_res["content"] or "8.4%" in csv_res["content"]
 
 
 @pytest.mark.asyncio
@@ -545,8 +520,8 @@ async def test_5_two_layer_validator_history_review_and_ondemand_reroute(tmp_pat
         assert rev_two["verdict"] == "clarify"
         assert len(rev_two["options"]) == 2
 
-        # (D) Stage-2 on-demand tool loading (strict subset) + controlled capability reroute (web_search -> weather_forecast)
-        full_count = len(harness.tool_registry.openai_schemas())
+        # (D) 固定工具表和受控转交 (web_search -> weather_forecast)
+        full_count = len(harness.tool_registry.openai_schemas(**await harness.runtime._tool_visibility()))
         rr_res = await harness.runtime.run_turn(
             session_id=(await harness.create_session("reroute"))["id"],
             user_message="触发转交查一下上海天气",
@@ -555,9 +530,9 @@ async def test_5_two_layer_validator_history_review_and_ondemand_reroute(tmp_pat
         rr_text = str(rr_res.get("content") or (rr_res.get("assistant_node") or {}).get("content") or "")
         assert "22°C" in rr_text
         assert counters["weather_calls"] == 1
-        # Initial call only loaded web_research + recall subset (< full catalog), then reroute expanded to weather_time
-        assert router.tool_schema_counts[0] < full_count
-        assert router.tool_schema_counts[1] > router.tool_schema_counts[0]
+        assert full_count < len(harness.tool_registry.openai_schemas(exposure="all"))
+        assert router.tool_schema_counts[:2] == [full_count, full_count]
+        assert router.calls[0]["tools"] == router.calls[1]["tools"]
 
 
 @pytest.mark.asyncio
@@ -679,7 +654,6 @@ async def test_7_fastapi_closure_endpoints_and_deadline_header_validation(tmp_pa
             assert cap_resp.status_code == 200
             caps = cap_resp.json()["capabilities"]
             assert any(c["key"] == "payment_checkout" and c["availability"] == "forbidden" for c in caps)
-            assert any(c["key"] == "sandbox_synthesis" and c["tier"] == "synthesizable" for c in caps)
 
             # 2) Invalid X-Deadline-Ms fails fast with HTTP 400
             bad_dl = await client.post(

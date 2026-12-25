@@ -136,7 +136,9 @@ def register_email_tools(
                 params={"q": " ".join(q_parts), "maxResults": limit},
             )
             resp.raise_for_status()
-            msg_stubs = resp.json().get("messages") or []
+            page = resp.json()
+            has_more = bool(page.get("nextPageToken"))
+            msg_stubs = page.get("messages") or []
             items: list[dict[str, Any]] = []
             for stub in msg_stubs[:limit]:
                 mid = stub["id"]
@@ -149,7 +151,7 @@ def register_email_tools(
                     },
                 )
                 if mresp.status_code != 200:
-                    continue
+                    raise ValueError("部分 Gmail 元数据读取失败，不能确认完整结果")
                 md = mresp.json()
                 hdrs = {
                     h["name"].lower(): h["value"]
@@ -190,8 +192,10 @@ def register_email_tools(
                         )
                     if conds:
                         stmt = stmt.where(or_(*conds))
-                stmt = stmt.order_by(desc(LocalEmailRecord.received_at)).limit(limit)
+                stmt = stmt.order_by(desc(LocalEmailRecord.received_at)).limit(limit + 1)
                 rows = (await sess.execute(stmt)).scalars().all()
+                has_more = len(rows) > limit
+                rows = rows[:limit]
             items = [
                 {
                     "id": r.id,
@@ -215,7 +219,7 @@ def register_email_tools(
         if not items:
             return ToolOutcome(
                 content=f"邮箱检索（source={source}, folder={folder}, query='{query}'）未找到匹配邮件。",
-                details={"card_type": "email_list", "source": source, "items": []},
+                details={"card_type": "email_list", "source": source, "has_more": has_more, "items": []},
                 provenance="private_email",
             )
 
@@ -228,7 +232,7 @@ def register_email_tools(
             )
         return ToolOutcome(
             content="\n".join(lines),
-            details={"card_type": "email_list", "source": source, "items": items},
+            details={"card_type": "email_list", "source": source, "has_more": has_more, "items": items},
             provenance="private_email",
         )
 
@@ -340,7 +344,8 @@ def register_email_tools(
         if not to or not subject:
             return ToolOutcome(content="创建草稿需要提供收件人 (to) 和主题 (subject)。", ok=False)
 
-        msg_id_hdr = f"<draft-{uuid.uuid4().hex[:16]}@aegis.local>"
+        draft_key = str(args.get("_action_id") or uuid.uuid4().hex)
+        msg_id_hdr = f"<draft-{draft_key[:32]}@aegis.local>"
 
         if await _use_real_gmail(need_write=True):
             raw = _build_rfc2822_raw(
@@ -355,7 +360,7 @@ def register_email_tools(
             source = "gmail_api"
         elif settings.enable_local_mail_cal_sandbox:
             ctx = get_tenant_context()
-            draft_id = f"draft_{uuid.uuid4().hex[:10]}"
+            draft_id = f"draft_{draft_key[:32]}"
             async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 sess.add(
                     LocalEmailRecord(

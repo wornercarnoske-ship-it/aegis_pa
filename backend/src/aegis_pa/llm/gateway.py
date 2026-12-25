@@ -10,10 +10,12 @@ from typing import Any, Awaitable, Callable
 
 import httpx
 
+from aegis_pa.runtime.deadline import DeadlineExceeded
+
 from aegis_pa.config import Settings
 from aegis_pa.harness.observability import METRIC_LLM_ENDPOINT_SWITCHES, METRIC_LLM_TTFT, METRIC_TENANT_QUOTA_REJECTS
 from aegis_pa.infra.redis_client import RedisControlPlane
-from aegis_pa.llm.providers import BaseLLMProvider
+from aegis_pa.llm.providers import BaseLLMProvider, OpenAICompatibleProvider
 from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
@@ -224,6 +226,8 @@ async def stream_with_ttft_and_hedge(
     cancel_event: asyncio.Event | None,
     ttft_timeout_seconds: float,
     hedge_delay_seconds: float,
+    json_mode: bool = False,
+    response_schema: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], UpstreamEndpoint, bool]:
     """Execute upstream LLM stream with TTFT stall timeout, zero-duplicate hedged failover, and 429 cooldowns.
 
@@ -245,12 +249,15 @@ async def stream_with_ttft_and_hedge(
         t0 = time.perf_counter()
         ttft_recorded = False
 
-        async def _buf_tok(delta: str) -> None:
+        def signal_first_delta() -> None:
             nonlocal ttft_recorded
             if not ttft_recorded:
                 ttft_recorded = True
                 METRIC_LLM_TTFT.labels(endpoint_id=ep.id, model=eff_model).observe(time.perf_counter() - t0)
                 first_byte_evt.set()
+
+        async def _buf_tok(delta: str) -> None:
+            signal_first_delta()
             if winner_state.get("winner") == ep.id:
                 while buf_toks:
                     if on_token:
@@ -263,11 +270,7 @@ async def stream_with_ttft_and_hedge(
                 buf_toks.append(delta)
 
         async def _buf_reason(delta: str) -> None:
-            nonlocal ttft_recorded
-            if not ttft_recorded:
-                ttft_recorded = True
-                METRIC_LLM_TTFT.labels(endpoint_id=ep.id, model=eff_model).observe(time.perf_counter() - t0)
-                first_byte_evt.set()
+            signal_first_delta()
             if winner_state.get("winner") == ep.id:
                 while buf_reason:
                     if on_reasoning:
@@ -314,10 +317,13 @@ async def stream_with_ttft_and_hedge(
                 on_token=_buf_tok,
                 on_reasoning=_buf_reason,
                 cancel_event=cancel_event,
+                **({
+                    "on_tool_delta": signal_first_delta,
+                    "json_mode": json_mode,
+                    **({"response_schema": response_schema} if response_schema else {}),
+                } if isinstance(prov, OpenAICompatibleProvider) else {}),
             )
-            if not ttft_recorded:
-                METRIC_LLM_TTFT.labels(endpoint_id=ep.id, model=eff_model).observe(time.perf_counter() - t0)
-                first_byte_evt.set()
+            signal_first_delta()
             # If we already won or no winner was set yet, claim and flush buffered tokens
             if winner_state.get("winner") is None:
                 winner_state["winner"] = ep.id
@@ -345,8 +351,9 @@ async def stream_with_ttft_and_hedge(
 
         async def _await_first_byte_or_done(task: asyncio.Task[Any], evt: asyncio.Event) -> None:
             waiter_evt = asyncio.create_task(evt.wait())
-            done, _ = await asyncio.wait({task, waiter_evt}, return_when=asyncio.FIRST_COMPLETED)
-            if waiter_evt not in done:
+            try:
+                await asyncio.wait({task, waiter_evt}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
                 waiter_evt.cancel()
 
         try:
@@ -432,13 +439,17 @@ async def stream_with_ttft_and_hedge(
                 await asyncio.gather(task_backup, return_exceptions=True)
                 raise
 
+        except DeadlineExceeded:
+            task_primary.cancel()
+            await asyncio.gather(task_primary, return_exceptions=True)
+            raise
         except httpx.HTTPStatusError as exc:
             task_primary.cancel()
             await asyncio.gather(task_primary, return_exceptions=True)
             last_exc = exc
             status = exc.response.status_code
-            if status in (429, 502, 503, 504):
-                retry_after = float(exc.response.headers.get("Retry-After", "8"))
+            if status in (429, 502, 503, 504) or (status == 500 and ep.tier == "fast"):
+                retry_after = float(exc.response.headers.get("Retry-After", "60" if status == 500 else "8"))
                 await redis_cp.set_cooldown(ep.cooldown_key, min(60.0, max(2.0, retry_after)))
                 if idx + 1 < total:
                     METRIC_LLM_ENDPOINT_SWITCHES.labels(

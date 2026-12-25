@@ -394,3 +394,22 @@ async def test_queued_main_turn_keeps_explicit_branch_across_workbench_requests(
                 assert branch[-1]["parent_id"] == parent["id"]
                 assert [n["content"] for n in branch] == [parent["content"], question]
         assert await worker.process_one() is None
+
+async def test_dequeue_expired_before_recovery_has_no_user_or_model_call(tmp_path: Path):
+    from sqlalchemy import select
+    from aegis_pa.db.models import UsageEntryRecord
+
+    app = workbench(tmp_path, redis_url())
+    async with app.router.lifespan_context(app):
+        h = app.state
+        broker = queue(h)
+        sid = (await h.tree_store.create_session("队列过期"))["id"]
+        job = await h.runtime.dispatch_turn(session_id=sid, user_message="核对会议", deadline_ms=120)
+        assert job["status"] == "run_queued"
+        await asyncio.sleep(0.15)
+        item = await HarnessWorker(broker=broker, runtime=h.runtime).process_one()
+        assert item["result"]["run_status"] == "TIMED_OUT"
+        assert (await checkpoint(h, job["run_id"])).step == 0
+        assert not await h.tree_store.get_branch_path(sid)
+        async with h.db.session() as db:
+            assert not await db.scalar(select(UsageEntryRecord).filter_by(session_id=sid))

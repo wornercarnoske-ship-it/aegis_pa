@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -33,11 +32,6 @@ from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
-from aegis_pa.sandbox.code_container import (
-    DockerWarmPoolBackend,
-    IsolatedFileAnalyzer,
-    RemoteMicroVMBackend,
-)
 from aegis_pa.security.google_oauth import GoogleOAuthManager
 from aegis_pa.security.vault import CredentialVault
 from aegis_pa.sdk import AegisHarness
@@ -64,7 +58,7 @@ class _StubRouter:
 
 # ---- 1. Multi-Tenant Isolation Across SDK, Memory (FTS5 JOIN), HITL, OAuth & Uploads ----
 
-async def test_multitenant_isolation_sessions_memory_hitl_oauth_uploads(tmp_path: Path) -> None:
+async def test_multitenant_isolation_sessions_memory_hitl_oauth(tmp_path: Path) -> None:
     ws = tmp_path / "ent_ws"
     ws.mkdir()
     db_url = f"sqlite+aiosqlite:///{tmp_path / 'ent_iso.db'}"
@@ -180,16 +174,6 @@ async def test_multitenant_isolation_sessions_memory_hitl_oauth_uploads(tmp_path
             assert st_a.connected is True
             assert st_a.account_email == "alice@acme.example"
 
-        # 1d. IsolatedFileAnalyzer uploads scoped per tenant
-        analyzer = IsolatedFileAnalyzer(workspace_dir=ws, prefer_docker=False)
-        with tenant_scope(t_alpha.ctx):
-            analyzer.save_upload("alpha_finance.csv", b"col,val\na,1\n")
-            assert [f["filename"] for f in analyzer.list_uploads()] == ["alpha_finance.csv"]
-        with tenant_scope(t_beta.ctx):
-            analyzer.save_upload("beta_ops.csv", b"col,val\nb,2\n")
-            assert [f["filename"] for f in analyzer.list_uploads()] == ["beta_ops.csv"]
-            with pytest.raises(FileNotFoundError):
-                analyzer._safe_resolve_file("alpha_finance.csv")
 
 
 # ---- 2. Real PostgreSQL Row-Level Security (FORCE RLS + NOBYPASSRLS Proof Without WHERE Clause) ----
@@ -275,7 +259,7 @@ async def test_stateless_cross_pod_artifact_store_and_lru_projector(tmp_path: Pa
         with tenant_scope(tenant_id="acme", user_id="alice"):
             ok1, sha1 = await artifacts_pod_a.put_text("AGENTS.md", "Rule: always output concise KPI tables.")
             assert ok1 and sha1
-            ok2, _ = await artifacts_pod_a.put_text("MEMORY.md", "Prefers aisle seats & budget <= 700 CNY.")
+            ok2, _ = await artifacts_pod_a.put_text("USER.md", "Prefers aisle seats & budget <= 700 CNY.")
             assert ok2
             # CAS conflict rejection on stale sha256!
             conflict_ok, _ = await artifacts_pod_a.put_text(
@@ -720,16 +704,21 @@ async def test_enterprise_llm_gateway_sticky_routing_quotas_and_ttft_hedging(tmp
         await db.close()
 
 
-# ---- 8. Enterprise Sandbox Warm Pool / Remote MicroVM, MCP Policy, Memory PII+TTL & Bearer Auth ----
+# ---- 8. Enterprise MCP Policy, Memory PII+TTL & Bearer Auth ----
 
 @respx.mock
-async def test_enterprise_sandbox_warm_pool_microvm_mcp_policy_and_memory_pii_ttl(tmp_path: Path) -> None:
+async def test_enterprise_mcp_policy_and_memory_pii_ttl(tmp_path: Path) -> None:
     ws = tmp_path / "ent_sec_ws"
     ws.mkdir()
 
     # 8a. MCP enterprise mode forbids local stdio while allowing streamable_http + forwards tenant headers
     reg = ToolRegistry(projector=ContextProjector(workspace_dir=ws))
-    mcp_ent = MCPManager(lock_path=tmp_path / "ent-mcp-lock.json", tool_registry=reg, enterprise_mode=True)
+    import jwt
+    import secrets
+    signing_key = secrets.token_urlsafe(48)
+    audience = "https://mcp-gw.internal/rpc"
+    mcp_ent = MCPManager(lock_path=tmp_path / "ent-mcp-lock.json", tool_registry=reg, enterprise_mode=True,
+                         audience_keys={audience: signing_key})
     with pytest.raises(PermissionError, match="forbids host-local stdio"):
         await mcp_ent.connect_server(name="local_bad", transport="stdio", command_or_url="python", allow_initial_pin=True)
 
@@ -767,37 +756,11 @@ async def test_enterprise_sandbox_warm_pool_microvm_mcp_policy_and_memory_pii_tt
         out = await spec.handler({})
         assert "ticket-ok" in out.content
         assert http_mcp_route.calls[-1].request.headers["X-Tenant-Id"] == "ent_org"
+        bearer = http_mcp_route.calls[-1].request.headers["Authorization"].removeprefix("Bearer ")
+        claims = jwt.decode(bearer, signing_key, algorithms=["HS256"], audience=audience)
+        assert claims["tool"] == "lookup_ticket" and claims["scope"] == "tools/call"
+        assert claims["exp"] - claims["iat"] == 30 and claims["sub"] == "u88"
     await mcp_ent.close_all()
-
-    # 8b. RemoteMicroVMBackend adapter sends auth & tenant headers
-    micro_route = respx.post("https://microvm.internal/v1/exec").mock(
-        return_value=httpx.Response(200, json={"ok": True, "returncode": 0, "stdout": "sum=42\n", "stderr": ""})
-    )
-    mvm = RemoteMicroVMBackend(remote_url="https://microvm.internal", bearer_token="mvm-tok")
-    with tenant_scope(tenant_id="ent_org", user_id="u88"):
-        mres = await mvm.run_python(script="print('sum=42')")
-    assert mres.ok and mres.backend == "microvm_http" and "sum=42" in mres.stdout
-    assert micro_route.calls[0].request.headers["X-Tenant-Id"] == "ent_org"
-    await mvm.close()
-
-    # 8c. DockerWarmPoolBackend single-use burn-after-exec check (runs when Docker python:3.12-slim is present)
-    if shutil.which("docker"):
-        warm = DockerWarmPoolBackend(pool_size=1, image="python:3.12-slim")
-        if await warm.is_available():
-            try:
-                assert await warm.warmup() >= 1
-                checked_out_name = await asyncio.wait_for(warm._warm_queue.get(), timeout=5.0)
-                await warm._warm_queue.put(checked_out_name)
-                wres = await warm.run_python(script="print(6 * 7)")
-                assert wres.ok and wres.backend == "docker_warm" and "42" in wres.stdout
-                # Checked-out container MUST be destroyed immediately after execution (zero reuse across tenants!)
-                insp = await asyncio.create_subprocess_exec(
-                    "docker", "inspect", checked_out_name,
-                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-                )
-                assert (await insp.wait()) != 0
-            finally:
-                await warm.close()
 
     # 8d. Memory PII scrubber + TTL expiry & purge + async background enqueue_write
     db = DatabaseManager(f"sqlite+aiosqlite:///{tmp_path / 'mem_pii.db'}")

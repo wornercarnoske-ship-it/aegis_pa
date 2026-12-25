@@ -9,6 +9,7 @@ from sqlalchemy import func, or_, select, text, tuple_
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import SessionNodeRecord, SessionRecord
+from aegis_pa.harness.safety import safe_history_text
 from aegis_pa.runtime.session_tree import _tokenize_history
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
 from aegis_pa.tenancy import TenantContext, get_tenant_context
@@ -69,6 +70,7 @@ class HistoryRecallService:
                             "WHERE session_nodes_fts MATCH :expr "
                             "  AND n.tenant_id = :tenant_id "
                             "  AND n.user_id = :user_id "
+                            "  AND n.provenance != 'harness_recovery' "
                             "  AND n.role IN ('user', 'assistant') "
                         )
                         params: dict[str, Any] = {
@@ -90,7 +92,7 @@ class HistoryRecallService:
                                     "session_kind": r[2] or "main",
                                     "session_title": r[3] or "",
                                     "role": r[4],
-                                    "content": str(r[5] or ""),
+                                    "content": safe_history_text(str(r[5] or "")),
                                     "created_at": str(r[6] or ""),
                                 }
                             )
@@ -105,7 +107,7 @@ class HistoryRecallService:
                     .where(
                         SessionNodeRecord.tenant_id == ctx.tenant_id,
                         SessionNodeRecord.user_id == ctx.user_id,
-                        SessionNodeRecord.role.in_(("user", "assistant")),
+                        SessionNodeRecord.role.in_(("user", "assistant")), SessionNodeRecord.provenance != "harness_recovery",
                     )
                 )
                 if session_id:
@@ -119,7 +121,7 @@ class HistoryRecallService:
                 rows_orm = (await sess.execute(stmt.limit(400))).all()
                 scored: list[tuple[float, dict[str, Any]]] = []
                 for node, skind, stitle in rows_orm:
-                    body = str(node.content or "")
+                    body = safe_history_text(str(node.content or ""))
                     low = body.lower()
                     score = 0.0
                     if q_low in low:
@@ -185,7 +187,7 @@ class HistoryRecallService:
             stmt = select(SessionNodeRecord).where(
                 SessionNodeRecord.tenant_id == ctx.tenant_id,
                 SessionNodeRecord.user_id == ctx.user_id,
-                SessionNodeRecord.role.in_(("user", "assistant")),
+                SessionNodeRecord.role.in_(("user", "assistant")), SessionNodeRecord.provenance != "harness_recovery",
             )
             if target_sid:
                 stmt = stmt.where(SessionNodeRecord.session_id == target_sid)
@@ -226,7 +228,7 @@ class HistoryRecallService:
             used_chars = 0
             truncated = False
             for r in selected:
-                txt = str(r.content or "")
+                txt = safe_history_text(str(r.content or ""))
                 remaining = eff_max_chars - used_chars
                 if node_id and r is not anchor and (r.created_at, r.id) < cursor:
                     remaining -= min(eff_max_chars, len(anchor.content or ""))

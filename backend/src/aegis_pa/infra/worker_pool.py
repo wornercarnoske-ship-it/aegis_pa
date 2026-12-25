@@ -10,13 +10,13 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from aegis_pa.harness.observability import METRIC_QUEUE_JOBS_TOTAL
+from aegis_pa.infra.queue_backend import CLASSES, TaskQueueBackend
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.tenancy import TenantContext, get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
 
-CLASSES = ("interactive", "background", "scheduled")
 # Unequal service shares, with regular opportunities for lower-priority work.
 _ROTATION = (
     "interactive",
@@ -127,9 +127,11 @@ class DistributedTaskBroker:
         queue_name: str = "agent_runs",
         max_pending_per_tenant: int = 16,
         max_total_pending: int = 512,
+        result_ttl_seconds: int = 3600,
     ) -> None:
         self.redis_cp = redis_cp
         self.queue_name = queue_name
+        self.result_ttl_seconds = max(1, int(result_ttl_seconds))
         self.max_pending_per_tenant = max(1, max_pending_per_tenant)
         self.max_total_pending = max(10, max_total_pending)
         self._known_groups: set[str] = set()
@@ -381,7 +383,7 @@ class DistributedTaskBroker:
                 end
                 if redis.call('xlen',KEYS[1]) == 0 then redis.call('srem', KEYS[4], ARGV[3]) end
                 if redis.call('decr', KEYS[3]) < 0 then redis.call('set', KEYS[3], 0) end
-                if ARGV[4] ~= '' then redis.call('set', KEYS[5], ARGV[4], 'EX', 3600, 'NX') end
+                if ARGV[4] ~= '' then redis.call('set', KEYS[5], ARGV[4], 'EX', ARGV[6], 'NX') end
                 return 1
             """,
                 5,
@@ -395,6 +397,7 @@ class DistributedTaskBroker:
                 env.tenant_id,
                 json.dumps(result, ensure_ascii=False, default=str) if result else "",
                 env.consumer,
+                self.result_ttl_seconds,
             )
             if not acknowledged:
                 return
@@ -458,12 +461,13 @@ class DistributedTaskBroker:
                         break
         return reclaimed
 
-    async def get_job_result(self, job_id: str) -> dict[str, Any] | None:
+    async def get_job_result(self, job_id: str, *, consume: bool = False) -> dict[str, Any] | None:
         r = self._redis
         if r is not None:
-            raw = await r.get(f"pa:jobs:res:{job_id}")
+            read = r.getdel if consume else r.get
+            raw = await read(f"pa:jobs:res:{job_id}")
             return json.loads(raw) if raw else None
-        return self._mem.results.get(job_id)
+        return self._mem.results.pop(job_id, None) if consume else self._mem.results.get(job_id)
 
 
 class HarnessWorker:
@@ -472,7 +476,7 @@ class HarnessWorker:
     def __init__(
         self,
         *,
-        broker: DistributedTaskBroker,
+        broker: TaskQueueBackend,
         runtime: Any,
         worker_id: str | None = None,
         stale_reclaim_ms: int = 30_000,
@@ -557,11 +561,13 @@ class HarnessWorker:
         # Old stream entries carry a duration only. New ones include gateway preparation time.
         expires_at = env.payload.get("deadline_at", env.enqueued_at + ms / 1000)
         clock = Deadline.restore(expires_at, ms)
-        if self.mcp_manager and clock.remaining_ms:
+        if not clock.remaining_ms:
+            return await self.runtime.expire_run(env.session_id, env.job_id, queued=True)
+        if self.mcp_manager:
             timeout = clock.timeout()
             try:
                 async with timeout:
-                    await self.mcp_manager.sync_current_tenant()
+                    await self.mcp_manager.sync_current_tenant(background=True)
             except TimeoutError:
                 if not timeout.expired():
                     raise
@@ -579,8 +585,50 @@ class HarnessWorker:
         )
 
     async def _execute(self, env: JobEnvelope) -> dict[str, Any] | None:
+        if hasattr(self.broker, "execute_owned"):
+            return await self.broker.execute_owned(env, self._execute_claimed)
+        return await self._execute_claimed(env)
+
+    async def _settle_failure(self, env: JobEnvelope, reason: str) -> dict[str, Any] | None:
+        from aegis_pa.runtime.run_results import MissingReservation
+
+        try:
+            result = await self.runtime.fail_reservation(
+                env.session_id, env.job_id, "failed", error_text=reason
+            )
+        except MissingReservation:
+            # A removed session has no reservation to close.
+            result = {"status": "failed", "run_id": env.job_id}
+        if result["status"] == "running":
+            self.broker.defer_settlement(env)
+            return None
+        if result["status"] == "failed":
+            await self.broker.send_to_dlq(env, reason, result)
+        else:
+            await self.broker.ack(env, result)
+        return {
+            "job_id": env.job_id,
+            "tenant_id": env.tenant_id,
+            "session_id": env.session_id,
+            "result": result,
+        }
+
+    async def _execute_claimed(self, env: JobEnvelope) -> dict[str, Any] | None:
         with tenant_scope(TenantContext(env.tenant_id, env.user_id, env.device_id, env.tier)):
-            result = await self._run_job(env)
+            failure = getattr(self.broker, "pending_failure", None)
+            if failure and (reason := failure(env)) and env.job_type in ("run_turn", "resume_approvals"):
+                try:
+                    return await self._settle_failure(env, reason)
+                except Exception:
+                    self.broker.defer_settlement(env)
+                    raise
+            try:
+                result = await self._run_job(env)
+            except Exception as exc:
+                # Storage/ACK failures must remain replayable, not become job failures.
+                if hasattr(self.broker, "fail"):
+                    await self.broker.fail(env, exc)
+                raise
             if result.get("idempotent_replay") and result["status"] == "running":
                 # Only the original owner or recovery can resolve a live DB claim.
                 return None

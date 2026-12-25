@@ -12,6 +12,7 @@ from typing import Any, AsyncIterator
 
 import redis.asyncio as aioredis
 
+from aegis_pa.harness.safety import public_payload
 from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
@@ -275,6 +276,9 @@ class RedisControlPlane:
         private = self._check_routine_stream(session_id)
         if event_type == "routine_pushed" and not private:
             raise ValueError("Routine briefings require an owner-scoped stream")
+        if event_type == "reasoning_delta":
+            return ""
+        payload = public_payload(payload)
         record = {
             "event": event_type,
             "data": json.dumps(payload, ensure_ascii=False, default=str),
@@ -349,7 +353,8 @@ class RedisControlPlane:
                             data = json.loads(raw)
                         except json.JSONDecodeError:
                             data = {"raw": raw}
-                        yield (eid_str, etype, data)
+                        if etype != "reasoning_delta":
+                            yield (eid_str, etype, public_payload(data))
 
                 while True:
                     try:

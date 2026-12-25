@@ -89,8 +89,7 @@ export function ToolCard({
         {(cardType === "web_search" || cardType === "news") && renderWebSearchDetails(details!)}
         {cardType === "hotel_search" && renderHotelDetails(details!)}
         {cardType === "email_read" && renderEmailReadDetails(details!)}
-        {cardType === "codemode" && renderCodemodeDetails(details!)}
-        {!["weather", "stock", "fx", "web_search", "news", "hotel_search", "email_read", "codemode"].includes(cardType) && (
+        {!["weather", "stock", "fx", "web_search", "news", "hotel_search", "email_read"].includes(cardType) && (
           <pre className="max-h-56 overflow-auto rounded bg-[#f8fafc] p-2.5 font-mono text-xs text-[var(--text-primary)] whitespace-pre-wrap">
             {contentPreview || JSON.stringify(details ?? {}, null, 2)}
           </pre>
@@ -277,25 +276,6 @@ function renderEmailReadDetails(d: Record<string, unknown>) {
       <div className="rounded bg-[var(--bg-canvas)] p-2 whitespace-pre-wrap text-[var(--text-secondary)]">
         {String(d.body_preview ?? "")}
       </div>
-    </div>
-  );
-}
-
-function renderCodemodeDetails(d: Record<string, unknown>) {
-  return (
-    <div className="space-y-2 text-xs tabular-nums">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-semibold text-[var(--text-primary)]">
-          L1 Pydantic Monty 编排沙箱 · {String(d.subcalls_count ?? 0)} 次内部子调用
-        </span>
-        <span className="font-medium text-emerald-700">
-          中间文本压缩 {String(d.token_reduction_pct ?? 0)}%（{String(d.raw_subcall_chars ?? 0)} →{" "}
-          {String(d.filtered_output_chars ?? 0)} 字符）
-        </span>
-      </div>
-      <pre className="max-h-48 overflow-auto rounded bg-[#f8fafc] p-2 font-mono text-[11px] text-[var(--text-primary)] whitespace-pre-wrap">
-        {JSON.stringify(d.result ?? d.error ?? {}, null, 2)}
-      </pre>
     </div>
   );
 }

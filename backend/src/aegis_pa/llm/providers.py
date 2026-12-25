@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 import uuid
+from contextlib import AsyncExitStack
 from abc import ABC, abstractmethod
 from typing import Any, Awaitable, Callable
 
@@ -58,6 +59,9 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         on_token: Callable[[str], Awaitable[None]] | None,
         on_reasoning: Callable[[str], Awaitable[None]] | None,
         cancel_event: asyncio.Event | None,
+        on_tool_delta: Callable[[], None] | None = None,
+        response_schema: dict[str, Any] | None = None,
+        json_mode: bool = False,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": model_name,
@@ -67,7 +71,17 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             "stream": True,
             "stream_options": {"include_usage": True},
         }
-        if tier == "fast" and model_name.lower().startswith("qwen"):
+        if response_schema:
+            schema = dict(response_schema)
+            if schema.get("type") == "object" and "properties" in schema:
+                schema.setdefault("additionalProperties", False)
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "task_result", "schema": schema, "strict": True},
+            }
+        elif json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        if (json_mode or tier == "fast") and model_name.lower().startswith("qwen"):
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         if tools:
             payload["tools"] = tools
@@ -88,12 +102,21 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         actual_model = model_name
 
         with traced_span("llm.stream_chat", {"llm.provider": self.name, "llm.tier": tier, "llm.model": model_name}):
-            async with client.stream(
-                "POST",
-                f"{base_url.rstrip('/')}/chat/completions",
-                headers=headers,
-                json=payload,
-            ) as resp:
+            async with AsyncExitStack() as streams:
+                url = f"{base_url.rstrip('/')}/chat/completions"
+                resp = await streams.enter_async_context(
+                    client.stream("POST", url, headers=headers, json=payload)
+                )
+                if response_schema and resp.status_code in (400, 422):
+                    # Older compatible endpoints accept JSON objects only. The
+                    # caller still validates the exact schema and all evidence.
+                    await resp.aclose()
+                    payload["response_format"] = {"type": "json_object"}
+                    resp = await streams.enter_async_context(
+                        client.stream("POST", url, headers=headers, json=payload)
+                    )
+                if resp.is_error:
+                    await resp.aread()
                 resp.raise_for_status()
                 async for raw_line in resp.aiter_lines():
                     if cancel_event is not None and cancel_event.is_set():
@@ -144,6 +167,10 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                         if tc.get("id"):
                             slot["id"] = str(tc["id"])
                         fn = tc.get("function") or {}
+                        if on_tool_delta and (tc.get("id") or fn.get("name") or fn.get("arguments")):
+                            # A tool-only stream can have no text or reasoning tokens.
+                            on_tool_delta()
+                            on_tool_delta = None
                         if fn.get("name"):
                             slot["name"] += str(fn["name"])
                         if fn.get("arguments"):
@@ -300,6 +327,8 @@ class AnthropicMessagesProvider(BaseLLMProvider):
 
         with traced_span("llm.stream_chat", {"llm.provider": self.name, "llm.tier": tier, "llm.model": model_name}):
             async with client.stream("POST", endpoint, headers=headers, json=payload) as resp:
+                if resp.is_error:
+                    await resp.aread()
                 resp.raise_for_status()
                 async for raw_line in resp.aiter_lines():
                     if cancel_event is not None and cancel_event.is_set():

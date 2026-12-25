@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import logging
+import re
 import secrets
 import time
 import urllib.parse
@@ -16,6 +17,7 @@ from aegis_pa.config import Settings
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import ConnectorGrantRecord
 from aegis_pa.infra.redis_client import RedisControlPlane
+from aegis_pa.runtime.deadline import DeadlineClient
 from aegis_pa.security.vault import CredentialVault
 from aegis_pa.tenancy import TenantContext, get_tenant_context, scoped_key, tenant_scope
 
@@ -57,6 +59,56 @@ SCOPE_PRESETS: dict[str, list[str]] = {
     "contacts": [SCOPE_OPENID, SCOPE_EMAIL, SCOPE_CONTACTS_READ],
 }
 
+_IDENTITY_ALIASES = {
+    "https://www.googleapis.com/auth/userinfo.email": SCOPE_EMAIL,
+    "https://www.googleapis.com/auth/userinfo.profile": SCOPE_PROFILE,
+}
+_ALLOWED_SCOPES = frozenset().union(*SCOPE_PRESETS.values(), {SCOPE_CAL_EVENTS_OWNED})
+
+
+def partition_scopes(scopes: list[str], requested=None) -> tuple[list[str], list[str]]:
+    """Limit local grants to both connector policy and the specific consent request."""
+    allowed = _ALLOWED_SCOPES if requested is None else _ALLOWED_SCOPES.intersection(requested)
+    effective, excluded = set(), set()
+    for raw in scopes:
+        scope = _IDENTITY_ALIASES.get(raw, raw)
+        if scope in allowed:
+            effective.add(scope)
+        else:
+            excluded.add(raw)
+    return sorted(effective), sorted(excluded)
+
+
+def required_capability(method: str, url: str) -> str:
+    """Allow only the concrete REST operations implemented by the connectors."""
+    CredentialVault.assert_allowed_target("google", url)
+    parsed = urllib.parse.urlsplit(url)
+    path = urllib.parse.unquote(parsed.path)
+    if (parsed.query or parsed.fragment or "%" in path or "\\" in path
+            or any(segment in {".", ".."} for segment in path.split("/"))):
+        raise PermissionError("Google API 路径不允许")
+    if parsed.netloc == "gmail.googleapis.com":
+        base = "/gmail/v1/users/me/"
+        if method == "GET" and re.fullmatch(base + r"(?:profile|messages(?:/[a-zA-Z0-9_-]+)?)", path):
+            return "gmail_read"
+        if (method == "POST" and path in {base + "drafts", base + "messages/send"}) or (
+            method == "DELETE" and re.fullmatch(base + r"drafts/[a-zA-Z0-9_-]+", path)
+        ):
+            return "gmail_write"
+    if parsed.netloc == "www.googleapis.com":
+        base = "/calendar/v3/"
+        if method == "GET" and (
+            path in {base + "users/me/calendarList", base + "calendars/primary"}
+            or re.fullmatch(base + r"calendars/[^/?#]+/events(?:/[a-zA-Z0-9_-]+)?", path)
+        ):
+            return "calendar_read"
+        if (method == "POST" and path == base + "calendars/primary/events") or (
+            method == "DELETE" and re.fullmatch(base + r"calendars/primary/events/[a-zA-Z0-9_-]+", path)
+        ):
+            return "calendar_write"
+    raise PermissionError("未授权的 Google API 操作")
+
+
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
@@ -72,6 +124,7 @@ class GoogleGrantStatus:
     client_configured: bool
     redirect_uri: str
     capabilities: dict[str, bool]
+    excluded_scopes: list[str] = field(default_factory=list)
     owner: TenantContext = field(default_factory=get_tenant_context, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
@@ -80,6 +133,7 @@ class GoogleGrantStatus:
             "status": self.status,
             "account_email": self.account_email,
             "granted_scopes": self.granted_scopes,
+            "excluded_scopes": self.excluded_scopes,
             "client_configured": self.client_configured,
             "redirect_uri": self.redirect_uri,
             "capabilities": self.capabilities,
@@ -113,7 +167,7 @@ class GoogleOAuthManager:
     def _build_http_client(self, timeout: float = 15.0) -> httpx.AsyncClient:
         # Respect HTTPS_PROXY for Google APIs while keeping local intranet out of proxy
         proxy = self.settings.https_proxy.strip() or None
-        return httpx.AsyncClient(timeout=timeout, proxy=proxy, trust_env=True)
+        return DeadlineClient(timeout=timeout, proxy=proxy, trust_env=True)
 
     @staticmethod
     def _pkce_pair() -> tuple[str, str]:
@@ -158,30 +212,36 @@ class GoogleOAuthManager:
                     redirect_uri=self.settings.google_oauth_redirect_uri,
                     capabilities=self.capabilities_from_scopes([]),
                 )
-            scopes = json.loads(rec.granted_scopes_json or "[]")
+            scopes, excluded = partition_scopes(json.loads(rec.granted_scopes_json or "[]"))
             return GoogleGrantStatus(
                 connected=rec.status == "CONNECTED",
                 status=rec.status,
                 account_email=rec.account_email,
                 granted_scopes=scopes,
+                excluded_scopes=excluded,
                 client_configured=True,
                 redirect_uri=self.settings.google_oauth_redirect_uri,
                 capabilities=self.capabilities_from_scopes(scopes),
             )
 
-    async def _begin_authorization(self, preset: str) -> tuple[str, str]:
+    async def _begin_authorization(self, preset: str, scopes: list[str] | None = None) -> tuple[str, str]:
         state = secrets.token_urlsafe(24)
         verifier, challenge = self._pkce_pair()
         ctx = get_tenant_context()
         await self.redis_cp.cache_set(
             f"oauth_state:{state}",
-            {"verifier": verifier, "preset": preset, "ts": time.time(), **ctx.to_dict()},
+            {"verifier": verifier, "preset": preset, "scopes": scopes or SCOPE_PRESETS[preset],
+             "ts": time.time(), **ctx.to_dict()},
             ttl_seconds=600,
         )
 
         return state, challenge
 
     async def _consume_authorization(self, state: str) -> tuple[TenantContext, str]:
+        owner, verifier, _ = await self._take_consent(state)
+        return owner, verifier
+
+    async def _take_consent(self, state: str) -> tuple[TenantContext, str, list[str]]:
         saved = await self.redis_cp.cache_take(f"oauth_state:{state}")
         if not saved or not all(saved.get(key) for key in ("verifier", "tenant_id", "user_id")):
             raise ValueError("Invalid or expired OAuth state parameter")
@@ -189,26 +249,32 @@ class GoogleOAuthManager:
             tenant_id=saved["tenant_id"], user_id=saved["user_id"],
             device_id=saved.get("device_id", ""), tier=saved.get("tier", "standard"),
         )
-        return owner, saved["verifier"]
+        return owner, saved["verifier"], saved.get("scopes") or SCOPE_PRESETS[saved["preset"]]
 
     async def start_authorization(self, *, preset: str = "read_write", incremental: bool = False) -> dict[str, str]:
         if not self.is_client_configured:
             raise ValueError(
                 "尚未配置 GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET，请按向导在 .env 中填入后重启。"
             )
-        scopes = list(SCOPE_PRESETS.get(preset, SCOPE_PRESETS["read_write"]))
+        if preset not in SCOPE_PRESETS:
+            raise ValueError("不支持的 Google 权限组合")
+        scopes = list(SCOPE_PRESETS[preset])
+        if incremental:
+            previous = await self.get_status()
+            if previous.connected:
+                scopes.extend(scope for scope in previous.granted_scopes if scope not in scopes)
         for sc in scopes:
             if sc in FORBIDDEN_SCOPES:
                 raise ValueError(f"Scope '{sc}' is forbidden by least-privilege policy")
 
-        state, challenge = await self._begin_authorization(preset)
+        state, challenge = await self._begin_authorization(preset, scopes)
         params = {
             "client_id": self.settings.google_oauth_client_id,
             "redirect_uri": self.settings.google_oauth_redirect_uri,
             "response_type": "code",
             "scope": " ".join(scopes),
             "access_type": "offline",
-            "include_granted_scopes": "true",
+            "include_granted_scopes": "false",
             "state": state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
@@ -221,7 +287,7 @@ class GoogleOAuthManager:
         return {"auth_url": auth_url, "state": state, "scopes": " ".join(scopes)}
 
     async def handle_callback(self, *, code: str, state: str) -> GoogleGrantStatus:
-        owner, verifier = await self._consume_authorization(state)
+        owner, verifier, requested = await self._take_consent(state)
 
         CredentialVault.assert_allowed_target(self.PROVIDER, GOOGLE_TOKEN_URL)
         async with self._build_http_client() as client:
@@ -243,9 +309,11 @@ class GoogleOAuthManager:
             refresh_token = str(token_data.get("refresh_token") or "")
             expires_in = int(token_data.get("expires_in") or 3600)
             # Granular consent: record ONLY the scopes actually granted by user!
-            granted_scopes = sorted(
-                {s for s in str(token_data.get("scope") or "").split() if s and s not in FORBIDDEN_SCOPES}
+            granted_scopes, excluded = partition_scopes(
+                str(token_data.get("scope") or "").split(), requested
             )
+            if excluded or not granted_scopes or not access_token:
+                raise ValueError("Google 返回的授权范围与本次请求不符，未替换现有凭据")
 
             account_email = ""
             if access_token:
@@ -265,7 +333,9 @@ class GoogleOAuthManager:
             pk = scoped_key(self.PROVIDER, ctx)
             async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 rec = await sess.get(ConnectorGrantRecord, pk)
-                if not refresh_token and rec and rec.encrypted_token_blob:
+                if (not refresh_token and rec and rec.encrypted_token_blob and account_email
+                        and rec.account_email.casefold() == account_email.casefold()
+                        and partition_scopes(json.loads(rec.granted_scopes_json or "[]")) == (granted_scopes, [])):
                     prev_blob = self.vault.decrypt_json(pk, rec.encrypted_token_blob)
                     refresh_token = str(prev_blob.get("refresh_token") or "")
                 if not refresh_token:
@@ -393,7 +463,10 @@ class GoogleOAuthManager:
         timeout: float = 15.0,
     ) -> httpx.Response:
         """Host-side Credential Proxy: injects Bearer token ONLY to whitelisted Google domains."""
-        CredentialVault.assert_allowed_target(self.PROVIDER, url)
+        capability = required_capability(method, url)
+        status = await self.get_status()
+        if not status.connected or not status.capabilities.get(capability):
+            raise PermissionError("Google 账号未绑定或缺少对应权限")
         token = await self.get_valid_access_token()
         async with self._build_http_client(timeout=timeout) as client:
             resp = await client.request(

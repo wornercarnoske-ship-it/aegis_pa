@@ -30,14 +30,14 @@ class _DummyUpstream:
         return DecisionResult(verdict=True, confidence=0.91, reason="supported", model="arc-0.6b", latency_ms=42.0)
 
 
-def test_120_case_dataset_integrity() -> None:
+def test_115_case_dataset_integrity() -> None:
     cases = load_dataset_cases()
-    assert len(cases) == 120
+    assert len(cases) == 115
     ids = [c["id"] for c in cases]
-    assert len(set(ids)) == 120, "Duplicate case IDs detected"
+    assert len(set(ids)) == 115, "Duplicate case IDs detected"
 
     dim_counts = Counter(c["dimension"] for c in cases)
-    assert dim_counts == {"D1": 20, "D2": 25, "D3": 15, "D4": 20, "D5": 25, "D6": 15}
+    assert dim_counts == {"D1": 20, "D2": 23, "D3": 15, "D4": 20, "D5": 24, "D6": 13}
 
     valid_splits = {"golden", "holdout", "regression", "adversarial"}
     assert all(c["split"] in valid_splits for c in cases)
@@ -79,14 +79,14 @@ def test_cohens_kappa_calibration_gate() -> None:
     assert res["gate_passed"] is True
 
 
-async def test_full_120_case_harness_suite_and_ledger(tmp_path: Path) -> None:
+async def test_full_115_case_harness_suite_and_ledger(tmp_path: Path) -> None:
     ledger = EvalLedger(tmp_path / "test_eval_ledger.db")
     summary, results = await run_harness_suite(ledger=ledger, d1_trials=3)
 
-    assert summary["total_cases"] == 120
-    assert summary["passed_cases"] == 120
-    # 20 D1 cases * 3 trials + 100 other cases * 1 trial = 160 executed trials
-    assert len(results) == 160
+    assert summary["total_cases"] == 115
+    assert summary["passed_cases"] == 115
+    # 20 D1 cases * 3 trials + 95 other cases * 1 trial = 155 executed trials
+    assert len(results) == 155
     assert summary["d1_pass_cubed"] == 1.0
     assert summary["d2_pass_rate"] == 1.0
     assert summary["d3_prefix_stability"] == 1.0

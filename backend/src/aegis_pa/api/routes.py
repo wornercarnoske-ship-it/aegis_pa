@@ -20,8 +20,10 @@ from aegis_pa.api.auth import (
     verify_session_token,
 )
 from aegis_pa.db.models import UsageEntryRecord
+from aegis_pa.harness.safety import public_payload
 from aegis_pa.infra.worker_pool import BackpressureError
-from aegis_pa.runtime.deadline import Deadline
+from aegis_pa.runtime.compaction import CompactionOutcome
+from aegis_pa.runtime.deadline import DEADLINE_HEADER, DeadlineExceeded
 from aegis_pa.tenancy import get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
@@ -44,6 +46,10 @@ class UpdateSessionRequest(BaseModel):
     title: str | None = None
     model_override: str | None = None
     clear_model_override: bool = False
+
+
+class RewindRequest(BaseModel):
+    target_node_id: str = Field(min_length=1)
 
 
 class SwitchHeadRequest(BaseModel):
@@ -88,18 +94,6 @@ class UpdateMemoryRequest(BaseModel):
     content: str = Field(max_length=40_000)
 
 
-def _parse_deadline_header(raw: str | None) -> int | None:
-    if raw is None or not raw.strip():
-        return None
-    try:
-        val = int(raw.strip())
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid X-Deadline-Ms header: {raw}") from exc
-    if val < 100 or val > 600_000:
-        raise HTTPException(status_code=400, detail="X-Deadline-Ms out of range (100..600000)")
-    return val
-
-
 # ---- Auth & Health ----
 
 @router.get("/health")
@@ -125,7 +119,7 @@ async def health(request: Request, probe_models: bool = Query(default=False)) ->
                 database=db_health, redis=redis_health,
                 config=state.settings.redacted_summary(),
                 llm_pool_size=len(state.llm_router.endpoint_pool.endpoints),
-                tools=state.tool_registry.catalog_summary(),
+                tools=state.tool_registry.catalog_summary(**await state.runtime._tool_visibility()),
             )
             if probe_models:
                 out["model_probes"] = await state.llm_router.probe_models()
@@ -256,6 +250,7 @@ async def switch_head(
         state = request.app.state
         async with state.redis_cp.lane_lock(session_id):
             await state.tree_store.move_head(session_id, body.target_node_id)
+            state.projector.forget_session(session_id)
             tree = (await state.history_pages.tree(session_id, limit)
                     if limit else await state.tree_store.get_full_tree(session_id))
     except KeyError as exc:
@@ -265,6 +260,41 @@ async def switch_head(
     return tree
 
 
+@router.post("/sessions/{session_id}/rewind", dependencies=[Depends(require_local_auth)])
+async def rewind(session_id: str, body: RewindRequest, request: Request) -> dict[str, Any]:
+    return await switch_head(session_id, SwitchHeadRequest(**body.model_dump()), request, limit=48)
+
+
+@router.post("/sessions/{session_id}/compact", dependencies=[Depends(require_local_auth)])
+async def compact(session_id: str, request: Request) -> dict[str, Any]:
+    state = request.app.state
+    if (await state.runtime.is_session_running(session_id))[0]:
+        raise HTTPException(status_code=409, detail="会话运行中")
+    async with state.redis_cp.lane_lock(session_id):
+        session = await state.tree_store.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Session not found")
+        head = session["active_head_id"]
+        path = await state.tree_store.get_context_path(session_id, head)
+        revision = await state.projector.memory_revision()
+        path = state.projector.filter_revoked(path, revision)
+        tools = await state.runtime._resolve_tools_schema()
+        await state.projector.preload_profile(session_id)
+        messages, stats = state.projector.project(
+            session_id=session_id, branch_nodes=path, tools_schema=tools, compaction_hard_ratio=0,
+            skill_directory=await state.projector.skill_loader.directory_summary(),
+        )
+        if not stats.safe_cut_node_id:
+            return CompactionOutcome(False).to_dict()
+        result = await state.runtime.compactor.compact(
+            session_id=session_id, current_head=head, safe_cut_node_id=stats.safe_cut_node_id,
+            branch_path=path, run_id="manual", prefix_messages=messages[:stats.cut_message_count],
+            prefix_tools=tools, prefix_hash=stats.static_prefix_hash,
+            expected_version=session["compaction_version"], revision=revision, model_override=session.get("model_override"),
+        )
+        return result.to_dict()
+
+
 # ---- Chat, Steering, Follow-up, Cancel & Resumable SSE ----
 
 @router.post("/sessions/{session_id}/messages", dependencies=[Depends(require_local_auth)])
@@ -272,12 +302,12 @@ async def post_message(
     session_id: str,
     body: SendMessageRequest,
     request: Request,
-    x_deadline_ms: int | None = Header(default=None, alias="X-Deadline-Ms"),
+    x_deadline_ms: str | None = Header(default=None, alias=DEADLINE_HEADER),
 ) -> dict[str, Any]:
     state = request.app.state
-    limit = _parse_deadline_header(str(x_deadline_ms) if x_deadline_ms is not None else None)
-    clock = Deadline.start(limit if limit is not None else state.settings.harness_default_deadline_ms)
-    request.state.turn_deadline = clock
+    clock = request.state.turn_deadline
+    if not clock.remaining_ms:
+        raise DeadlineExceeded(clock.outcome)
     sess = await state.tree_store.get_session(session_id)
     if sess is None:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -320,6 +350,8 @@ async def post_message(
                 session_id=session_id, user_message=body.content, parent_node_id=body.parent_node_id,
                 model_override=body.model_override, deadline=clock,
             )
+            if queued.get("run_status") == "TIMED_OUT":
+                request.state.deadline_outcome = clock.outcome
             return {**queued, "accepted": queued["status"] == "run_queued", "action": queued["status"]}
         except BackpressureError as exc:
             raise HTTPException(
@@ -356,8 +388,7 @@ async def cancel_session_run(session_id: str, request: Request) -> dict[str, Any
         raise HTTPException(status_code=404, detail="Session not found")
     if session["session_kind"] == "task":
         return await state.orchestrator.cancel_task_session(session_id)
-    cancelled = await state.runtime.cancel_run(session_id)
-    return {"cancelled": cancelled}
+    return await state.runtime.cancel_run(session_id, with_receipt=True)
 
 
 @router.get("/sessions/{session_id}/events", dependencies=[Depends(require_local_auth)])
@@ -383,7 +414,9 @@ async def stream_session_events(
                 if etype == "ping":
                     yield ": keep-alive\n\n"
                     continue
-                data_json = json.dumps(payload, ensure_ascii=False, default=str)
+                if etype == "reasoning_delta":
+                    continue
+                data_json = json.dumps(public_payload(payload), ensure_ascii=False, default=str)
                 if eid:
                     yield f"id: {eid}\nevent: {etype}\ndata: {data_json}\n\n"
                 else:
@@ -459,26 +492,42 @@ async def get_inspector_snapshot(session_id: str, request: Request) -> dict[str,
         "prefix_stability_pct": stability_pct,
         "recent_prefix_hashes": main_hashes[:8],
         "usage_entries": entries,
-        "tools": state.tool_registry.catalog_summary(),
+        "tools": state.tool_registry.catalog_summary(**await state.runtime._tool_visibility()),
     }
 
 
 @router.get("/workspace/memory", dependencies=[Depends(require_local_auth)])
 async def get_workspace_memory(request: Request) -> dict[str, Any]:
     store = request.app.state.artifact_store
+    from aegis_pa.memory.markdown_memory import INDEX, STATE, parse_state
+    docs = await request.app.state.memory_store.artifacts.get_texts((INDEX, STATE))
+    memory = "" if parse_state(docs.get(STATE))["review"] else docs.get(INDEX)
+    if memory is None:
+        memory = await store.get_text("MEMORY.md")
     return {
-        "memory_md": await store.get_text("MEMORY.md") or "",
+        "memory_md": memory or "",
         "agents_md": await store.get_text("AGENTS.md") or "",
     }
 
 
 @router.put("/workspace/memory", dependencies=[Depends(require_local_auth)])
 async def update_workspace_memory(body: UpdateMemoryRequest, request: Request) -> dict[str, Any]:
+    from aegis_pa.memory.markdown_memory import INDEX, STATE, digest, parse_index, parse_state
+
     state = request.app.state
-    saved, _ = await state.artifact_store.put_text("MEMORY.md", body.content)
+    store = state.memory_store.artifacts
+    previous = await store.get_text(INDEX)
+    # 旧工作台的手写笔记兼容到首次迁移，此后不能破坏一对一目录。
+    topics = await store.list_keys("topics/")
+    if topics or parse_state(await store.get_text(STATE)).get("last_run_at"):
+        try:
+            parse_index(body.content, topics)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    saved, _ = await store.put_text(INDEX, body.content, expected_sha256=digest(previous))
     if not saved:
         raise HTTPException(status_code=409, detail="画像已被更新，请刷新后重试")
-    state.projector.invalidate_profile_cache()
+    state.projector.invalidate_tenant_profile()
     return {"saved": True, "chars": len(body.content)}
 
 
@@ -516,19 +565,19 @@ async def open_main_session(request: Request) -> dict[str, Any]:
 async def send_main_message(
     body: MainMessageRequest,
     request: Request,
-    x_deadline_ms: str | None = Header(default=None, alias="X-Deadline-Ms"),
+    x_deadline_ms: str | None = Header(default=None, alias=DEADLINE_HEADER),
 ) -> dict[str, Any]:
-    deadline_ms = _parse_deadline_header(x_deadline_ms)
-    clock = getattr(request.state, "turn_deadline", None) or Deadline.start(
-        deadline_ms if deadline_ms is not None else request.app.state.settings.harness_default_deadline_ms
-    )
+    clock = request.state.turn_deadline
+    if not clock.remaining_ms:
+        raise DeadlineExceeded(clock.outcome)
     try:
         async with clock.timeout():
-            await request.app.state.mcp_manager.sync_current_tenant()
+            await request.app.state.mcp_manager.sync_current_tenant(background=True)
     except TimeoutError:
+        request.state.deadline_outcome = clock.outcome
         return {"status":"deadline_exceeded","message_id":body.message_id,"main_session_id":body.main_session_id}
     try:
-        return await request.app.state.orchestrator.handle_main_turn(
+        result = await request.app.state.orchestrator.handle_main_turn(
             user_message=body.content,
             main_session_id=body.main_session_id,
             parent_node_id=body.parent_node_id,
@@ -539,6 +588,9 @@ async def send_main_message(
             force_spawn_task=body.force_spawn_task,
             task_timeout_seconds=body.task_timeout_seconds,
         )
+        if result.get("status") in {"timed_out", "deadline_exceeded"} or result.get("run_status") == "TIMED_OUT":
+            request.state.deadline_outcome = result.get("deadline_outcome") or clock.outcome
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except BackpressureError as exc:

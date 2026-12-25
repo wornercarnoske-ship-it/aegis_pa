@@ -12,6 +12,7 @@ from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import aliased
 
 from aegis_pa.db.models import SessionNodeRecord, SessionRecord
+from aegis_pa.harness.safety import safe_history_text
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.tenancy import get_tenant_context
 
@@ -111,7 +112,8 @@ class HistoryPages:
             func.substr(n.content, 1, 90).label("content"),
             n.tool_calls_json.is_not(None).label("has_calls"),
             split.label("branch_point"),
-        ).where(n.tenant_id == ctx.tenant_id, n.user_id == ctx.user_id, n.session_id == sid)
+        ).where(n.tenant_id == ctx.tenant_id, n.user_id == ctx.user_id, n.session_id == sid,
+                n.provenance != "harness_recovery")
         if cursor:
             timestamp, ident = self._decode(scope, cursor)
             stmt = stmt.where(
@@ -132,7 +134,11 @@ class HistoryPages:
             if len(rows) > limit
             else None
         )
-        return [dict(row) for row in rows[:limit]], more
+        nodes = [dict(row) for row in rows[:limit]]
+        for node in nodes:
+            if node["role"] == "assistant":
+                node["content"] = safe_history_text(node["content"])
+        return nodes, more
 
     async def tree(
         self, sid: str, limit: int, *, view: str = "both", cursor: str | None = None

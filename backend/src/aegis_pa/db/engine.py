@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from aegis_pa.db.models import Base
+from aegis_pa.db.memory import TABLES as MEMORY_TABLES
 from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ TENANT_SCOPED_TABLES: tuple[str, ...] = (
     "delivery_outbox",
     "task_suspensions",
     "capability_gaps",
+    *MEMORY_TABLES,
 )
 
 
@@ -45,11 +47,13 @@ class DatabaseManager:
         pool_size: int = 20,
         max_overflow: int = 30,
         enable_rls: bool = True,
+        enable_pgvector: bool = True,
         rls_role: str = "",
     ) -> None:
         self.database_url = database_url
         self.is_postgres = database_url.startswith("postgresql")
         self.enable_rls = enable_rls
+        self.enable_pgvector = enable_pgvector
         if rls_role and not _SAFE_SQL_IDENT_RE.fullmatch(rls_role):
             raise ValueError(f"Invalid SQL RLS role identifier: {rls_role}")
         self.rls_role = rls_role
@@ -72,14 +76,47 @@ class DatabaseManager:
     async def init_schema(self) -> None:
         async with self.engine.begin() as conn:
             if self.is_postgres:
-                try:
+                # Serialize fresh installs and additive migrations across gateway and worker.
+                await conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('aegis_pa_schema'))"))
+                if self.enable_pgvector:
                     await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-                except Exception as exc:  # pragma: no cover
-                    logger.warning("pgvector extension check skipped: %s", exc)
             await conn.run_sync(Base.metadata.create_all)
 
+            for statement in (
+                "CREATE INDEX IF NOT EXISTS ix_subagent_active_created ON subagent_tasks (created_at) "
+                "WHERE status IN ('QUEUED', 'RUNNING')",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_pa_active_profile ON pa_profile_revisions "
+                "(tenant_id,user_id,context,fact_key) WHERE status='active'",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_pa_published ON pa_skill_versions "
+                "(tenant_id,user_id,name) WHERE state='published'",
+            ):
+                await conn.execute(text(statement))
+            if self.is_postgres:
+                await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_pa_terms ON pa_segments "
+                                        "USING gin (to_tsvector('simple',terms))"))
+                if self.enable_pgvector:
+                    await conn.execute(text("ALTER TABLE pa_segments ADD COLUMN IF NOT EXISTS embedding vector(768)"))
+                    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_pa_hnsw ON pa_segments "
+                                        "USING hnsw (embedding vector_cosine_ops)"))
+            else:
+                for statement in (
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS pa_fts USING fts5(segment_id UNINDEXED, terms)",
+                    "CREATE TRIGGER IF NOT EXISTS pa_fts_insert AFTER INSERT ON pa_segments BEGIN "
+                    "INSERT INTO pa_fts(segment_id,terms) VALUES(new.id,new.terms); END",
+                    "CREATE TRIGGER IF NOT EXISTS pa_fts_update AFTER UPDATE OF terms ON pa_segments BEGIN "
+                    "UPDATE pa_fts SET terms=new.terms WHERE segment_id=new.id; END",
+                    "CREATE TRIGGER IF NOT EXISTS pa_fts_delete AFTER DELETE ON pa_segments BEGIN "
+                    "DELETE FROM pa_fts WHERE segment_id=old.id; END",
+                ):
+                    await conn.execute(text(statement))
+
             per_table_migrations: dict[str, list[tuple[str, str]]] = {
+                "pa_profile_revisions": [("source_node","VARCHAR(64)")],
                 "sessions": [
+                    ("steering_json", "TEXT DEFAULT '[]'"),
+                    ("plan_steps_json", "TEXT DEFAULT '[]'"),
+                    ("cancellation_json", "TEXT"),
+                    ("unlocked_tools_json", "TEXT DEFAULT '[]'"),
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("device_id", "VARCHAR(64) DEFAULT ''"),
@@ -99,6 +136,7 @@ class DatabaseManager:
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                 ],
                 "usage_entries": [
+                    ("budget_id", "VARCHAR(64)"),
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                 ],
@@ -129,7 +167,11 @@ class DatabaseManager:
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("raw_email", "VARCHAR(255) DEFAULT ''"),
                 ],
+                "pa_vector_replicas": [("generation", "VARCHAR(64)"), ("space", "VARCHAR(128)")],
+                "pa_memory_jobs": [("vector_target", "VARCHAR(64)")],
                 "memory_items": [
+                    ("pg_vector_target", "VARCHAR(64)"),
+                    ("vector_target", "VARCHAR(64)"),
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("expires_at", "TIMESTAMP"),
@@ -141,6 +183,8 @@ class DatabaseManager:
                     ("lease_until", "TIMESTAMP"),
                 ],
                 "subagent_tasks": [
+                    ("batch_id", "VARCHAR(64)"), ("job_key", "VARCHAR(64)"), ("job_payload", "TEXT"),
+                    ("expires_at", "DOUBLE PRECISION"), ("dispatched_until", "DOUBLE PRECISION"),
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                 ],
@@ -160,6 +204,8 @@ class DatabaseManager:
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
                 ],
                 "run_executions": [
+                    ("budget_id", "VARCHAR(64)"), ("remaining_ms", "INTEGER"),
+                    ("deadline_outcome", "VARCHAR(32)"),
                     ("outcome", "VARCHAR(64)"),
                     ("plan_json", "TEXT"),
                     ("resume_json", "TEXT"),
@@ -180,6 +226,7 @@ class DatabaseManager:
                 for tbl, cols in per_table_migrations.items():
                     for col, ddl in cols:
                         await conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col} {ddl}"))
+                await conn.execute(text("ALTER TABLE subagent_tasks ALTER COLUMN status TYPE VARCHAR(32)"))
                 # Expand connector_grants.provider length for scoped keys when migrated from legacy schema
                 try:
                     await conn.execute(text("ALTER TABLE connector_grants ALTER COLUMN provider TYPE VARCHAR(192)"))
@@ -198,8 +245,7 @@ class DatabaseManager:
                 ):
                     await conn.execute(text(idx_sql))
 
-                # Native pgvector 768-dim column + HNSW index on memory_items
-                try:
+                if self.enable_pgvector:
                     await conn.execute(text("ALTER TABLE memory_items ADD COLUMN IF NOT EXISTS embedding vector(768)"))
                     await conn.execute(
                         text(
@@ -207,8 +253,6 @@ class DatabaseManager:
                             "ON memory_items USING hnsw (embedding vector_cosine_ops)"
                         )
                     )
-                except Exception as exc:
-                    logger.warning("pgvector column/index setup skipped: %s", exc)
 
                 if self.enable_rls:
                     await self._apply_postgres_rls_policies(conn)
@@ -249,6 +293,9 @@ class DatabaseManager:
             ))
             await conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_run_dispatch_due ON run_executions (status, next_dispatch_at, heartbeat_at)"
+            ))
+            await conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_budget_usage ON usage_entries (tenant_id, user_id, budget_id)"
             ))
             await conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_run_owner_status ON run_executions (tenant_id, user_id, status, started_at)"

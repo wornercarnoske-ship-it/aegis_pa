@@ -15,7 +15,7 @@ import type {
   TrustedContact,
 } from "./types";
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(path, {
     credentials: "include",
     headers: {
@@ -189,6 +189,7 @@ export const api = {
     apiFetch<{ summary: Record<string, unknown> }>("/api/memory/dream", { method: "POST" }),
   getDreamsMd: () => apiFetch<{ dreams_md: string }>("/api/memory/dreams"),
 
+  unreadMemory: () => apiFetch<{ count: number }>("/api/memory/notices/count"),
   listRoutines: () => apiFetch<{ routines: RoutineItem[] }>("/api/routines"),
   toggleRoutine: (id: string, enabled: boolean) =>
     apiFetch<{ routine: RoutineItem }>(`/api/routines/${encodeURIComponent(id)}/toggle`, {

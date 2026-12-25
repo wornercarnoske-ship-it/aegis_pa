@@ -209,7 +209,9 @@ export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
               )}
             </dl>
 
-            {hasConflict ? (
+            {preview.conflict_error ? (
+              <div role="alert" className="text-xs text-amber-800">{String(preview.conflict_error)}</div>
+            ) : hasConflict ? (
               <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
                 <div>

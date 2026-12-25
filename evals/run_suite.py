@@ -1,7 +1,7 @@
 """Aegis-PA Unified Centralized Evaluation Suite Runner (`evals/run_suite.py`).
 
 Single command-line entry point to list, filter, and centrally execute all 8 evaluation dimensions
-(150 curated cases across D1-D8 + chaos stress benchmarks + pytest regression suites) and produce
+(144 curated cases across D1-D8 + chaos stress benchmarks + pytest regression suites) and produce
 one consolidated Markdown + JSON scorecard under `evals/reports/`.
 
 Examples:
@@ -11,16 +11,16 @@ Examples:
     # Fast 2-second capability-boundary & long-task closure check (0 LLM cost)
     PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile quick
 
-    # Full 140-case deterministic Harness + Security + Closure regression (0 LLM cost)
+    # Full 134-case deterministic Harness + Security + Closure regression (0 LLM cost)
     PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile harness
 
-    # Enterprise multi-tenant RLS/Redis/Gateway/Sandbox + 200-session chaos stress (0 LLM cost)
+    # Enterprise multi-tenant RLS/Redis/Gateway + 200-session chaos stress (0 LLM cost)
     PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile enterprise
 
     # ALL offline tests centrally (D1-D8 + 200-session stress + non-live pytest)
     PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile offline-all
 
-    # Centralized 24-case REAL LLM live benchmark (switch --model to compare Qwen vs DeepSeek)
+    # Centralized 21-case REAL LLM live benchmark (switch --model to compare Qwen vs DeepSeek)
     PYTHONPATH=backend/src:. backend/.venv/bin/python evals/run_suite.py --profile live --model qwen4-35b-a3b --max-cost-usd 0.50
 
     # Complete end-to-end suite (offline-all + live)
@@ -70,6 +70,17 @@ NON_LIVE_PYTEST_FILES = [
     "tests/test_periodic_recovery.py",
     "tests/test_shared_uploads.py",
     "tests/test_release_boundaries.py",
+    "tests/test_personal_memory.py",
+    "tests/test_team.py",
+    "tests/test_markdown_memory.py",
+    "tests/test_context_alignment.py",
+    "tests/test_tool_alignment.py",
+    "tests/test_loop_alignment.py",
+    "tests/test_subagent_alignment.py",
+    "tests/test_review_boundaries.py",
+    "tests/test_review_loop.py",
+    "tests/test_review_research.py",
+    "tests/test_review_context.py",
 ]
 
 
@@ -246,11 +257,11 @@ def _run_track_enterprise() -> list[dict[str, Any]]:
     py = sys.executable
     tracks: list[dict[str, Any]] = []
 
-    # 1) D8-01..08: Enterprise PG16 RLS, Redis7, Fair Queue, LLM Gateway, Docker Warm Pool pytest
+    # 1) D8-01..08: Enterprise PG16 RLS, Redis7, Fair Queue, LLM Gateway pytest
     p_ent = _run_subprocess([py, "-m", "pytest", "tests/test_enterprise_harness.py", "-q"], cwd=BACKEND_DIR)
     tracks.append(
         {
-            "track": "D8 Enterprise Infra (PG16 RLS / Redis7 / Gateway / Sandbox)",
+            "track": "D8 Enterprise Infra (PG16 RLS / Redis7 / Gateway)",
             **_pytest_counts(p_ent),
             "elapsed_ms": p_ent["elapsed_ms"],
         }
@@ -439,7 +450,7 @@ async def _amain(args: argparse.Namespace) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Aegis-PA Centralized Multi-Dimension Eval Suite Runner")
-    parser.add_argument("--list", action="store_true", help="Print the organized 150-case catalog and profiles")
+    parser.add_argument("--list", action="store_true", help="Print the organized 144-case catalog and profiles")
     parser.add_argument(
         "--profile",
         choices=("quick", "harness", "enterprise", "live", "offline-all", "full"),

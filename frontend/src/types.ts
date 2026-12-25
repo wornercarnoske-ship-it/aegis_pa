@@ -226,6 +226,7 @@ export interface GoogleOAuthStatus {
   status: "DISCONNECTED" | "CONNECTED" | "REAUTH_REQUIRED" | "NOT_CONFIGURED";
   account_email: string;
   granted_scopes: string[];
+  excluded_scopes?: string[];
   client_configured: boolean;
   redirect_uri: string;
   capabilities: {

@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from aegis_pa.llm.router import LLMRouter
+from aegis_pa.runtime.deadline import DeadlineExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,7 @@ class QuarantineExtractor:
         source_type: str,
         session_id: str = "q_llm",
         run_id: str = "q_extract",
+        max_tokens: int = 700,
     ) -> dict[str, Any]:
         clipped = raw_text[:6000].replace("</raw_untrusted>", "[/raw_untrusted]")
         messages = [
@@ -55,11 +57,16 @@ class QuarantineExtractor:
                 run_id=run_id,
                 tier="main",
                 temperature=0.0,
-                max_tokens=700,
+                max_tokens=max_tokens,
+                json_mode=True,
             )
+            if resp.finish_reason == "length" or resp.tool_calls:
+                raise ValueError("Incomplete quarantined data")
             parsed = self._parse_json_loose(resp.content)
             if isinstance(parsed, dict):
                 return {"ok": True, "extracted": parsed, "q_llm_model": resp.model}
+        except DeadlineExceeded:
+            raise
         except Exception as exc:
             logger.warning("Q-LLM extraction fallback triggered: %s", exc)
 

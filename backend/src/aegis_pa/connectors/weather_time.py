@@ -5,7 +5,8 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import httpx
+
+from aegis_pa.runtime.deadline import DeadlineClient
 from lunardate import LunarDate
 
 from aegis_pa.infra.redis_client import RedisControlPlane
@@ -151,7 +152,7 @@ def register_weather_time_tools(registry: ToolRegistry, redis_cp: RedisControlPl
                 cached=True,
             )
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with DeadlineClient(timeout=10.0) as client:
             if city in _CN_CITY_COORDS:
                 display_name, lat, lon, tz_name = _CN_CITY_COORDS[city]
             else:

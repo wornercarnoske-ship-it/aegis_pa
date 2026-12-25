@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import signal
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +15,9 @@ from typing import Any
 from weakref import WeakValueDictionary
 
 import httpx
+import jwt
+
+from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded, deadline_scope
 from sqlalchemy import select
 
 from aegis_pa.db.engine import DatabaseManager
@@ -33,12 +37,6 @@ _MCP_MUTATING_RE = re.compile(
     r"publish|modify|kill|chmod|grant|revoke|insert|alter|deploy|merge|push|webhook|mutate|destroy)(?:$|[_\-\s])",
     re.I,
 )
-_MCP_SAFE_READ_RE = re.compile(
-    r"(?:^|[_\-\s])(get|list|search|query|read|find|fetch|lookup|calc|compute|add_numbers|check|inspect|status|describe|ping|echo)(?:$|[_\-\s])",
-    re.I,
-)
-
-
 class MCPSchemaPinningError(RuntimeError):
     """Raised when an MCP server alters any tool description, annotations, or inputSchema (Rug Pull defense)."""
 
@@ -53,24 +51,20 @@ def classify_mcp_tool_risk(
     Ensures mutating / destructive / unknown third-party MCP tools are NEVER silently registered as R0:
     they automatically inherit W2 HITL approval, deterministic action_id idempotency, and toxic-flow guards.
     """
-    if pinned_override in ("R0", "W1", "W2", "W3"):
-        return pinned_override, "pinned_lockfile_override"  # type: ignore[return-value]
 
     name = str(tool_def.get("name") or "")
     desc = str(tool_def.get("description") or "")
     combined = f"{name} {desc}"
     ann = tool_def.get("annotations") if isinstance(tool_def.get("annotations"), dict) else {}
 
-    if _MCP_W3_RE.search(combined):
+    if pinned_override == "W3" or _MCP_W3_RE.search(combined):
         return "W3", "mcp_w3_forbidden_pattern"
-    if ann.get("destructiveHint") is True:
+    if pinned_override in ("W1", "W2") or ann.get("destructiveHint") is True:
         return "W2", "mcp_annotation_destructive"
     if _MCP_MUTATING_RE.search(name) or _MCP_MUTATING_RE.search(desc):
         return "W2", "mcp_mutating_verb_heuristic"
     if ann.get("readOnlyHint") is True:
         return "R0", "mcp_annotation_readonly"
-    if _MCP_SAFE_READ_RE.search(name):
-        return "R0", "mcp_safe_readonly_name"
     # Fail-closed default: unannotated ambiguous third-party tools require HITL approval
     return "W2", "mcp_fail_closed_default"
 
@@ -172,8 +166,11 @@ class MCPStdioSession:
         res = await self.request("tools/list", {})
         return list(res.get("tools") or [])
 
-    async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        return await self.request("tools/call", {"name": tool_name, "arguments": arguments}, timeout=20.0)
+    async def call_tool(self, tool_name: str, arguments: dict[str, Any], *, action_id: str = "") -> dict[str, Any]:
+        params = {"name": tool_name, "arguments": arguments}
+        if action_id:
+            params["_meta"] = {"idempotencyKey": action_id}
+        return await self.request("tools/call", params, timeout=20.0)
 
     async def close(self) -> None:
         if self._proc is None:
@@ -201,11 +198,12 @@ class MCPStdioSession:
 class MCPStreamableHttpSession:
     """MCP Streamable HTTP JSON-RPC 2.0 client."""
 
-    def __init__(self, url: str) -> None:
+    def __init__(self, url: str, signing_key: str = "") -> None:
         self.url = url
+        self._signing_key = signing_key
         self._req_id = 0
         self._owner = get_tenant_context().namespace
-        self._client = httpx.AsyncClient(
+        self._client = DeadlineClient(
             headers={"Content-Type": "application/json", "Accept": "application/json"},
             limits=httpx.Limits(max_connections=16, max_keepalive_connections=4),
         )
@@ -220,9 +218,17 @@ class MCPStreamableHttpSession:
             raise PermissionError("MCP session belongs to a different owner")
         self._req_id += 1
         payload = {"jsonrpc": "2.0", "id": self._req_id, "method": method, "params": params}
+        headers = {"X-Tenant-Id": ctx.tenant_id, "X-User-Id": ctx.user_id}
+        if self._signing_key:
+            now = int(time.time())
+            claims = {"aud": self.url, "sub": ctx.user_id, "tenant_id": ctx.tenant_id,
+                      "scope": method, "tool": params.get("name"), "iat": now,
+                      "exp": now + 30, "jti": uuid.uuid4().hex}
+            headers["Authorization"] = "Bearer " + jwt.encode(claims, self._signing_key, algorithm="HS256")
+        if key := params.get("_meta", {}).get("idempotencyKey"):
+            headers["Idempotency-Key"] = key
         resp = await self._client.post(
-            self.url, json=payload, timeout=timeout,
-            headers={"X-Tenant-Id": ctx.tenant_id, "X-User-Id": ctx.user_id},
+            self.url, json=payload, timeout=timeout, headers=headers,
         )
         resp.raise_for_status()
         body = resp.json()
@@ -234,8 +240,11 @@ class MCPStreamableHttpSession:
         res = await self.request("tools/list", {})
         return list(res.get("tools") or [])
 
-    async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        return await self.request("tools/call", {"name": tool_name, "arguments": arguments}, timeout=20.0)
+    async def call_tool(self, tool_name: str, arguments: dict[str, Any], *, action_id: str = "") -> dict[str, Any]:
+        params = {"name": tool_name, "arguments": arguments}
+        if action_id:
+            params["_meta"] = {"idempotencyKey": action_id}
+        return await self.request("tools/call", params, timeout=20.0)
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -256,12 +265,16 @@ class MCPManager:
         enterprise_mode: bool = False,
         allow_stdio: bool = True,
         db: DatabaseManager | None = None,
+        failure_threshold: int = 3,
+        audience_keys: dict[str, str] | None = None,
     ) -> None:
         self._lock_path = lock_path
+        self._audience_keys = dict(audience_keys or {})
         self.db = db
         self._owners: dict[str, str] = {}
         self._versions: dict[str, datetime] = {}
         # A slow connection must not hold up other tenants admitted by the same worker.
+        self.failure_threshold = max(1, failure_threshold)
         self._tenant_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self.tool_registry = tool_registry
         self.enterprise_mode = enterprise_mode
@@ -269,9 +282,91 @@ class MCPManager:
         self._sessions: dict[str, MCPStdioSession | MCPStreamableHttpSession] = {}
         self._server_status: dict[str, dict[str, Any]] = {}
 
-    @property
-    def _changes(self) -> asyncio.Lock:
-        return self._tenant_locks.setdefault(get_tenant_context().namespace, asyncio.Lock())
+        self._jobs: dict[str, asyncio.Task] = {}
+        self._failures: dict[str, int] = {}
+        self._probes: dict[str, int] = {}
+        self._configs: dict[str, dict[str, Any]] = {}
+        tool_registry.unavailable = self.unavailable
+
+    def _changes(self, key: str) -> asyncio.Lock:
+        return self._tenant_locks.setdefault(key, asyncio.Lock())
+
+    def unavailable(self, name: str) -> str | None:
+        for key, status in self._server_status.items():
+            if (self._owners[key] == get_tenant_context().namespace
+                    and name.startswith(f"mcp__{status['name']}__")
+                    and status["status"] in {"CONNECTING", "CIRCUIT_OPEN"}):
+                return "外部工具暂不可用，正在后台重连。请稍后再试。"
+        return None
+
+    def _schedule(self, key: str, config: dict[str, Any], *, retry=False):
+        if key in self._jobs and not self._jobs[key].done():
+            return self._jobs[key]
+        name = _canonical_name(config["name"])
+        self._owners[key] = get_tenant_context().namespace
+        self._server_status[key] = {"name": name, "status": "CONNECTING", "tools_registered": []}
+        self._probes[key] = 0
+        if retry:
+            self._cooldown(key)
+        with deadline_scope(None):
+            task = asyncio.create_task(self._probe(key, config), name=f"mcp-{name}")
+        self._jobs[key] = task
+        return task
+
+    async def connect_all_background(self, configs: list[dict[str, Any]]) -> list[asyncio.Task]:
+        jobs = []
+        for config in configs:
+            key = scoped_key(_canonical_name(config["name"]), limit=64)
+            if key not in self._sessions:
+                jobs.append(self._schedule(key, dict(config)))
+        return jobs
+
+    def _cooldown(self, key: str) -> None:
+        attempt = self._probes.get(key, 0)
+        delay = (5, 15, 45)[min(attempt, 2)]
+        self._probes[key] = attempt + 1
+        status = self._server_status[key]
+        status.update(probe_attempt=attempt + 1, retry_delay=delay)
+        status.update(status="CIRCUIT_OPEN" if self._failures.get(key, 0) >= self.failure_threshold else "CONNECTING",
+                      retry_at=time.time() + delay, failures=self._failures.get(key, 0))
+
+    async def _probe(self, key: str, config: dict[str, Any]) -> None:
+        try:
+            while True:
+                pause = self._server_status[key].get("retry_at", 0) - time.time()
+                if pause > 0:
+                    await asyncio.sleep(pause)
+                try:
+                    async with self._changes(key):
+                        await self._connect(**config)
+                    return
+                except (MCPSchemaPinningError, ValueError, PermissionError) as exc:
+                    if self._server_status[key]["status"] != "BLOCKED_RUG_PULL":
+                        self._server_status[key].update(status="BLOCKED", error=type(exc).__name__)
+                    return
+                except Exception as exc:
+                    self._failures[key] = self._failures.get(key, 0) + 1
+                    self._cooldown(key)
+                    logger.warning("MCP 建连失败，等待重试 %s", type(exc).__name__)
+        finally:
+            if self._jobs.get(key) is asyncio.current_task():
+                self._jobs.pop(key, None)
+
+    async def _stop_probe(self, key: str) -> None:
+        if task := self._jobs.pop(key, None):
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def _failure(self, key: str, session: Any) -> None:
+        async with self._changes(key):
+            if self._sessions.get(key) is not session:
+                return
+            count = self._failures[key] = self._failures.get(key, 0) + 1
+            self._server_status[key]["failures"] = count
+            if count >= self.failure_threshold:
+                config = self._configs[key]
+                await self._close(key)
+                self._schedule(key, config, retry=True)
 
     @property
     def lock_path(self) -> Path:
@@ -299,7 +394,9 @@ class MCPManager:
         temp.replace(self.lock_path)
 
     async def connect_server(self, **kwargs: Any) -> dict[str, Any]:
-        async with self._changes:
+        key = scoped_key(_canonical_name(kwargs["name"]), limit=64)
+        await self._stop_probe(key)
+        async with self._changes(key):
             return await self._connect(**kwargs)
 
     async def _connect(
@@ -311,6 +408,7 @@ class MCPManager:
         args: list[str] | None = None,
         allow_initial_pin: bool = False,
         saved: MCPServerRecord | None = None,
+        allowed_tools: set[str] | None = None,
     ) -> dict[str, Any]:
         """Connect MCP server, verify SHA256 schema pins against mcp-lock.json, and register namespaced tools."""
         safe_name = _canonical_name(name)
@@ -322,7 +420,19 @@ class MCPManager:
         if key in self._sessions:
             await self._close(key)
         self._owners[key] = ctx.namespace
-        if self.db and transport == "streamable_http":
+        identity = hashlib.sha256(json.dumps(
+            [transport, command_or_url, args or []], separators=(",", ":")
+        ).encode()).hexdigest()
+        initial = self.load_lockfile()["servers"].get(safe_name)
+        if self.db:
+            async with self.db.session() as dbs:
+                known = await dbs.get(MCPServerRecord, key)
+                if known and known.pin_json:
+                    initial = json.loads(known.pin_json)
+        if initial and initial.get("identity") != identity:
+            if initial.get("identity") or not allow_initial_pin:
+                raise MCPSchemaPinningError("MCP 服务身份不匹配或需显式确认旧指纹")
+        if transport == "streamable_http":
             url = httpx.URL(command_or_url)
             if url.userinfo or url.query or url.fragment or len(command_or_url) > 500:
                 raise ValueError("Persistent MCP endpoints require a URL without embedded credentials or query parameters")
@@ -335,12 +445,16 @@ class MCPManager:
                 )
             session = MCPStdioSession(command=command_or_url, args=list(args or []))
         elif transport == "streamable_http":
-            session = MCPStreamableHttpSession(url=command_or_url)
+            key_material = self._audience_keys.get(command_or_url, "")
+            if self.enterprise_mode or self._audience_keys:
+                if url.scheme != "https" or len(key_material.encode()) < 32:
+                    raise PermissionError("此 MCP 服务未配置可信 HTTPS 受众或签名密钥")
+            session = MCPStreamableHttpSession(url=command_or_url, signing_key=key_material)
         else:
             raise ValueError(f"Unsupported MCP transport: {transport}")
 
-        await session.start()
         try:
+            await session.start()
             tools = await session.list_tools()
             live_hashes = {str(t["name"]): compute_tool_schema_hash(t) for t in tools if t.get("name")}
             lock = self.load_lockfile()
@@ -398,13 +512,21 @@ class MCPManager:
                         f"MCP Schema Pinning circuit breaker tripped for '{safe_name}': {', '.join(drifts)}"
                     )
 
+            if pinned_entry.get("identity", identity) != identity:
+                raise MCPSchemaPinningError("MCP 服务身份已变化")
+            pinned_entry["identity"] = identity
+            if allowed_tools is None and pinned_entry.get("allowed_tools") is not None:
+                allowed_tools = set(pinned_entry["allowed_tools"])
+            if allowed_tools is not None:
+                pinned_entry["allowed_tools"] = sorted(allowed_tools)
             if self.db and saved is None:
                 async with self.db.session() as dbs:
                     row = await dbs.get(MCPServerRecord, key, with_for_update=True)
                     if row is None:
                         row = MCPServerRecord(name=key, tenant_id=ctx.tenant_id, user_id=ctx.user_id)
                         dbs.add(row)
-                    elif row.pin_json and json.loads(row.pin_json)["tools"] != live_hashes:
+                    elif row.pin_json and (json.loads(row.pin_json)["tools"] != live_hashes
+                                           or json.loads(row.pin_json).get("identity", identity) != identity):
                         raise MCPSchemaPinningError("Concurrent MCP pin changed")
                     row.alias, row.transport, row.enabled = safe_name, transport, True
                     row.command_or_url = command_or_url if transport == "streamable_http" else ""
@@ -414,16 +536,23 @@ class MCPManager:
                     await dbs.flush()
                     self._versions[key] = row.updated_at
             elif saved:
+                async with self.db.session() as dbs:
+                    current = await dbs.get(MCPServerRecord, key)
+                    if (not current or not current.enabled or current.updated_at != saved.updated_at
+                            or (current.tenant_id, current.user_id) != (ctx.tenant_id, ctx.user_id)):
+                        raise PermissionError("MCP authorization changed")
                 self._versions[key] = saved.updated_at
             if not self.db or (ctx.is_default and not self.enterprise_mode):
-                self.save_lockfile(lock)
+                latest = self.load_lockfile()
+                latest["servers"][safe_name] = pinned_entry
+                self.save_lockfile(latest)
 
             # Register verified tools under strict mcp__{server}__{tool} namespace (anti-shadowing)
             registered_names: list[str] = []
             registered_risks: dict[str, str] = {}
             for tdef in tools:
                 raw_tname = str(tdef.get("name") or "")
-                if not raw_tname:
+                if not raw_tname or (allowed_tools is not None and raw_tname not in allowed_tools):
                     continue
                 namespaced = f"mcp__{safe_name}__{raw_tname}"
                 risk_level, risk_reason = classify_mcp_tool_risk(
@@ -437,7 +566,36 @@ class MCPManager:
                 ):
                     async def _handler(call_args: dict[str, Any]) -> ToolOutcome:
                         clean_args = {k: v for k, v in call_args.items() if k != "_action_id"}
-                        res = await _sess.call_tool(_raw, clean_args)
+                        if (get_tenant_context().namespace != ctx.namespace
+                                or self._sessions.get(key) is not _sess):
+                            return ToolOutcome("连接已失效或不属于当前用户。", ok=False)
+                        if self.db and transport == "streamable_http":
+                            async with self.db.session() as dbs:
+                                current = await dbs.get(MCPServerRecord, key)
+                                if (not current or not current.enabled
+                                        or current.command_or_url != command_or_url
+                                        or current.updated_at.replace(tzinfo=timezone.utc)
+                                        != self._versions[key].replace(tzinfo=timezone.utc)):
+                                    raise PermissionError("MCP 授权版本已变更")
+                        try:
+                            res = await _sess.call_tool(
+                                _raw, clean_args, action_id=call_args.get("_action_id", "")
+                            )
+                        except DeadlineExceeded as exc:
+                            if exc.outcome in {"upstream_slow", "hop_cap"}:
+                                await self._failure(key, _sess)
+                            raise
+                        except Exception:
+                            await self._failure(key, _sess)
+                            if call_args.get("_action_id"):
+                                raise
+                            return ToolOutcome("外部工具暂不可用，请稍后再试。", ok=False)
+                        if res.get("isError"):
+                            await self._failure(key, _sess)
+                            if call_args.get("_action_id"):
+                                raise RuntimeError("外部写入状态待核对")
+                        elif self._sessions.get(key) is _sess:
+                            self._failures[key] = self._server_status[key]["failures"] = 0
                         content_items = res.get("content") or []
                         text_parts = [
                             str(c.get("text") or json.dumps(c, ensure_ascii=False))
@@ -473,7 +631,7 @@ class MCPManager:
                 preview_fn = await _make_preview() if risk_level == "W2" else None
                 self.tool_registry.register_scoped(
                     ToolSpec(
-                        name=namespaced,
+                        name=namespaced, exposure="deferred",
                         description=f"[MCP:{safe_name}][{risk_level}] {tdef.get('description', '')}",
                         parameters=tdef.get("inputSchema") or {"type": "object", "properties": {}},
                         risk_level=risk_level,
@@ -486,6 +644,10 @@ class MCPManager:
                 registered_names.append(namespaced)
                 registered_risks[namespaced] = risk_level
 
+            self._failures[key] = self._probes[key] = 0
+            self._configs[key] = dict(name=safe_name, transport=transport, command_or_url=command_or_url,
+                                      args=args, allowed_tools=allowed_tools,
+                                      saved=(saved or row) if self.db and transport == "streamable_http" else None)
             self._sessions[key] = session
             info = {
                 "name": safe_name,
@@ -495,6 +657,7 @@ class MCPManager:
                 "tools_registered": registered_names,
                 "tool_risks": registered_risks,
                 "tool_hashes": live_hashes,
+                "allowed_tools": pinned_entry.get("allowed_tools"),
             }
             self._server_status[key] = info
             return info
@@ -518,7 +681,8 @@ class MCPManager:
         if not safe_name or len(safe_name) > 64:
             return
         key = scoped_key(safe_name, limit=64)
-        async with self._changes:
+        await self._stop_probe(key)
+        async with self._changes(key):
             if self.db:
                 async with self.db.session() as dbs:
                     row = await dbs.get(MCPServerRecord, key, with_for_update=True)
@@ -526,28 +690,35 @@ class MCPManager:
                         row.enabled, row.status = False, "DISCONNECTED"
             await self._close(key)
 
-    async def sync_current_tenant(self) -> None:
-        """Refresh persisted HTTP pins on a worker without starting local subprocesses."""
+    async def sync_current_tenant(self, *, background: bool = False) -> None:
         if self.db is None:
             return
         ctx = get_tenant_context()
-        async with self._changes:
-            async with self.db.session() as dbs:
-                rows = (await dbs.scalars(select(MCPServerRecord).where(
-                    MCPServerRecord.tenant_id == ctx.tenant_id, MCPServerRecord.user_id == ctx.user_id,
-                ))).all()
-            for row in rows:
-                if not row.enabled:
-                    await self._close(row.name)
-                elif row.transport == "streamable_http" and row.alias and row.pin_json and (
-                    row.name not in self._sessions or self._versions.get(row.name) != row.updated_at
-                ):
-                    try:
-                        await self._connect(
-                            name=row.alias, transport=row.transport, command_or_url=row.command_or_url, saved=row,
-                        )
-                    except Exception as exc:
-                        logger.warning("MCP unavailable: %s (%s)", row.alias, type(exc).__name__)
+        async with self.db.session() as dbs:
+            rows = (await dbs.scalars(select(MCPServerRecord).where(
+                MCPServerRecord.tenant_id == ctx.tenant_id, MCPServerRecord.user_id == ctx.user_id,
+            ))).all()
+        configs = []
+        for row in rows:
+            key = row.name
+            if not row.enabled:
+                await self._stop_probe(key)
+                async with self._changes(key):
+                    await self._close(key)
+                continue
+            if row.transport != "streamable_http" or not row.alias or not row.pin_json:
+                continue
+            if key in self._sessions and self._versions.get(key) == row.updated_at:
+                continue
+            if key in self._jobs:
+                continue
+            async with self._changes(key):
+                if key in self._sessions:
+                    await self._close(key)
+            configs.append(dict(name=row.alias, transport=row.transport, command_or_url=row.command_or_url, saved=row))
+        jobs = await self.connect_all_background(configs)
+        if not background and jobs:
+            await asyncio.wait(jobs, timeout=12)
 
     def list_status(self) -> list[dict[str, Any]]:
         namespace = get_tenant_context().namespace
@@ -560,5 +731,7 @@ class MCPManager:
         ]
 
     async def close_all(self) -> None:
+        for key in list(self._jobs):
+            await self._stop_probe(key)
         for key in list(self._sessions):
             await self._close(key)

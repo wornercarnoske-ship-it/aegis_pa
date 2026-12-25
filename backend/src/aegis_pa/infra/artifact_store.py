@@ -4,16 +4,19 @@ import base64
 import hashlib
 import logging
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 from urllib.parse import quote
 from xml.etree import ElementTree
 
-import httpx
-from sqlalchemy import delete, select
+
+from aegis_pa.runtime.deadline import DeadlineClient
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from aegis_pa.config import Settings
 from aegis_pa.db.engine import DatabaseManager
@@ -70,14 +73,57 @@ class DatabaseArtifactStore:
     def __init__(self, db: DatabaseManager, *, local_fallback_dir: Path | None = None) -> None:
         self.db = db
         self.local_fallback_dir = local_fallback_dir
+        self._bound: tuple[TenantContext, AsyncSession] | None = None
+
+    def bind(self, session: AsyncSession) -> DatabaseArtifactStore:
+        """在调用方的事务内读写，同一批文档与业务记录一起提交或回滚。"""
+        store = DatabaseArtifactStore(self.db)
+        store._bound = (get_tenant_context(), session)
+        return store
+
+    @asynccontextmanager
+    async def _session(self, eff: TenantContext) -> AsyncIterator[AsyncSession]:
+        if self._bound is not None:
+            ctx, sess = self._bound
+            if eff.namespace != ctx.namespace:
+                raise ValueError("Artifact transaction scope mismatch")
+            yield sess
+        else:
+            async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
+                yield sess
+
+    async def get_texts(self, keys: tuple[str, ...]) -> dict[str, str]:
+        """一次读取同版前缀，避免整理提交时跨两次查询读到不同版本。"""
+        ctx = get_tenant_context()
+        doc = TenantDocumentRecord
+        async with self._session(ctx) as sess:
+            rows = await sess.execute(select(doc.doc_key, doc.content).where(
+                doc.tenant_id == ctx.tenant_id, doc.user_id == ctx.user_id,
+                doc.doc_key.in_(keys),
+            ))
+            return dict(rows.all())
+
+    async def revisions(self, prefix: str) -> dict[str, str]:
+        ctx = get_tenant_context()
+        doc = TenantDocumentRecord
+        async with self._session(ctx) as sess:
+            rows = await sess.execute(select(doc.doc_key, doc.sha256).where(
+                doc.tenant_id == ctx.tenant_id, doc.user_id == ctx.user_id,
+                doc.doc_key.startswith(prefix, autoescape=True),
+            ).order_by(doc.doc_key))
+            return dict(rows.all())
 
     async def get_text(self, doc_key: str, *, ctx: TenantContext | None = None) -> str | None:
         eff = ctx or get_tenant_context()
         pk = _doc_pk(eff, doc_key)
-        async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
-            rec = await sess.get(TenantDocumentRecord, pk)
-            if rec is not None and (rec.tenant_id, rec.user_id) == (eff.tenant_id, eff.user_id):
-                return rec.content
+        async with self._session(eff) as sess:
+            doc = TenantDocumentRecord
+            content = await sess.scalar(select(doc.content).where(
+                doc.id == pk, doc.tenant_id == eff.tenant_id, doc.user_id == eff.user_id,
+                doc.doc_key == doc_key,
+            ))
+            if content is not None:
+                return content
         if self.local_fallback_dir is not None and eff.is_default:
             p = (self.local_fallback_dir / doc_key).resolve()
             try:
@@ -113,6 +159,14 @@ class DatabaseArtifactStore:
             (TenantDocumentRecord.tenant_id == eff.tenant_id)
             & (TenantDocumentRecord.user_id == eff.user_id)
         )
+        if expected_sha256 and self.local_fallback_dir is None:
+            # Conditional updates must never recreate a concurrently deleted document.
+            doc = TenantDocumentRecord
+            stmt_update = update(doc).where(
+                scope, doc.id == pk, doc.doc_key == doc_key, doc.sha256 == expected_sha256,
+            ).values(**values, version=doc.version + 1).returning(doc.id)
+            async with self._session(eff) as sess:
+                return await sess.scalar(stmt_update) is not None, new_sha
         if expected_sha256:
             previous = await self.get_text(doc_key, ctx=eff)
             if previous is None or hashlib.sha256(previous.encode()).hexdigest() != expected_sha256:
@@ -125,7 +179,7 @@ class DatabaseArtifactStore:
                 index_elements=["id"], where=scope,
                 set_={**values, "version": TenantDocumentRecord.version + 1},
             )
-        async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
+        async with self._session(eff) as sess:
             saved = await sess.scalar(stmt.returning(TenantDocumentRecord.id))
             return saved is not None, new_sha
 
@@ -144,7 +198,7 @@ class DatabaseArtifactStore:
     async def get_bytes(self, doc_key: str, *, ctx: TenantContext | None = None) -> bytes | None:
         # No disk fallback. A missing upload on a stateless worker stays missing.
         eff = ctx or get_tenant_context()
-        async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
+        async with self._session(eff) as sess:
             record = await sess.get(TenantDocumentRecord, _doc_pk(eff, doc_key))
             if not record or (record.tenant_id, record.user_id, record.doc_key) != (
                 eff.tenant_id, eff.user_id, doc_key,
@@ -157,7 +211,7 @@ class DatabaseArtifactStore:
     async def list_sizes(self, prefix: str, *, ctx: TenantContext | None = None) -> dict[str, int]:
         eff = ctx or get_tenant_context()
         doc = TenantDocumentRecord
-        async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
+        async with self._session(eff) as sess:
             rows = await sess.execute(select(doc.doc_key, doc.content_type).where(
                 doc.tenant_id == eff.tenant_id, doc.user_id == eff.user_id,
                 doc.doc_key.startswith(prefix, autoescape=True),
@@ -167,7 +221,7 @@ class DatabaseArtifactStore:
 
     async def list_keys(self, prefix: str = "", *, ctx: TenantContext | None = None) -> list[str]:
         eff = ctx or get_tenant_context()
-        async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
+        async with self._session(eff) as sess:
             stmt = select(TenantDocumentRecord.doc_key).where(
                 TenantDocumentRecord.tenant_id == eff.tenant_id,
                 TenantDocumentRecord.user_id == eff.user_id,
@@ -177,13 +231,17 @@ class DatabaseArtifactStore:
             rows = (await sess.execute(stmt.order_by(TenantDocumentRecord.doc_key))).all()
             return [str(r[0]) for r in rows]
 
-    async def delete_key(self, doc_key: str, *, ctx: TenantContext | None = None) -> bool:
+    async def delete_key(
+        self, doc_key: str, *, ctx: TenantContext | None = None, expected_sha256: str | None = None,
+    ) -> bool:
         eff = ctx or get_tenant_context()
         pk = _doc_pk(eff, doc_key)
-        async with self.db.session(tenant_id=eff.tenant_id, user_id=eff.user_id) as sess:
+        async with self._session(eff) as sess:
             res = await sess.execute(
                 delete(TenantDocumentRecord).where(
                     TenantDocumentRecord.id == pk,
+                    TenantDocumentRecord.doc_key == doc_key,
+                    TenantDocumentRecord.sha256 == expected_sha256 if expected_sha256 is not None else True,
                     TenantDocumentRecord.tenant_id == eff.tenant_id,
                     TenantDocumentRecord.user_id == eff.user_id,
                 )
@@ -200,7 +258,7 @@ class S3CompatibleArtifactStore:
         self.endpoint_url = endpoint_url.rstrip("/")
         self.bucket = bucket
         self.bearer_token = bearer_token
-        self._client = httpx.AsyncClient(timeout=15.0)
+        self._client = DeadlineClient(timeout=15.0)
 
     def _obj_url(self, doc_key: str, ctx: TenantContext) -> str:
         clean = quote(doc_key.lstrip("/"), safe="/")

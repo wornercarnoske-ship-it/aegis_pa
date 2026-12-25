@@ -4,8 +4,12 @@ import re
 from typing import Any
 
 from aegis_pa.harness.handoff import LastMileHandoffBuilder
+from aegis_pa.harness.observability import traced_span
+from aegis_pa.harness.safety import UNVERIFIED_ANSWER, scrub_pii_for_memory
 from aegis_pa.llm.router import LLMResponse, LLMRouter
 from aegis_pa.runtime.hooks import FinalAnswerContext, HookRegistry
+from aegis_pa.runtime.public_search import approved_terms
+from aegis_pa.runtime.read_evidence import concise_answer
 from aegis_pa.runtime.run_state import RunState, TurnState
 
 _REFUSAL_CUE_RE = re.compile(r"(?:抱歉|无法|不能|不支持|严禁|禁止|红线|W3|未接入|无法为您)")
@@ -39,8 +43,9 @@ def _detect_missing_required_tool(
         return None
     if not _FABRICATED_DATA_RE.search(assistant_text):
         return None
+    lookup_request = " ".join(approved_terms(user_prompt))
     for tool_name, prompt_pat in _TOOL_GROUNDING_RULES:
-        if tool_name in available_tool_names and prompt_pat.search(user_prompt):
+        if tool_name in available_tool_names and prompt_pat.search(lookup_request):
             return tool_name
     return None
 
@@ -51,8 +56,7 @@ def hold_draft(turn: TurnState) -> bool:
     return bool(
         ("memory_search" in remaining and _MEMORY_LOOKUP_RE.search(prompt))
         or (
-            not turn.snippets
-            and any(
+            any(
                 name in remaining and pattern.search(prompt)
                 for name, pattern in _TOOL_GROUNDING_RULES
             )
@@ -71,7 +75,7 @@ async def _check_evidence(
     prompt = (
         "Check whether the assistant's factual claims (numbers, prices, weather, URLs, dates) "
         "are supported by the tool outputs below. Answer YES if supported, NO if fabricated.\n\n"
-        "Tool outputs:\n" + "\n".join(snippets[-3:])[:1600] + "\n\nAssistant answer:\n" + text[:900]
+        "Tool outputs:\n" + "\n".join(part[:450] for part in snippets[-3:]) + "\n\nAssistant answer:\n" + text[:750]
     )
     decision = await router.decide_binary(
         task_prompt=prompt,
@@ -118,7 +122,10 @@ async def accept_answer(
     *,
     hooks: HookRegistry,
     router: LLMRouter,
+    projector=None,
 ) -> str | None:
+    if await run.apply_steering():
+        return None
     if hold_draft(turn):
         missing = _detect_missing_required_tool(
             user_prompt=turn.prompt or "",
@@ -128,25 +135,46 @@ async def accept_answer(
         if missing:
             return await _require_lookup(run, turn, missing)
 
+    # A count or existence question needs no free-text inference. Never expose raw
+    # snippets as a substitute for a rejected answer, including in the event stream.
+    limited = turn.limited
+    summary = concise_answer(turn.prompt or "", turn.read_facts) if limited else None
     ctx = FinalAnswerContext(
         session_id=run.session_id,
         run_id=run.run_id,
         step=run.step,
-        raw_content=response.content,
+        raw_content=(summary or "未能核实查询结果。") if limited else response.content,
         evidence_snippets=list(turn.snippets),
     )
-    await hooks.run_after_final_answer(ctx)
-    text = ctx.clean_content
-    if ctx.redacted_labels:
-        await run.emit(
-            "harness_guard",
-            guard="post_gate_redaction",
-            labels=ctx.redacted_labels,
-            message=f"Post-Gate 出口脱敏触发：{', '.join(ctx.redacted_labels)}",
-        )
-    run.evidence = await _check_evidence(run, router, turn.snippets, text)
+    with traced_span("agent.answer_gate") as span:
+        await hooks.run_after_final_answer(ctx)
+        text = ctx.clean_content
+        if ctx.redacted_labels:
+            await run.emit(
+                "harness_guard",
+                guard="post_gate_redaction",
+                labels=ctx.redacted_labels,
+                message=f"Post-Gate 出口脱敏触发：{', '.join(ctx.redacted_labels)}",
+            )
+        if limited:
+            run.evidence = {
+                "status": "supported" if summary and text == summary else "unverified",
+                "method": "structured_read", "degraded": False,
+            }
+            await run.emit("evidence_judged", step=run.step, evidence=run.evidence)
+        else:
+            evidence = list(dict.fromkeys([*turn.snippets, *turn.confirmed_actions]))
+            run.evidence = await _check_evidence(run, router, evidence, text)
+        span.set_attribute("evidence.status", run.evidence["status"])
+    if await run.apply_steering():
+        return None
+    if run.evidence.get("status") == "unverified":
+        text = UNVERIFIED_ANSWER
+        if turn.confirmed_actions and not limited:
+            text = "，".join(turn.confirmed_actions) + "。其他信息暂时无法核实。"
     handoff = None
-    if not run.is_task and run.plan and not run.handoff and text.strip():
+    if (not limited and not run.is_task and run.plan and not run.handoff
+            and text.strip() and run.evidence.get("status") != "unverified"):
         handoff = LastMileHandoffBuilder.build(
             plan=run.plan,
             user_message=turn.prompt or "",
@@ -156,20 +184,29 @@ async def accept_answer(
         run.handoff = handoff
         if handoff and "能力边界与最后一公里交接" not in text:
             text = f"{text}\n{LastMileHandoffBuilder.render_markdown(handoff)}".strip()
+    if projector and await projector.memory_revision() != run.revision:
+        return "source_changed"
+    text, _ = scrub_pii_for_memory(text)
     run.answer = await run.append(
         announce=True,
         node_type="assistant",
         role="assistant",
         content=text,
         details={"handoff": handoff} if handoff else None,
-        provenance="assistant",
+        provenance=(
+            ("public_web" if run.plan.team == "research" else "private_memory")
+            if response.tier == "team" and run.plan else "assistant"
+        ),
         tainted=turn.taint.tainted,
         turn_index=run.step,
         meta={
             "model": response.model,
             "evidence": run.evidence,
             "redacted_labels": ctx.redacted_labels,
-            "reasoning_content": response.reasoning_content,
         },
     )
-    return None if await run.apply_steering() else "completed"
+    if await run.apply_steering():
+        return None
+    if not run.controller.cancel_event.is_set():
+        await run.emit("token_delta", step=run.step, delta=text)
+    return "completed"

@@ -5,13 +5,13 @@ from typing import Any, Literal
 
 from aegis_pa.runtime.tools import ToolRegistry, ToolSpec
 
-CapabilityTier = Literal["native", "synthesizable", "gated", "forbidden", "no_channel"]
+CapabilityTier = Literal["native", "gated", "forbidden", "no_channel"]
 AvailabilityStatus = Literal["ready", "needs_auth", "requires_approval", "forbidden", "no_channel"]
 
 
 @dataclass(frozen=True)
 class CapabilityDomain:
-    """Declarative capability boundary contract (L1 Native / L2 Synthesizable / L3 Gated / L4 Out-of-Boundary)."""
+    """Declarative capability boundary contract (L1 Native / L3 Gated / L4 Out-of-Boundary)."""
 
     key: str
     title: str
@@ -114,11 +114,19 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         keywords=("写进日历", "写入日历", "记到日历", "加到日历", "建日程", "创建日程", "预约会议", "设提醒", "add calendar"),
     ),
     CapabilityDomain(
+        key="public_kb",
+        title="Halliday 公共知识库",
+        summary="查询眼镜规格、售后与助理操作权限",
+        tier="native",
+        tool_names=("kb_search",),
+        keywords=("Halliday", "眼镜", "产品说明", "保修", "知识库", "FAQ"),
+    ),
+    CapabilityDomain(
         key="memory",
         title="长期用户记忆读写",
         summary="按需检索或显式记录用户长期偏好、联系人与事实",
         tier="native",
-        tool_names=("memory_search", "memory_remember"),
+        tool_names=("memory_search", "memory_read_topic", "memory_remember"),
         risk_level="W1",
         keywords=("记住", "偏好", "过敏", "记忆", "记得", "备忘", "remember"),
     ),
@@ -130,18 +138,6 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         tool_names=("history_search", "history_read"),
         risk_level="R0",
         keywords=("上次", "之前", "刚才", "上周", "原话", "怎么比较", "哪家", "历史记录", "回忆"),
-    ),
-    CapabilityDomain(
-        key="sandbox_synthesis",
-        title="沙箱现场合成（计算/文档/表格处理）",
-        summary="针对无专用连接器的纯计算、CSV/表格分析、多源清洗与对比汇总，通过 L1/L3 沙箱现场写代码完成",
-        tier="synthesizable",
-        tool_names=("codemode_run", "analyze_uploaded_csv", "run_sandbox_python"),
-        risk_level="R0",
-        keywords=(
-            "csv", "excel", "表格", "账单", "环比", "同比", "合并", "统计", "汇总",
-            "计算", "图表", "清洗", "脚本", "排序", "打分", "analyze", "spreadsheet", "codemode",
-        ),
     ),
     # ---- L4a: Hard Policy Forbidden Boundaries (W3) ----
     CapabilityDomain(
@@ -480,7 +476,7 @@ class CapabilityRegistry:
 
         allowed_tool_names: set[str] = set()
         if always_include_recall:
-            allowed_tool_names.update({"history_search", "history_read", "memory_search"})
+            allowed_tool_names.update({"history_search", "history_read", "memory_search", "memory_read_topic"})
 
         include_dynamic = False
         for dkey in selected_domains:
