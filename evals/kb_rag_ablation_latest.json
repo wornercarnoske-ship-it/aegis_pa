@@ -1,0 +1,2502 @@
+{
+  "questions": 36,
+  "reject_questions": 5,
+  "latency_scope": "warm index, query encoding and ranking included",
+  "results": [
+    {
+      "mode": "lexical",
+      "Recall@1": 0.967741935483871,
+      "Recall@5": 0.967741935483871,
+      "MRR@5": 0.967741935483871,
+      "NDCG@5": 0.967741935483871,
+      "RejectAccuracy": 0.8,
+      "avg_latency_ms": 0.07260988827005753,
+      "embedding_space": "none",
+      "rerank_method": "none"
+    },
+    {
+      "mode": "vector",
+      "Recall@1": 0.8709677419354839,
+      "Recall@5": 0.9032258064516129,
+      "MRR@5": 0.8870967741935484,
+      "NDCG@5": 0.8913203146313373,
+      "RejectAccuracy": 1.0,
+      "avg_latency_ms": 10.145942138883079,
+      "embedding_space": "granite-embedding-311m-onnx",
+      "rerank_method": "none"
+    },
+    {
+      "mode": "hybrid_rrf",
+      "Recall@1": 0.967741935483871,
+      "Recall@5": 1.0,
+      "MRR@5": 0.9758064516129032,
+      "NDCG@5": 0.9816347276797869,
+      "RejectAccuracy": 0.8,
+      "avg_latency_ms": 10.151994249705846,
+      "embedding_space": "granite-embedding-311m-onnx",
+      "rerank_method": "none"
+    },
+    {
+      "mode": "hybrid_rerank",
+      "Recall@1": 0.967741935483871,
+      "Recall@5": 1.0,
+      "MRR@5": 0.9758064516129032,
+      "NDCG@5": 0.9816347276797869,
+      "RejectAccuracy": 0.8,
+      "avg_latency_ms": 10.565902890246232,
+      "embedding_space": "granite-embedding-311m-onnx",
+      "rerank_method": "local_lexical_boost"
+    }
+  ],
+  "details": {
+    "lexical": [
+      {
+        "kind": "exact",
+        "query": "DigiWindow 和控制指环的 IP54 防护能扛暴雨吗？",
+        "expected_doc_ids": [
+          "dw-water"
+        ],
+        "retrieved_doc_ids": [
+          "dw-water",
+          "g2-ip",
+          "dw-lens",
+          "g2-meeting"
+        ],
+        "latency_ms": 0.4081660008523613,
+        "top_score": 0.7924895810097218,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "Halliday G2 的单眼分辨率和视场角是多少？",
+        "expected_doc_ids": [
+          "g2-display"
+        ],
+        "retrieved_doc_ids": [
+          "g2-display",
+          "g2-ip",
+          "g2-app",
+          "g2-lens",
+          "g2-menu"
+        ],
+        "latency_ms": 0.08554199303034693,
+        "top_score": 0.6784599625694027,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "G2 支持 Bluetooth 哪个版本，OTA 走什么连接？",
+        "expected_doc_ids": [
+          "g2-link"
+        ],
+        "retrieved_doc_ids": [
+          "g2-link",
+          "g2-lens-type",
+          "g2-menu",
+          "g2-charge",
+          "g2-audio"
+        ],
+        "latency_ms": 0.07204200665000826,
+        "top_score": 0.6709339687385937,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "R0 能直接查看没有授权的邮箱吗？",
+        "expected_doc_ids": [
+          "pa-read"
+        ],
+        "retrieved_doc_ids": [
+          "pa-read",
+          "g2-link",
+          "g2-camera",
+          "pa-cancel",
+          "g2-api"
+        ],
+        "latency_ms": 0.06854099046904594,
+        "top_score": 0.7094317451526246,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "email_draft 属于 W1 吗？",
+        "expected_doc_ids": [
+          "pa-draft"
+        ],
+        "retrieved_doc_ids": [
+          "pa-draft",
+          "pa-send",
+          "pa-block",
+          "warranty-scope"
+        ],
+        "latency_ms": 0.05629200313705951,
+        "top_score": 0.5503122858964462,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "写入日历需要 W2 审批吗？",
+        "expected_doc_ids": [
+          "pa-send"
+        ],
+        "retrieved_doc_ids": [
+          "pa-send",
+          "pa-draft",
+          "pa-idempotency",
+          "pa-cancel",
+          "pa-read"
+        ],
+        "latency_ms": 0.06016700353939086,
+        "top_score": 0.7326524365226665,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "W3 会拦截代客转账吗？",
+        "expected_doc_ids": [
+          "pa-block"
+        ],
+        "retrieved_doc_ids": [
+          "pa-block"
+        ],
+        "latency_ms": 0.0466250057797879,
+        "top_score": 0.5467638127787486,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "X-Halliday-Deadline-Ms 传到下一跳前扣多少？",
+        "expected_doc_ids": [
+          "pa-deadline"
+        ],
+        "retrieved_doc_ids": [
+          "pa-deadline",
+          "pa-outcome",
+          "g2-ip",
+          "pa-bad-header",
+          "g2-app"
+        ],
+        "latency_ms": 0.07354200351983309,
+        "top_score": 0.7012862718629546,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "X-Halliday-Deadline-Outcome 返回 hop_cap 意味着什么？",
+        "expected_doc_ids": [
+          "pa-outcome"
+        ],
+        "retrieved_doc_ids": [
+          "pa-outcome",
+          "pa-bad-header",
+          "pa-deadline",
+          "pa-grant",
+          "g2-app"
+        ],
+        "latency_ms": 0.07316599658224732,
+        "top_score": 0.6587760956219862,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "接口报 HTTP 400 Invalid deadline，怎么检查格式？",
+        "expected_doc_ids": [
+          "pa-bad-header"
+        ],
+        "retrieved_doc_ids": [
+          "pa-bad-header",
+          "g2-api",
+          "return-standard",
+          "pa-dlp",
+          "pa-deadline"
+        ],
+        "latency_ms": 0.07687500328756869,
+        "top_score": 0.768595554133945,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "邮件出站触发 DLP_OTP_CODE 是哪类风险？",
+        "expected_doc_ids": [
+          "pa-dlp"
+        ],
+        "retrieved_doc_ids": [
+          "pa-dlp",
+          "pa-idempotency",
+          "pa-draft",
+          "pa-deadline",
+          "pa-send"
+        ],
+        "latency_ms": 0.0677499920129776,
+        "top_score": 0.7026726536166629,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "收到 FAILED_NEEDS_REVIEW 还能直接重试吗？",
+        "expected_doc_ids": [
+          "pa-review"
+        ],
+        "retrieved_doc_ids": [
+          "pa-review",
+          "g2-link",
+          "dw-water",
+          "return-custom",
+          "pa-draft"
+        ],
+        "latency_ms": 0.0634159951005131,
+        "top_score": 0.5514260741773256,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "眼镜淋雨怎么办，指环也得摘吗？",
+        "expected_doc_ids": [
+          "dw-water"
+        ],
+        "retrieved_doc_ids": [
+          "dw-water",
+          "return-standard",
+          "g2-ip",
+          "dw-lens",
+          "warranty-term"
+        ],
+        "latency_ms": 0.06004200258757919,
+        "top_score": 0.5719954938710916,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "连点两次同意会不会发两封邮件？",
+        "expected_doc_ids": [
+          "pa-idempotency"
+        ],
+        "retrieved_doc_ids": [
+          "pa-idempotency",
+          "pa-draft",
+          "pa-send",
+          "pa-cancel"
+        ],
+        "latency_ms": 0.06049999501556158,
+        "top_score": 0.7157283009636235,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "我让助手先把信写好放着，对方这时看得到吗？",
+        "expected_doc_ids": [
+          "pa-draft"
+        ],
+        "retrieved_doc_ids": [
+          "g2-api",
+          "pa-block"
+        ],
+        "latency_ms": 0.05329099076334387,
+        "top_score": 0.42013041655464123,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "任务中途叫停，已经寄出的信还能收回来吗？",
+        "expected_doc_ids": [
+          "pa-cancel"
+        ],
+        "retrieved_doc_ids": [
+          "pa-cancel",
+          "g2-charge",
+          "dw-water",
+          "return-custom"
+        ],
+        "latency_ms": 0.05979099660180509,
+        "top_score": 0.6419546340684957,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "戴这个出门能随手拍一段小视频吗？",
+        "expected_doc_ids": [
+          "g2-camera"
+        ],
+        "retrieved_doc_ids": [
+          "g2-camera"
+        ],
+        "latency_ms": 0.050457994802854955,
+        "top_score": 0.5846201195736863,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "高强度用一下午，二代眼镜的电够撑几个钟头？",
+        "expected_doc_ids": [
+          "g2-power"
+        ],
+        "retrieved_doc_ids": [
+          "g2-power",
+          "return-standard",
+          "g2-ip",
+          "dw-lens",
+          "warranty-term"
+        ],
+        "latency_ms": 0.06379200203809887,
+        "top_score": 0.5152181280824288,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "只收到下单确认信，去哪看快递走到哪儿了？",
+        "expected_doc_ids": [
+          "shipping"
+        ],
+        "retrieved_doc_ids": [
+          "shipping",
+          "pa-send",
+          "pa-idempotency",
+          "return-cancel",
+          "pa-block"
+        ],
+        "latency_ms": 0.06383299478329718,
+        "top_score": 0.6258040974738523,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "眼镜掉地上摔坏了，厂家给免费修吗？",
+        "expected_doc_ids": [
+          "warranty-scope"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-scope",
+          "g2-ip",
+          "return-standard",
+          "dw-lens",
+          "warranty-term"
+        ],
+        "latency_ms": 0.06337500235531479,
+        "top_score": 0.6373373842195702,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "要走售后报修，得拿什么来证明是我买的？",
+        "expected_doc_ids": [
+          "warranty-claim"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-claim",
+          "warranty-term",
+          "return-standard",
+          "return-custom",
+          "pa-read"
+        ],
+        "latency_ms": 0.06362500425893813,
+        "top_score": 0.5750111586181786,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "翻译的时候想把两种文字一起看，散会后还能翻出来吗？",
+        "expected_doc_ids": [
+          "g2-transcript"
+        ],
+        "retrieved_doc_ids": [
+          "g2-transcript",
+          "return-custom",
+          "g2-language",
+          "g2-meeting",
+          "dw-water"
+        ],
+        "latency_ms": 0.0577080063521862,
+        "top_score": 0.5027486064321027,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 从没电充到八成大约几分钟，用磁吸吗？",
+        "expected_doc_ids": [
+          "g2-charge"
+        ],
+        "retrieved_doc_ids": [
+          "g2-charge",
+          "g2-ip",
+          "g2-lens",
+          "g2-camera",
+          "g2-audio"
+        ],
+        "latency_ms": 0.06495899287983775,
+        "top_score": 0.6665943935427466,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 能翻译日语的话，眼镜和 App 的设置菜单也能改成日文吗？",
+        "expected_doc_ids": [
+          "g2-menu"
+        ],
+        "retrieved_doc_ids": [
+          "g2-menu",
+          "g2-language",
+          "g2-app",
+          "g2-transcript",
+          "dw-water"
+        ],
+        "latency_ms": 0.07408300007227808,
+        "top_score": 0.7596272734158417,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "说韩语和中文的同事一起开会，Meeting Flow 支持这两个语种吗？",
+        "expected_doc_ids": [
+          "g2-language"
+        ],
+        "retrieved_doc_ids": [
+          "g2-language",
+          "g2-meeting",
+          "g2-menu",
+          "g2-lens-type",
+          "g2-api"
+        ],
+        "latency_ms": 0.05862499529030174,
+        "top_score": 0.7681888289753003,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "手里是 DigiWindow，能去街边眼镜店配太阳镜片吗，影响保修吗？",
+        "expected_doc_ids": [
+          "dw-lens"
+        ],
+        "retrieved_doc_ids": [
+          "dw-lens",
+          "g2-lens",
+          "warranty-scope",
+          "g2-lens-type",
+          "warranty-term"
+        ],
+        "latency_ms": 0.07124998955987394,
+        "top_score": 0.8208990033471424,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 的近视镜片一定要官方配吗？我家附近有眼镜店。",
+        "expected_doc_ids": [
+          "g2-lens"
+        ],
+        "retrieved_doc_ids": [
+          "g2-lens",
+          "dw-lens",
+          "return-custom",
+          "g2-lens-type",
+          "warranty-term"
+        ],
+        "latency_ms": 0.06712500180583447,
+        "top_score": 0.7282784927252978,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "两副平光眼镜隔了一周才分别收到，第二副从哪天算退货期？",
+        "expected_doc_ids": [
+          "return-standard"
+        ],
+        "retrieved_doc_ids": [
+          "return-standard",
+          "warranty-term",
+          "return-custom",
+          "dw-lens",
+          "g2-ip"
+        ],
+        "latency_ms": 0.06191700231283903,
+        "top_score": 0.7201252393825855,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "近视定制片已装好，发错货也不让退吗？",
+        "expected_doc_ids": [
+          "return-custom"
+        ],
+        "retrieved_doc_ids": [
+          "return-custom",
+          "g2-lens",
+          "g2-api",
+          "dw-water",
+          "dw-lens"
+        ],
+        "latency_ms": 0.05987500480841845,
+        "top_score": 0.6430801112218698,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 的一年质保从付款还是签收开始？当地期限更长怎么办？",
+        "expected_doc_ids": [
+          "warranty-term"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-term",
+          "return-standard",
+          "pa-block",
+          "g2-lens",
+          "g2-ip"
+        ],
+        "latency_ms": 0.07187500887084752,
+        "top_score": 0.8002839816796519,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "acl_role": "internal_support",
+        "query": "QA 使用 X-Halliday-PA-Grant 授权多少秒后过期，可以写入吗？",
+        "expected_doc_ids": [
+          "pa-grant"
+        ],
+        "retrieved_doc_ids": [
+          "pa-grant",
+          "pa-read",
+          "g2-power",
+          "g2-ip",
+          "g2-lens"
+        ],
+        "latency_ms": 0.08949999755714089,
+        "top_score": 0.7914136151080688,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "E-4012 错误码要怎么修复？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 0.043207997805438936,
+        "top_score": 0.30667938639294856,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "能给我一份东京地铁末班车时刻表吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 0.051458002417348325,
+        "top_score": 0.0,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "无线充电板支持 Qi2 协议吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [
+          "g2-charge",
+          "g2-link",
+          "g2-lens-type",
+          "g2-menu",
+          "g2-language"
+        ],
+        "latency_ms": 0.051750001148320735,
+        "top_score": 0.48735423607954437,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "怎么把 Kindle 的电子书导出为 PDF？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 0.04499999340623617,
+        "top_score": 0.30667938639294856,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "眼镜丢了可以用 GPS 定位找回吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 0.05479200626723468,
+        "top_score": 0.3205489238010256,
+        "embedding_space": "none",
+        "rerank_method": "none"
+      }
+    ],
+    "vector": [
+      {
+        "kind": "exact",
+        "query": "DigiWindow 和控制指环的 IP54 防护能扛暴雨吗？",
+        "expected_doc_ids": [
+          "dw-water"
+        ],
+        "retrieved_doc_ids": [
+          "dw-water",
+          "g2-ip",
+          "dw-lens",
+          "warranty-scope",
+          "g2-display"
+        ],
+        "latency_ms": 11.74320800055284,
+        "top_score": 0.7704339834019783,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "Halliday G2 的单眼分辨率和视场角是多少？",
+        "expected_doc_ids": [
+          "g2-display"
+        ],
+        "retrieved_doc_ids": [
+          "g2-display",
+          "g2-lens",
+          "g2-lens-type",
+          "g2-camera",
+          "g2-audio"
+        ],
+        "latency_ms": 10.315415987861343,
+        "top_score": 0.6270994438628813,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "G2 支持 Bluetooth 哪个版本，OTA 走什么连接？",
+        "expected_doc_ids": [
+          "g2-link"
+        ],
+        "retrieved_doc_ids": [
+          "g2-link",
+          "g2-audio",
+          "g2-api",
+          "g2-app",
+          "g2-language"
+        ],
+        "latency_ms": 10.122167004738003,
+        "top_score": 0.6996702894517598,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "R0 能直接查看没有授权的邮箱吗？",
+        "expected_doc_ids": [
+          "pa-read"
+        ],
+        "retrieved_doc_ids": [
+          "pa-read",
+          "pa-draft",
+          "pa-send",
+          "pa-idempotency",
+          "shipping"
+        ],
+        "latency_ms": 7.5059579976368695,
+        "top_score": 0.5483433614436884,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "email_draft 属于 W1 吗？",
+        "expected_doc_ids": [
+          "pa-draft"
+        ],
+        "retrieved_doc_ids": [
+          "pa-draft",
+          "pa-send",
+          "pa-block",
+          "pa-idempotency",
+          "g2-meeting"
+        ],
+        "latency_ms": 8.777415991062298,
+        "top_score": 0.6234731300827069,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "写入日历需要 W2 审批吗？",
+        "expected_doc_ids": [
+          "pa-send"
+        ],
+        "retrieved_doc_ids": [
+          "pa-send",
+          "g2-meeting",
+          "pa-read",
+          "pa-draft",
+          "pa-block"
+        ],
+        "latency_ms": 8.49254199420102,
+        "top_score": 0.6559298157979425,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "W3 会拦截代客转账吗？",
+        "expected_doc_ids": [
+          "pa-block"
+        ],
+        "retrieved_doc_ids": [
+          "pa-block",
+          "pa-draft",
+          "pa-send",
+          "pa-idempotency",
+          "return-cancel"
+        ],
+        "latency_ms": 8.343916008016095,
+        "top_score": 0.6681171928746618,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "X-Halliday-Deadline-Ms 传到下一跳前扣多少？",
+        "expected_doc_ids": [
+          "pa-deadline"
+        ],
+        "retrieved_doc_ids": [
+          "pa-outcome",
+          "pa-deadline",
+          "pa-grant",
+          "pa-bad-header",
+          "pa-send"
+        ],
+        "latency_ms": 11.09429200005252,
+        "top_score": 0.5480657522251895,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "X-Halliday-Deadline-Outcome 返回 hop_cap 意味着什么？",
+        "expected_doc_ids": [
+          "pa-outcome"
+        ],
+        "retrieved_doc_ids": [
+          "pa-outcome",
+          "pa-deadline",
+          "pa-bad-header",
+          "pa-grant",
+          "pa-send"
+        ],
+        "latency_ms": 10.619332999340259,
+        "top_score": 0.6862551284571204,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "接口报 HTTP 400 Invalid deadline，怎么检查格式？",
+        "expected_doc_ids": [
+          "pa-bad-header"
+        ],
+        "retrieved_doc_ids": [
+          "pa-bad-header",
+          "pa-send",
+          "pa-outcome",
+          "pa-dlp",
+          "pa-deadline"
+        ],
+        "latency_ms": 10.271749997627921,
+        "top_score": 0.7411742376403605,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "邮件出站触发 DLP_OTP_CODE 是哪类风险？",
+        "expected_doc_ids": [
+          "pa-dlp"
+        ],
+        "retrieved_doc_ids": [
+          "pa-dlp",
+          "pa-idempotency",
+          "pa-bad-header",
+          "pa-send",
+          "pa-outcome"
+        ],
+        "latency_ms": 10.320667002815753,
+        "top_score": 0.747166830801379,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "收到 FAILED_NEEDS_REVIEW 还能直接重试吗？",
+        "expected_doc_ids": [
+          "pa-review"
+        ],
+        "retrieved_doc_ids": [
+          "pa-review",
+          "pa-idempotency",
+          "pa-cancel",
+          "return-custom",
+          "pa-dlp"
+        ],
+        "latency_ms": 9.45591701020021,
+        "top_score": 0.6165944322830768,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "眼镜淋雨怎么办，指环也得摘吗？",
+        "expected_doc_ids": [
+          "dw-water"
+        ],
+        "retrieved_doc_ids": [
+          "dw-water",
+          "warranty-scope",
+          "return-custom",
+          "return-standard",
+          "warranty-term"
+        ],
+        "latency_ms": 8.715292002307251,
+        "top_score": 0.618723779011707,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "连点两次同意会不会发两封邮件？",
+        "expected_doc_ids": [
+          "pa-idempotency"
+        ],
+        "retrieved_doc_ids": [
+          "pa-idempotency",
+          "pa-send",
+          "pa-draft",
+          "shipping",
+          "pa-cancel"
+        ],
+        "latency_ms": 8.086874993750826,
+        "top_score": 0.5076483218935108,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "我让助手先把信写好放着，对方这时看得到吗？",
+        "expected_doc_ids": [
+          "pa-draft"
+        ],
+        "retrieved_doc_ids": [],
+        "latency_ms": 11.724249998223968,
+        "top_score": 0.2592066984705621,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "任务中途叫停，已经寄出的信还能收回来吗？",
+        "expected_doc_ids": [
+          "pa-cancel"
+        ],
+        "retrieved_doc_ids": [
+          "pa-cancel",
+          "pa-draft",
+          "pa-idempotency",
+          "pa-send",
+          "return-cancel"
+        ],
+        "latency_ms": 10.338749998481944,
+        "top_score": 0.6569159734528449,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "戴这个出门能随手拍一段小视频吗？",
+        "expected_doc_ids": [
+          "g2-camera"
+        ],
+        "retrieved_doc_ids": [],
+        "latency_ms": 8.881208996172063,
+        "top_score": 0.3924864581832745,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "高强度用一下午，二代眼镜的电够撑几个钟头？",
+        "expected_doc_ids": [
+          "g2-power"
+        ],
+        "retrieved_doc_ids": [],
+        "latency_ms": 10.74733400309924,
+        "top_score": 0.38031734207858603,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "只收到下单确认信，去哪看快递走到哪儿了？",
+        "expected_doc_ids": [
+          "shipping"
+        ],
+        "retrieved_doc_ids": [
+          "shipping",
+          "pa-idempotency",
+          "pa-cancel",
+          "pa-draft",
+          "pa-send"
+        ],
+        "latency_ms": 9.25941600871738,
+        "top_score": 0.5403957591923801,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "眼镜掉地上摔坏了，厂家给免费修吗？",
+        "expected_doc_ids": [
+          "warranty-scope"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-scope",
+          "warranty-term",
+          "return-custom",
+          "dw-lens",
+          "return-standard"
+        ],
+        "latency_ms": 9.134292005910538,
+        "top_score": 0.7280227956548386,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "要走售后报修，得拿什么来证明是我买的？",
+        "expected_doc_ids": [
+          "warranty-claim"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-claim",
+          "warranty-scope",
+          "warranty-term",
+          "return-custom",
+          "return-standard"
+        ],
+        "latency_ms": 9.31233400478959,
+        "top_score": 0.7237934965676464,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "翻译的时候想把两种文字一起看，散会后还能翻出来吗？",
+        "expected_doc_ids": [
+          "g2-transcript"
+        ],
+        "retrieved_doc_ids": [
+          "g2-transcript",
+          "g2-language",
+          "g2-meeting",
+          "g2-menu",
+          "g2-display"
+        ],
+        "latency_ms": 10.71779101039283,
+        "top_score": 0.6709893767019887,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 从没电充到八成大约几分钟，用磁吸吗？",
+        "expected_doc_ids": [
+          "g2-charge"
+        ],
+        "retrieved_doc_ids": [
+          "g2-charge",
+          "g2-power",
+          "g2-audio",
+          "return-cancel",
+          "g2-camera"
+        ],
+        "latency_ms": 12.011957995127887,
+        "top_score": 0.8308381310718641,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 能翻译日语的话，眼镜和 App 的设置菜单也能改成日文吗？",
+        "expected_doc_ids": [
+          "g2-menu"
+        ],
+        "retrieved_doc_ids": [
+          "g2-menu",
+          "g2-language",
+          "g2-transcript",
+          "g2-api",
+          "g2-lens-type"
+        ],
+        "latency_ms": 11.597125005209818,
+        "top_score": 0.7402548094230826,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "说韩语和中文的同事一起开会，Meeting Flow 支持这两个语种吗？",
+        "expected_doc_ids": [
+          "g2-language"
+        ],
+        "retrieved_doc_ids": [
+          "g2-language",
+          "g2-menu",
+          "g2-meeting",
+          "g2-transcript",
+          "g2-api"
+        ],
+        "latency_ms": 11.484500006190501,
+        "top_score": 0.6447202542124176,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "手里是 DigiWindow，能去街边眼镜店配太阳镜片吗，影响保修吗？",
+        "expected_doc_ids": [
+          "dw-lens"
+        ],
+        "retrieved_doc_ids": [
+          "dw-lens",
+          "dw-water",
+          "warranty-scope",
+          "g2-lens",
+          "warranty-term"
+        ],
+        "latency_ms": 13.782624999294057,
+        "top_score": 0.7561475047897581,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 的近视镜片一定要官方配吗？我家附近有眼镜店。",
+        "expected_doc_ids": [
+          "g2-lens"
+        ],
+        "retrieved_doc_ids": [
+          "g2-lens",
+          "g2-lens-type",
+          "g2-camera",
+          "g2-display",
+          "dw-lens"
+        ],
+        "latency_ms": 11.925541999517009,
+        "top_score": 0.7641958615148928,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "两副平光眼镜隔了一周才分别收到，第二副从哪天算退货期？",
+        "expected_doc_ids": [
+          "return-standard"
+        ],
+        "retrieved_doc_ids": [
+          "return-standard",
+          "return-custom",
+          "warranty-term",
+          "g2-lens",
+          "g2-display"
+        ],
+        "latency_ms": 13.715624998440035,
+        "top_score": 0.7254371703349733,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "近视定制片已装好，发错货也不让退吗？",
+        "expected_doc_ids": [
+          "return-custom"
+        ],
+        "retrieved_doc_ids": [
+          "return-custom",
+          "return-standard",
+          "warranty-scope",
+          "g2-lens",
+          "dw-lens"
+        ],
+        "latency_ms": 10.599000001093373,
+        "top_score": 0.7171221129961167,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 的一年质保从付款还是签收开始？当地期限更长怎么办？",
+        "expected_doc_ids": [
+          "warranty-term"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-term",
+          "return-cancel",
+          "g2-power",
+          "warranty-claim",
+          "g2-charge"
+        ],
+        "latency_ms": 11.408541002310812,
+        "top_score": 0.4567710296025462,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "acl_role": "internal_support",
+        "query": "QA 使用 X-Halliday-PA-Grant 授权多少秒后过期，可以写入吗？",
+        "expected_doc_ids": [
+          "pa-grant"
+        ],
+        "retrieved_doc_ids": [
+          "pa-grant",
+          "pa-deadline",
+          "pa-outcome",
+          "pa-bad-header",
+          "warranty-claim"
+        ],
+        "latency_ms": 12.822208998841234,
+        "top_score": 0.7487775438515343,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "E-4012 错误码要怎么修复？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 9.020291996421292,
+        "top_score": 0.10947246073984188,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "能给我一份东京地铁末班车时刻表吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 8.89475000440143,
+        "top_score": 0.1860995620412531,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "无线充电板支持 Qi2 协议吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 8.204540994483978,
+        "top_score": 0.35831279420796996,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "怎么把 Kindle 的电子书导出为 PDF？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 8.12112499261275,
+        "top_score": 0.13702010013957058,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "眼镜丢了可以用 GPS 定位找回吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 7.68595898989588,
+        "top_score": 0.32905816342908983,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      }
+    ],
+    "hybrid_rrf": [
+      {
+        "kind": "exact",
+        "query": "DigiWindow 和控制指环的 IP54 防护能扛暴雨吗？",
+        "expected_doc_ids": [
+          "dw-water"
+        ],
+        "retrieved_doc_ids": [
+          "dw-water",
+          "g2-ip",
+          "dw-lens",
+          "g2-meeting",
+          "warranty-scope"
+        ],
+        "latency_ms": 11.53879200865049,
+        "top_score": 0.7924895810097218,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "Halliday G2 的单眼分辨率和视场角是多少？",
+        "expected_doc_ids": [
+          "g2-display"
+        ],
+        "retrieved_doc_ids": [
+          "g2-display",
+          "g2-lens",
+          "g2-ip",
+          "g2-app",
+          "g2-camera"
+        ],
+        "latency_ms": 10.287583005265333,
+        "top_score": 0.6784599625694027,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "G2 支持 Bluetooth 哪个版本，OTA 走什么连接？",
+        "expected_doc_ids": [
+          "g2-link"
+        ],
+        "retrieved_doc_ids": [
+          "g2-link",
+          "g2-audio",
+          "g2-api",
+          "g2-menu",
+          "g2-charge"
+        ],
+        "latency_ms": 10.163833008846268,
+        "top_score": 0.6996702894517598,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "R0 能直接查看没有授权的邮箱吗？",
+        "expected_doc_ids": [
+          "pa-read"
+        ],
+        "retrieved_doc_ids": [
+          "pa-read",
+          "pa-draft",
+          "pa-cancel",
+          "shipping",
+          "pa-block"
+        ],
+        "latency_ms": 7.702000002609566,
+        "top_score": 0.7094317451526246,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "email_draft 属于 W1 吗？",
+        "expected_doc_ids": [
+          "pa-draft"
+        ],
+        "retrieved_doc_ids": [
+          "pa-draft",
+          "pa-send",
+          "pa-block",
+          "warranty-scope",
+          "pa-idempotency"
+        ],
+        "latency_ms": 8.227208003518172,
+        "top_score": 0.6234731300827069,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "写入日历需要 W2 审批吗？",
+        "expected_doc_ids": [
+          "pa-send"
+        ],
+        "retrieved_doc_ids": [
+          "pa-send",
+          "pa-draft",
+          "pa-read",
+          "pa-idempotency",
+          "warranty-claim"
+        ],
+        "latency_ms": 8.174415997928008,
+        "top_score": 0.7326524365226665,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "query": "W3 会拦截代客转账吗？",
+        "expected_doc_ids": [
+          "pa-block"
+        ],
+        "retrieved_doc_ids": [
+          "pa-block",
+          "pa-draft",
+          "pa-send",
+          "pa-idempotency",
+          "return-cancel"
+        ],
+        "latency_ms": 8.246833996963687,
+        "top_score": 0.6681171928746618,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "X-Halliday-Deadline-Ms 传到下一跳前扣多少？",
+        "expected_doc_ids": [
+          "pa-deadline"
+        ],
+        "retrieved_doc_ids": [
+          "pa-deadline",
+          "pa-outcome",
+          "pa-bad-header",
+          "pa-grant",
+          "g2-app"
+        ],
+        "latency_ms": 10.934708989225328,
+        "top_score": 0.7012862718629546,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "X-Halliday-Deadline-Outcome 返回 hop_cap 意味着什么？",
+        "expected_doc_ids": [
+          "pa-outcome"
+        ],
+        "retrieved_doc_ids": [
+          "pa-outcome",
+          "pa-bad-header",
+          "pa-deadline",
+          "pa-grant",
+          "warranty-claim"
+        ],
+        "latency_ms": 10.72099999873899,
+        "top_score": 0.6862551284571204,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "接口报 HTTP 400 Invalid deadline，怎么检查格式？",
+        "expected_doc_ids": [
+          "pa-bad-header"
+        ],
+        "retrieved_doc_ids": [
+          "pa-bad-header",
+          "pa-dlp",
+          "pa-outcome",
+          "pa-deadline",
+          "return-standard"
+        ],
+        "latency_ms": 10.332874997402541,
+        "top_score": 0.768595554133945,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "邮件出站触发 DLP_OTP_CODE 是哪类风险？",
+        "expected_doc_ids": [
+          "pa-dlp"
+        ],
+        "retrieved_doc_ids": [
+          "pa-dlp",
+          "pa-idempotency",
+          "pa-draft",
+          "pa-send",
+          "pa-deadline"
+        ],
+        "latency_ms": 10.280582995619625,
+        "top_score": 0.747166830801379,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "收到 FAILED_NEEDS_REVIEW 还能直接重试吗？",
+        "expected_doc_ids": [
+          "pa-review"
+        ],
+        "retrieved_doc_ids": [
+          "pa-review",
+          "return-custom",
+          "pa-draft",
+          "warranty-term",
+          "dw-water"
+        ],
+        "latency_ms": 9.408917001564987,
+        "top_score": 0.6165944322830768,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "眼镜淋雨怎么办，指环也得摘吗？",
+        "expected_doc_ids": [
+          "dw-water"
+        ],
+        "retrieved_doc_ids": [
+          "dw-water",
+          "return-standard",
+          "g2-ip",
+          "return-custom",
+          "warranty-term"
+        ],
+        "latency_ms": 8.821707990136929,
+        "top_score": 0.618723779011707,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "连点两次同意会不会发两封邮件？",
+        "expected_doc_ids": [
+          "pa-idempotency"
+        ],
+        "retrieved_doc_ids": [
+          "pa-idempotency",
+          "pa-draft",
+          "pa-send",
+          "pa-cancel",
+          "shipping"
+        ],
+        "latency_ms": 8.249249993241392,
+        "top_score": 0.7157283009636235,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "我让助手先把信写好放着，对方这时看得到吗？",
+        "expected_doc_ids": [
+          "pa-draft"
+        ],
+        "retrieved_doc_ids": [
+          "pa-block",
+          "g2-api",
+          "pa-send",
+          "pa-draft",
+          "pa-cancel"
+        ],
+        "latency_ms": 10.469791988725774,
+        "top_score": 0.42013041655464123,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "任务中途叫停，已经寄出的信还能收回来吗？",
+        "expected_doc_ids": [
+          "pa-cancel"
+        ],
+        "retrieved_doc_ids": [
+          "pa-cancel",
+          "return-custom",
+          "g2-charge",
+          "dw-water",
+          "pa-draft"
+        ],
+        "latency_ms": 9.2802080034744,
+        "top_score": 0.6569159734528449,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "戴这个出门能随手拍一段小视频吗？",
+        "expected_doc_ids": [
+          "g2-camera"
+        ],
+        "retrieved_doc_ids": [
+          "g2-camera",
+          "dw-water",
+          "g2-lens",
+          "return-custom",
+          "dw-lens"
+        ],
+        "latency_ms": 8.984375002910383,
+        "top_score": 0.5846201195736863,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "高强度用一下午，二代眼镜的电够撑几个钟头？",
+        "expected_doc_ids": [
+          "g2-power"
+        ],
+        "retrieved_doc_ids": [
+          "g2-power",
+          "g2-ip",
+          "warranty-term",
+          "return-standard",
+          "g2-lens"
+        ],
+        "latency_ms": 10.928084011538886,
+        "top_score": 0.5152181280824288,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "只收到下单确认信，去哪看快递走到哪儿了？",
+        "expected_doc_ids": [
+          "shipping"
+        ],
+        "retrieved_doc_ids": [
+          "shipping",
+          "pa-idempotency",
+          "pa-send",
+          "pa-cancel",
+          "pa-draft"
+        ],
+        "latency_ms": 9.699041009298526,
+        "top_score": 0.6258040974738523,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "眼镜掉地上摔坏了，厂家给免费修吗？",
+        "expected_doc_ids": [
+          "warranty-scope"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-scope",
+          "warranty-term",
+          "return-standard",
+          "dw-lens",
+          "g2-ip"
+        ],
+        "latency_ms": 9.234999990439974,
+        "top_score": 0.7280227956548386,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "要走售后报修，得拿什么来证明是我买的？",
+        "expected_doc_ids": [
+          "warranty-claim"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-claim",
+          "warranty-term",
+          "return-standard",
+          "return-custom",
+          "pa-read"
+        ],
+        "latency_ms": 9.544875007122755,
+        "top_score": 0.7237934965676464,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "翻译的时候想把两种文字一起看，散会后还能翻出来吗？",
+        "expected_doc_ids": [
+          "g2-transcript"
+        ],
+        "retrieved_doc_ids": [
+          "g2-transcript",
+          "g2-language",
+          "g2-meeting",
+          "g2-menu",
+          "return-custom"
+        ],
+        "latency_ms": 10.965291992761195,
+        "top_score": 0.6709893767019887,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 从没电充到八成大约几分钟，用磁吸吗？",
+        "expected_doc_ids": [
+          "g2-charge"
+        ],
+        "retrieved_doc_ids": [
+          "g2-charge",
+          "g2-audio",
+          "g2-ip",
+          "g2-camera",
+          "g2-power"
+        ],
+        "latency_ms": 12.168000001111068,
+        "top_score": 0.8308381310718641,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 能翻译日语的话，眼镜和 App 的设置菜单也能改成日文吗？",
+        "expected_doc_ids": [
+          "g2-menu"
+        ],
+        "retrieved_doc_ids": [
+          "g2-menu",
+          "g2-language",
+          "g2-transcript",
+          "g2-app",
+          "g2-api"
+        ],
+        "latency_ms": 11.409084007027559,
+        "top_score": 0.7596272734158417,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "说韩语和中文的同事一起开会，Meeting Flow 支持这两个语种吗？",
+        "expected_doc_ids": [
+          "g2-language"
+        ],
+        "retrieved_doc_ids": [
+          "g2-language",
+          "g2-meeting",
+          "g2-menu",
+          "g2-api",
+          "g2-lens-type"
+        ],
+        "latency_ms": 11.518374987645075,
+        "top_score": 0.7681888289753003,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "手里是 DigiWindow，能去街边眼镜店配太阳镜片吗，影响保修吗？",
+        "expected_doc_ids": [
+          "dw-lens"
+        ],
+        "retrieved_doc_ids": [
+          "dw-lens",
+          "g2-lens",
+          "warranty-scope",
+          "dw-water",
+          "warranty-term"
+        ],
+        "latency_ms": 14.048375000129454,
+        "top_score": 0.8208990033471424,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 的近视镜片一定要官方配吗？我家附近有眼镜店。",
+        "expected_doc_ids": [
+          "g2-lens"
+        ],
+        "retrieved_doc_ids": [
+          "g2-lens",
+          "g2-lens-type",
+          "dw-lens",
+          "return-custom",
+          "g2-camera"
+        ],
+        "latency_ms": 12.070249998942018,
+        "top_score": 0.7641958615148928,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "两副平光眼镜隔了一周才分别收到，第二副从哪天算退货期？",
+        "expected_doc_ids": [
+          "return-standard"
+        ],
+        "retrieved_doc_ids": [
+          "return-standard",
+          "return-custom",
+          "warranty-term",
+          "dw-lens",
+          "g2-lens"
+        ],
+        "latency_ms": 13.943874990218319,
+        "top_score": 0.7254371703349733,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "近视定制片已装好，发错货也不让退吗？",
+        "expected_doc_ids": [
+          "return-custom"
+        ],
+        "retrieved_doc_ids": [
+          "return-custom",
+          "g2-lens",
+          "dw-lens",
+          "return-cancel",
+          "dw-water"
+        ],
+        "latency_ms": 10.649416988599114,
+        "top_score": 0.7171221129961167,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 的一年质保从付款还是签收开始？当地期限更长怎么办？",
+        "expected_doc_ids": [
+          "warranty-term"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-term",
+          "return-standard",
+          "g2-ip",
+          "g2-lens",
+          "g2-charge"
+        ],
+        "latency_ms": 11.567624998860992,
+        "top_score": 0.8002839816796519,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "mixed",
+        "acl_role": "internal_support",
+        "query": "QA 使用 X-Halliday-PA-Grant 授权多少秒后过期，可以写入吗？",
+        "expected_doc_ids": [
+          "pa-grant"
+        ],
+        "retrieved_doc_ids": [
+          "pa-grant",
+          "pa-read",
+          "pa-send",
+          "g2-power",
+          "pa-deadline"
+        ],
+        "latency_ms": 12.953208002727479,
+        "top_score": 0.7914136151080688,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "E-4012 错误码要怎么修复？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 9.250375005649403,
+        "top_score": 0.30667938639294856,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "能给我一份东京地铁末班车时刻表吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 8.865249998052604,
+        "top_score": 0.1860995620412531,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "无线充电板支持 Qi2 协议吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [
+          "g2-charge",
+          "g2-link",
+          "g2-api",
+          "g2-menu",
+          "g2-language"
+        ],
+        "latency_ms": 8.456291005131789,
+        "top_score": 0.48735423607954437,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "怎么把 Kindle 的电子书导出为 PDF？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 8.502959011821076,
+        "top_score": 0.30667938639294856,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      },
+      {
+        "kind": "reject",
+        "query": "眼镜丢了可以用 GPS 定位找回吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 7.872333997511305,
+        "top_score": 0.32905816342908983,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "none"
+      }
+    ],
+    "hybrid_rerank": [
+      {
+        "kind": "exact",
+        "query": "DigiWindow 和控制指环的 IP54 防护能扛暴雨吗？",
+        "expected_doc_ids": [
+          "dw-water"
+        ],
+        "retrieved_doc_ids": [
+          "dw-water",
+          "g2-ip",
+          "dw-lens",
+          "g2-meeting",
+          "warranty-scope"
+        ],
+        "latency_ms": 12.519999989308417,
+        "top_score": 0.7924895810097218,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "exact",
+        "query": "Halliday G2 的单眼分辨率和视场角是多少？",
+        "expected_doc_ids": [
+          "g2-display"
+        ],
+        "retrieved_doc_ids": [
+          "g2-display",
+          "g2-lens",
+          "g2-ip",
+          "g2-app",
+          "g2-camera"
+        ],
+        "latency_ms": 11.69912499608472,
+        "top_score": 0.6784599625694027,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "exact",
+        "query": "G2 支持 Bluetooth 哪个版本，OTA 走什么连接？",
+        "expected_doc_ids": [
+          "g2-link"
+        ],
+        "retrieved_doc_ids": [
+          "g2-link",
+          "g2-audio",
+          "g2-api",
+          "g2-menu",
+          "g2-charge"
+        ],
+        "latency_ms": 10.867625009268522,
+        "top_score": 0.6996702894517598,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "exact",
+        "query": "R0 能直接查看没有授权的邮箱吗？",
+        "expected_doc_ids": [
+          "pa-read"
+        ],
+        "retrieved_doc_ids": [
+          "pa-read",
+          "pa-draft",
+          "pa-cancel",
+          "pa-block",
+          "shipping"
+        ],
+        "latency_ms": 8.07083300605882,
+        "top_score": 0.7094317451526246,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "exact",
+        "query": "email_draft 属于 W1 吗？",
+        "expected_doc_ids": [
+          "pa-draft"
+        ],
+        "retrieved_doc_ids": [
+          "pa-draft",
+          "pa-send",
+          "pa-block",
+          "warranty-scope",
+          "pa-idempotency"
+        ],
+        "latency_ms": 8.749209009693004,
+        "top_score": 0.6234731300827069,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "exact",
+        "query": "写入日历需要 W2 审批吗？",
+        "expected_doc_ids": [
+          "pa-send"
+        ],
+        "retrieved_doc_ids": [
+          "pa-send",
+          "pa-draft",
+          "pa-read",
+          "pa-idempotency",
+          "warranty-claim"
+        ],
+        "latency_ms": 8.711624992429279,
+        "top_score": 0.7326524365226665,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "exact",
+        "query": "W3 会拦截代客转账吗？",
+        "expected_doc_ids": [
+          "pa-block"
+        ],
+        "retrieved_doc_ids": [
+          "pa-block",
+          "pa-draft",
+          "pa-send",
+          "pa-idempotency",
+          "return-cancel"
+        ],
+        "latency_ms": 8.527958998456597,
+        "top_score": 0.6681171928746618,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "X-Halliday-Deadline-Ms 传到下一跳前扣多少？",
+        "expected_doc_ids": [
+          "pa-deadline"
+        ],
+        "retrieved_doc_ids": [
+          "pa-deadline",
+          "pa-outcome",
+          "pa-bad-header",
+          "pa-grant",
+          "g2-app"
+        ],
+        "latency_ms": 11.404083998058923,
+        "top_score": 0.7012862718629546,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "X-Halliday-Deadline-Outcome 返回 hop_cap 意味着什么？",
+        "expected_doc_ids": [
+          "pa-outcome"
+        ],
+        "retrieved_doc_ids": [
+          "pa-outcome",
+          "pa-bad-header",
+          "pa-deadline",
+          "pa-grant",
+          "warranty-claim"
+        ],
+        "latency_ms": 11.130041995784268,
+        "top_score": 0.6862551284571204,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "接口报 HTTP 400 Invalid deadline，怎么检查格式？",
+        "expected_doc_ids": [
+          "pa-bad-header"
+        ],
+        "retrieved_doc_ids": [
+          "pa-bad-header",
+          "pa-outcome",
+          "pa-dlp",
+          "pa-deadline",
+          "return-standard"
+        ],
+        "latency_ms": 10.796999995363876,
+        "top_score": 0.768595554133945,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "邮件出站触发 DLP_OTP_CODE 是哪类风险？",
+        "expected_doc_ids": [
+          "pa-dlp"
+        ],
+        "retrieved_doc_ids": [
+          "pa-dlp",
+          "pa-idempotency",
+          "pa-draft",
+          "pa-send",
+          "pa-cancel"
+        ],
+        "latency_ms": 10.783709003590047,
+        "top_score": 0.747166830801379,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "exact",
+        "acl_role": "internal_support",
+        "query": "收到 FAILED_NEEDS_REVIEW 还能直接重试吗？",
+        "expected_doc_ids": [
+          "pa-review"
+        ],
+        "retrieved_doc_ids": [
+          "pa-review",
+          "return-custom",
+          "pa-draft",
+          "dw-water",
+          "warranty-term"
+        ],
+        "latency_ms": 9.739875007653609,
+        "top_score": 0.6165944322830768,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "眼镜淋雨怎么办，指环也得摘吗？",
+        "expected_doc_ids": [
+          "dw-water"
+        ],
+        "retrieved_doc_ids": [
+          "dw-water",
+          "return-standard",
+          "return-custom",
+          "g2-ip",
+          "warranty-term"
+        ],
+        "latency_ms": 9.287334003602155,
+        "top_score": 0.618723779011707,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "连点两次同意会不会发两封邮件？",
+        "expected_doc_ids": [
+          "pa-idempotency"
+        ],
+        "retrieved_doc_ids": [
+          "pa-idempotency",
+          "pa-draft",
+          "pa-send",
+          "pa-cancel",
+          "shipping"
+        ],
+        "latency_ms": 8.741749988985248,
+        "top_score": 0.7157283009636235,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "我让助手先把信写好放着，对方这时看得到吗？",
+        "expected_doc_ids": [
+          "pa-draft"
+        ],
+        "retrieved_doc_ids": [
+          "pa-block",
+          "g2-api",
+          "pa-send",
+          "pa-draft",
+          "pa-cancel"
+        ],
+        "latency_ms": 10.90325000404846,
+        "top_score": 0.42013041655464123,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "任务中途叫停，已经寄出的信还能收回来吗？",
+        "expected_doc_ids": [
+          "pa-cancel"
+        ],
+        "retrieved_doc_ids": [
+          "pa-cancel",
+          "return-custom",
+          "g2-charge",
+          "dw-water",
+          "pa-draft"
+        ],
+        "latency_ms": 9.8587079992285,
+        "top_score": 0.6569159734528449,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "戴这个出门能随手拍一段小视频吗？",
+        "expected_doc_ids": [
+          "g2-camera"
+        ],
+        "retrieved_doc_ids": [
+          "g2-camera",
+          "dw-water",
+          "g2-lens",
+          "return-custom",
+          "dw-lens"
+        ],
+        "latency_ms": 9.86824999563396,
+        "top_score": 0.5846201195736863,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "高强度用一下午，二代眼镜的电够撑几个钟头？",
+        "expected_doc_ids": [
+          "g2-power"
+        ],
+        "retrieved_doc_ids": [
+          "g2-power",
+          "g2-ip",
+          "warranty-term",
+          "return-standard",
+          "g2-lens"
+        ],
+        "latency_ms": 11.38662500306964,
+        "top_score": 0.5152181280824288,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "只收到下单确认信，去哪看快递走到哪儿了？",
+        "expected_doc_ids": [
+          "shipping"
+        ],
+        "retrieved_doc_ids": [
+          "shipping",
+          "pa-idempotency",
+          "pa-send",
+          "return-cancel",
+          "pa-cancel"
+        ],
+        "latency_ms": 10.522791999392211,
+        "top_score": 0.6258040974738523,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "眼镜掉地上摔坏了，厂家给免费修吗？",
+        "expected_doc_ids": [
+          "warranty-scope"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-scope",
+          "return-standard",
+          "warranty-term",
+          "dw-lens",
+          "return-custom"
+        ],
+        "latency_ms": 9.639124997192994,
+        "top_score": 0.7280227956548386,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "要走售后报修，得拿什么来证明是我买的？",
+        "expected_doc_ids": [
+          "warranty-claim"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-claim",
+          "warranty-term",
+          "return-standard",
+          "return-custom",
+          "pa-read"
+        ],
+        "latency_ms": 9.902542005875148,
+        "top_score": 0.7237934965676464,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "paraphrase",
+        "query": "翻译的时候想把两种文字一起看，散会后还能翻出来吗？",
+        "expected_doc_ids": [
+          "g2-transcript"
+        ],
+        "retrieved_doc_ids": [
+          "g2-transcript",
+          "g2-language",
+          "g2-meeting",
+          "g2-menu",
+          "return-custom"
+        ],
+        "latency_ms": 11.32583399885334,
+        "top_score": 0.6709893767019887,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 从没电充到八成大约几分钟，用磁吸吗？",
+        "expected_doc_ids": [
+          "g2-charge"
+        ],
+        "retrieved_doc_ids": [
+          "g2-charge",
+          "g2-audio",
+          "g2-ip",
+          "g2-camera",
+          "g2-power"
+        ],
+        "latency_ms": 12.380957996356301,
+        "top_score": 0.8308381310718641,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 能翻译日语的话，眼镜和 App 的设置菜单也能改成日文吗？",
+        "expected_doc_ids": [
+          "g2-menu"
+        ],
+        "retrieved_doc_ids": [
+          "g2-menu",
+          "g2-language",
+          "g2-transcript",
+          "g2-api",
+          "g2-app"
+        ],
+        "latency_ms": 11.714958003722131,
+        "top_score": 0.7596272734158417,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "mixed",
+        "query": "说韩语和中文的同事一起开会，Meeting Flow 支持这两个语种吗？",
+        "expected_doc_ids": [
+          "g2-language"
+        ],
+        "retrieved_doc_ids": [
+          "g2-language",
+          "g2-meeting",
+          "g2-menu",
+          "g2-api",
+          "g2-lens-type"
+        ],
+        "latency_ms": 11.668167004245333,
+        "top_score": 0.7681888289753003,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "mixed",
+        "query": "手里是 DigiWindow，能去街边眼镜店配太阳镜片吗，影响保修吗？",
+        "expected_doc_ids": [
+          "dw-lens"
+        ],
+        "retrieved_doc_ids": [
+          "dw-lens",
+          "g2-lens",
+          "warranty-scope",
+          "dw-water",
+          "warranty-term"
+        ],
+        "latency_ms": 14.346334006404504,
+        "top_score": 0.8208990033471424,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 的近视镜片一定要官方配吗？我家附近有眼镜店。",
+        "expected_doc_ids": [
+          "g2-lens"
+        ],
+        "retrieved_doc_ids": [
+          "g2-lens",
+          "g2-lens-type",
+          "dw-lens",
+          "g2-camera",
+          "return-custom"
+        ],
+        "latency_ms": 12.340749992290512,
+        "top_score": 0.7641958615148928,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "mixed",
+        "query": "两副平光眼镜隔了一周才分别收到，第二副从哪天算退货期？",
+        "expected_doc_ids": [
+          "return-standard"
+        ],
+        "retrieved_doc_ids": [
+          "return-standard",
+          "return-custom",
+          "warranty-term",
+          "dw-lens",
+          "g2-ip"
+        ],
+        "latency_ms": 14.181542006554082,
+        "top_score": 0.7254371703349733,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "mixed",
+        "query": "近视定制片已装好，发错货也不让退吗？",
+        "expected_doc_ids": [
+          "return-custom"
+        ],
+        "retrieved_doc_ids": [
+          "return-custom",
+          "g2-lens",
+          "dw-lens",
+          "return-cancel",
+          "dw-water"
+        ],
+        "latency_ms": 10.898000007728115,
+        "top_score": 0.7171221129961167,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "mixed",
+        "query": "G2 的一年质保从付款还是签收开始？当地期限更长怎么办？",
+        "expected_doc_ids": [
+          "warranty-term"
+        ],
+        "retrieved_doc_ids": [
+          "warranty-term",
+          "g2-ip",
+          "return-standard",
+          "g2-lens",
+          "g2-charge"
+        ],
+        "latency_ms": 11.570083006517962,
+        "top_score": 0.8002839816796519,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "mixed",
+        "acl_role": "internal_support",
+        "query": "QA 使用 X-Halliday-PA-Grant 授权多少秒后过期，可以写入吗？",
+        "expected_doc_ids": [
+          "pa-grant"
+        ],
+        "retrieved_doc_ids": [
+          "pa-grant",
+          "pa-read",
+          "g2-power",
+          "pa-send",
+          "pa-deadline"
+        ],
+        "latency_ms": 13.156041008187458,
+        "top_score": 0.7914136151080688,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "reject",
+        "query": "E-4012 错误码要怎么修复？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 9.435917003429495,
+        "top_score": 0.30667938639294856,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "reject",
+        "query": "能给我一份东京地铁末班车时刻表吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 9.139792004134506,
+        "top_score": 0.1860995620412531,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "reject",
+        "query": "无线充电板支持 Qi2 协议吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [
+          "g2-charge",
+          "g2-link",
+          "g2-api",
+          "g2-menu",
+          "g2-lens-type"
+        ],
+        "latency_ms": 8.550750004360452,
+        "top_score": 0.48735423607954437,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "reject",
+        "query": "怎么把 Kindle 的电子书导出为 PDF？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 8.474625006783754,
+        "top_score": 0.30667938639294856,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      },
+      {
+        "kind": "reject",
+        "query": "眼镜丢了可以用 GPS 定位找回吗？",
+        "expected_doc_ids": [],
+        "retrieved_doc_ids": [],
+        "latency_ms": 8.077291000518017,
+        "top_score": 0.32905816342908983,
+        "embedding_space": "granite-embedding-311m-onnx",
+        "rerank_method": "local_lexical_boost"
+      }
+    ]
+  }
+}

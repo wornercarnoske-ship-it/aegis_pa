@@ -1,0 +1,445 @@
+{
+  "date": "2026-12-17",
+  "agent_scenarios": [
+    {
+      "round": 1,
+      "passed": 4,
+      "total": 6,
+      "failed": [
+        "meeting",
+        "audit"
+      ],
+      "tokens": 3159,
+      "logical_calls": 14,
+      "median_seconds": 4.25,
+      "max_seconds": 9.68
+    },
+    {
+      "round": 2,
+      "passed": 6,
+      "total": 6,
+      "failed": [],
+      "tokens": 4161,
+      "logical_calls": 14,
+      "median_seconds": 3.465,
+      "max_seconds": 7.09
+    },
+    {
+      "round": 3,
+      "passed": 4,
+      "total": 6,
+      "failed": [
+        "retro",
+        "research"
+      ],
+      "tokens": 3969,
+      "logical_calls": 14,
+      "median_seconds": 4.875,
+      "max_seconds": 6.76
+    },
+    {
+      "round": 4,
+      "passed": 6,
+      "total": 6,
+      "failed": [],
+      "tokens": 4299,
+      "logical_calls": 14,
+      "median_seconds": 4.275,
+      "max_seconds": 8.75
+    },
+    {
+      "round": 5,
+      "passed": 5,
+      "total": 6,
+      "failed": [
+        "meeting"
+      ],
+      "tokens": 4386,
+      "logical_calls": 15,
+      "median_seconds": 3.39,
+      "max_seconds": 7.96
+    },
+    {
+      "round": 6,
+      "passed": 6,
+      "total": 6,
+      "failed": [],
+      "tokens": 5139,
+      "logical_calls": 16,
+      "median_seconds": 2.885,
+      "max_seconds": 8.07
+    },
+    {
+      "round": 7,
+      "passed": 12,
+      "total": 12,
+      "failed": [],
+      "tokens": 9476,
+      "logical_calls": 31,
+      "median_seconds": 3.48,
+      "max_seconds": 8.29
+    },
+    {
+      "round": 8,
+      "passed": 11,
+      "total": 12,
+      "failed": [
+        "research"
+      ],
+      "tokens": 8751,
+      "logical_calls": 31,
+      "median_seconds": 2.345,
+      "max_seconds": 17.86
+    },
+    {
+      "round": 9,
+      "passed": 12,
+      "total": 12,
+      "failed": [],
+      "tokens": 8372,
+      "logical_calls": 30,
+      "median_seconds": 2.245,
+      "max_seconds": 5.82
+    }
+  ],
+  "qa_to_aegis": [
+    {
+      "round": 1,
+      "passed": 10,
+      "total": 12,
+      "failed_case_numbers": [
+        6,
+        8
+      ]
+    },
+    {
+      "round": 2,
+      "passed": 12,
+      "total": 12,
+      "failed_case_numbers": []
+    },
+    {
+      "round": 3,
+      "passed": 12,
+      "total": 12,
+      "failed_case_numbers": []
+    },
+    {
+      "round": 4,
+      "passed": 12,
+      "total": 12,
+      "failed_case_numbers": []
+    },
+    {
+      "round": 5,
+      "passed": 12,
+      "total": 12,
+      "failed_case_numbers": []
+    },
+    {
+      "round": 6,
+      "passed": 12,
+      "total": 12,
+      "failed_case_numbers": []
+    }
+  ],
+  "last_samples": [
+    {
+      "name": "meeting",
+      "ok": true,
+      "elapsed": 4.11,
+      "calls": 3,
+      "tokens": 727,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        "qwen4-35b-a3b",
+        "qwen4-35b-a3b",
+        null,
+        null
+      ],
+      "status": "answered"
+    },
+    {
+      "name": "audit",
+      "ok": true,
+      "elapsed": 0.93,
+      "calls": 2,
+      "tokens": 313,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        null,
+        null,
+        null,
+        "qwen4-35b-a3b"
+      ],
+      "status": "answered"
+    },
+    {
+      "name": "retro",
+      "ok": true,
+      "elapsed": 2.13,
+      "calls": 2,
+      "tokens": 538,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        "qwen4-35b-a3b",
+        null,
+        null,
+        null
+      ],
+      "status": "answered"
+    },
+    {
+      "name": "decision",
+      "ok": true,
+      "elapsed": 3.73,
+      "calls": 3,
+      "tokens": 775,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        "qwen4-35b-a3b",
+        null,
+        null,
+        "qwen4-35b-a3b"
+      ],
+      "status": "answered"
+    },
+    {
+      "name": "brief",
+      "ok": true,
+      "elapsed": 1.54,
+      "calls": 2,
+      "tokens": 353,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        null,
+        null,
+        "qwen4-35b-a3b"
+      ],
+      "status": "answered"
+    },
+    {
+      "name": "research",
+      "ok": true,
+      "elapsed": 5.82,
+      "calls": 3,
+      "tokens": 1491,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        "qwen4-35b-a3b",
+        "qwen4-35b-a3b"
+      ],
+      "status": "answered"
+    },
+    {
+      "name": "meeting",
+      "ok": true,
+      "elapsed": 3.66,
+      "calls": 3,
+      "tokens": 719,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        "qwen4-35b-a3b",
+        "qwen4-35b-a3b",
+        null,
+        null
+      ],
+      "status": "answered"
+    },
+    {
+      "name": "audit",
+      "ok": true,
+      "elapsed": 0.7,
+      "calls": 2,
+      "tokens": 311,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        null,
+        null,
+        null,
+        "qwen4-35b-a3b"
+      ],
+      "status": "answered"
+    },
+    {
+      "name": "retro",
+      "ok": true,
+      "elapsed": 2.36,
+      "calls": 2,
+      "tokens": 618,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        "qwen4-35b-a3b",
+        null,
+        null,
+        null
+      ],
+      "status": "answered"
+    },
+    {
+      "name": "decision",
+      "ok": true,
+      "elapsed": 2.39,
+      "calls": 3,
+      "tokens": 690,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        "qwen4-35b-a3b",
+        null,
+        null,
+        "qwen4-35b-a3b"
+      ],
+      "status": "answered"
+    },
+    {
+      "name": "brief",
+      "ok": true,
+      "elapsed": 1.38,
+      "calls": 2,
+      "tokens": 356,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        null,
+        null,
+        "qwen4-35b-a3b"
+      ],
+      "status": "answered"
+    },
+    {
+      "name": "research",
+      "ok": true,
+      "elapsed": 1.92,
+      "calls": 3,
+      "tokens": 1481,
+      "synthesized": true,
+      "repaired": false,
+      "fallback": null,
+      "model": [
+        "qwen4-35b-a3b",
+        "qwen4-35b-a3b"
+      ],
+      "status": "answered"
+    }
+  ],
+  "qa_pytest": {
+    "basis": "junit testcase elements",
+    "main_cases": 2529,
+    "candidate_cases": 2562,
+    "unchanged_failures": [
+      "tests.test_router_prompt_contract.test_calendar_dates提示明确current不携带period",
+      "tests.test_router_prompt_contract.test_历史能回答就用历史回答否则按正常路由",
+      "tests.test_router_prompt_contract.test_天气判断句提示词只写判断且不写数字",
+      "tests.test_router_prompt_contract.test_天气时间澄清不猜地点且尊重定位拒绝",
+      "tests.test_router_prompt_contract.test_天气显式地点优先于请求位置",
+      "tests.test_router_prompt_contract.test_提示词明确十一种意图和关键业务边界",
+      "tests.test_router_prompt_contract.test_改上一版文字标revision并有专门改写提示词",
+      "tests.test_router_prompt_contract.test_有历史只问价格时先从历史补对象",
+      "tests.test_router_prompt_contract.test_有历史时写作任务和所在地追问不用拒答模板",
+      "tests.test_router_prompt_contract.test_有历史时的反问细则移到反问复核",
+      "tests.test_router_validation.test_产品追问不再要求resolved_question",
+      "tests.test_router_validation.test_有历史时多余的resolved_question被丢弃而非重判[clarification-follow_up]",
+      "tests.test_router_validation.test_有历史时多余的resolved_question被丢弃而非重判[weather-follow_up]",
+      "tests.test_search_quality.test_fact_binding_is_in_existing_prompts",
+      "tests.test_search_topics.test_invalid_router_topics[websearch-topics6]",
+      "tests.test_search_topics.test_invalid_router_topics[websearch_recent-topics6]",
+      "tests.test_time_fix_20261029.test_原话没有的地点第一次判不合格_第二次放行",
+      "tests.test_time_fix_20261029.test_没写UTC就不能用固定时差"
+    ],
+    "focused": {
+      "cases": 78,
+      "failed": 0,
+      "failures": []
+    }
+  },
+  "cancel_repeat_successes": 8,
+  "independent_live": "6 passed in 225.13s (0:03:45)",
+  "browser": [
+    "UI private read and evidence OK",
+    "UI draft, publish, schedule, unschedule, run, disable OK"
+  ],
+  "benchmarks": [
+    {
+      "name": "suite1",
+      "time": "2026-12-17 14:42:47 UTC",
+      "status": false,
+      "offline": 150,
+      "pytest_passed": 159,
+      "pytest_total": 159,
+      "live": 23,
+      "failed": [
+        "D2-05"
+      ]
+    },
+    {
+      "name": "suite2",
+      "time": "2026-12-17 14:52:08 UTC",
+      "status": false,
+      "offline": 150,
+      "pytest_passed": 163,
+      "pytest_total": 163,
+      "live": 23,
+      "failed": [
+        "D6-13"
+      ]
+    },
+    {
+      "name": "suite3",
+      "time": "2026-12-17 14:57:39 UTC",
+      "status": true,
+      "offline": 150,
+      "pytest_passed": 163,
+      "pytest_total": 163,
+      "live": 24,
+      "failed": []
+    },
+    {
+      "name": "offline4",
+      "time": "2026-12-17 14:58:46 UTC",
+      "status": true,
+      "offline": 150,
+      "pytest_passed": 163,
+      "pytest_total": 163,
+      "live": null,
+      "failed": []
+    }
+  ],
+  "secondary_judge_negative": [
+    "D2-02",
+    "D2-03",
+    "D2-06",
+    "D2-24"
+  ],
+  "fanout": "fanout=2, succeeded=2, parent_clean=True, handoff=True",
+  "output_digests": {
+    "live9.log": "5072aa54e1b85f67385e4a1a12565a141d0f8e9ccbda76df7a20bc87b6879cd6",
+    "ui.log": "371169697dec3385950e05cb257fb5a011d1ddd3f44615d065e5c377c85f6ff7",
+    "independent.log": "2d512f508b8bb2b4813b78b6cade84f0045f8b5254b187bf7cc3d11cc529be2d",
+    "bridge6.log": "f0aa0ab08c340b45dc5ff321c96d9510d6056b17ddcd806e30dce6abcc04bcfc",
+    "cancel.log": "ca39fc3e8fb23c5dae9d27f88ca3a7b9bf7aa18df8cae43ba72b78afc97ea9d3",
+    "baseline1.xml": "ecc06c72f76212ba695db610e2949151ec5f774f50f8fb01cb55e76450769c96",
+    "qa3.xml": "8bb1ec80c618d933e85e0307382bd3f8e70ccc6604b173c4287dfc7152b14110",
+    "qatarget.xml": "a25df8f4439c78d7b2835279aaa15a00574139de35a82a8fab1414e213ea21e0"
+  }
+}

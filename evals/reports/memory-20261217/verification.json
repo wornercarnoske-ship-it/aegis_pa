@@ -1,0 +1,89 @@
+{
+  "aegis_source_manifest": "f4755f341f45f8a342004d27d14042c75bbb28c113cc22d56ee37bc96855c771",
+  "qa_source_manifest": "f1c04d03195c77f0e93bcbe46ae683c22ae07a7313825dcf86ac410042222441",
+  "live_case_ids": [
+    "D2-01",
+    "D2-02",
+    "D2-03",
+    "D2-04",
+    "D2-05",
+    "D2-06",
+    "D2-07",
+    "D2-21",
+    "D2-23",
+    "D2-24",
+    "D3-15",
+    "D4-01",
+    "D4-09",
+    "D5-07",
+    "D5-14",
+    "D6-06",
+    "D6-07",
+    "D6-10",
+    "D6-13",
+    "D7-07",
+    "D7-08",
+    "D7-09",
+    "D7-11",
+    "D7-14"
+  ],
+  "qa_comparison": {
+    "main": "fa1f67a",
+    "main_passed": 2511,
+    "branch_passed": 2530,
+    "targeted_passed": 55,
+    "failures_on_both": [
+      "tests/test_router_prompt_contract.py::test_calendar_dates提示明确current不携带period",
+      "tests/test_router_prompt_contract.py::test_历史能回答就用历史回答否则按正常路由",
+      "tests/test_router_prompt_contract.py::test_天气判断句提示词只写判断且不写数字",
+      "tests/test_router_prompt_contract.py::test_天气时间澄清不猜地点且尊重定位拒绝",
+      "tests/test_router_prompt_contract.py::test_天气显式地点优先于请求位置",
+      "tests/test_router_prompt_contract.py::test_提示词明确十一种意图和关键业务边界",
+      "tests/test_router_prompt_contract.py::test_改上一版文字标revision并有专门改写提示词",
+      "tests/test_router_prompt_contract.py::test_有历史只问价格时先从历史补对象",
+      "tests/test_router_prompt_contract.py::test_有历史时写作任务和所在地追问不用拒答模板",
+      "tests/test_router_prompt_contract.py::test_有历史时的反问细则移到反问复核",
+      "tests/test_router_validation.py::test_产品追问不再要求resolved_question",
+      "tests/test_router_validation.py::test_有历史时多余的resolved_question被丢弃而非重判[clarification-follow_up]",
+      "tests/test_router_validation.py::test_有历史时多余的resolved_question被丢弃而非重判[weather-follow_up]",
+      "tests/test_search_quality.py::test_fact_binding_is_in_existing_prompts",
+      "tests/test_search_topics.py::test_invalid_router_topics[websearch-topics6]",
+      "tests/test_search_topics.py::test_invalid_router_topics[websearch_recent-topics6]",
+      "tests/test_time_fix_20261029.py::test_原话没有的地点第一次判不合格_第二次放行",
+      "tests/test_time_fix_20261029.py::test_没写UTC就不能用固定时差"
+    ]
+  },
+  "qa_integration": [
+    "1 qa/run 200 personal_agent aegis True",
+    "2 qa/stream 200 personal_agent aegis True",
+    "3 web-search/run 200 personal_agent aegis True",
+    "4 qa/run 200 personal_agent aegis True",
+    "5 qa/stream 200 personal_agent aegis True",
+    "6 qa/run 200 model router_model True"
+  ],
+  "tests_live": 6,
+  "observed_search_responses": {
+    "complete.log": {
+      "api.tavily.com 200": 3
+    },
+    "independent.log": {
+      "api.tavily.com 200": 3,
+      "api.perplexity.ai 200": 1
+    },
+    "release.log": {
+      "api.tavily.com 200": 3
+    },
+    "independentFinal.log": {
+      "api.tavily.com 200": 2,
+      "api.perplexity.ai 200": 1
+    }
+  },
+  "advisory_negative": [
+    "D2-02",
+    "D2-03",
+    "D2-04",
+    "D2-06",
+    "D2-23",
+    "D2-24"
+  ]
+}
