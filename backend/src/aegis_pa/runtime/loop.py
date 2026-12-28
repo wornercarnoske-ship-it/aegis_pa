@@ -563,7 +563,12 @@ class AgentRuntime:
             self.hitl_manager,
             self._resolve_tools_schema if self.capability_registry else None,
         )
-        turn = TurnState(message, run.domains, [])
+        turn = TurnState(
+            message,
+            run.domains,
+            [],
+            resolved_entity=run.plan.resolved_entity if run.plan else None,
+        )
         budget = run.controller.budget = run.clock.timeout()
         try:
             if not run.clock.remaining_ms:
@@ -582,11 +587,13 @@ class AgentRuntime:
                                 break
                             next_message = run.controller.followup_queue.get_nowait()
                             await run.emit("followup_started", content=next_message)
-                            if run.plan and run.plan.team:
-                                # The previous read permission and selected sources are turn-local.
-                                run.plan = None
-                                run.domains = None
-                                guidance = ""
+                            # Reset turn-scoped plan, handoff, suspension, and answer state for queued follow-up.
+                            run.plan = None
+                            run.domains = None
+                            run.handoff = None
+                            run.suspension_ids = []
+                            run.answer = None
+                            guidance = ""
                             turn = TurnState(next_message, run.domains, [])
                 except BudgetExceeded as exc:
                     status = str(exc)
@@ -656,9 +663,24 @@ class AgentRuntime:
             try:
                 if response.tool_calls:
                     status = await tools.execute(run, turn, response)
+                    if (
+                        status is None
+                        and self.settings.harness_max_turns >= 3
+                        and step == self.settings.harness_max_turns - 1
+                    ):
+                        await run.correction(
+                            "[Harness Budget Notice] 仅剩最后 1 步执行预算，请勿再调用工具，"
+                            "请直接基于已有工具结果给出完整、简洁的最终答复，并说明未完成或受限项。"
+                        )
                 else:
                     status = await accept_answer(
-                        run, turn, response, hooks=self.hooks, router=self.llm_router, projector=self.projector
+                        run,
+                        turn,
+                        response,
+                        hooks=self.hooks,
+                        router=self.llm_router,
+                        projector=self.projector,
+                        can_retry=step < self.settings.harness_max_turns,
                     )
             except SteeringPending:
                 continue
@@ -716,8 +738,18 @@ class AgentRuntime:
             )
             turn.request_id = user_node["id"]
         recent = await run.tree.get_recent_branch(run.session_id, run.head, limit=8)
-        if turn.prompt is None and self.hitl_manager:
-            turn.confirmed_actions = await self._confirmed_actions(run)
+        if turn.prompt is None:
+            if self.hitl_manager:
+                turn.confirmed_actions = await self._confirmed_actions(run)
+            # Restore approved public terms from the original owner_direct prompt on approval resume.
+            prior_owner = next(
+                (n for n in reversed(recent) if n.get("role") == "user" and n.get("provenance") == "owner_direct"),
+                None,
+            )
+            if prior_owner and prior_owner.get("content"):
+                from aegis_pa.runtime.public_search import PublicScope, approved_terms
+
+                turn.public = PublicScope(approved_terms(str(prior_owner["content"])))
         for node in recent:
             source = str(node.get("provenance") or "")
             if node.get("tainted") or source == "subagent_handoff":
@@ -726,7 +758,10 @@ class AgentRuntime:
                 source in TurnTaintState.PRIVATE_PROVENANCES
                 or source in TurnTaintState.UNTRUSTED_PROVENANCES
             ):
-                turn.taint.record_source(source, str(node.get("content") or "")[:1000])
+                snippet = str(node.get("content") or "")[:1500]
+                turn.taint.record_source(source, snippet)
+                if source in TurnTaintState.PRIVATE_PROVENANCES or source in {"untrusted_email", "untrusted_calendar"}:
+                    turn.public.record_private_context(snippet)
         visibility = await self._tool_visibility()
         turn.tools = self.tool_registry.openai_schemas(**visibility)
         directory = self.tool_registry.deferred_directory(**visibility)

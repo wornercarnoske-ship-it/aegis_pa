@@ -14,7 +14,9 @@ from sqlalchemy import select, update
 
 from aegis_pa.db.models import RunExecutionRecord
 from aegis_pa.harness.delivery import DeliveryOutboxManager
+from aegis_pa.harness.handoff import LastMileHandoffBuilder
 from aegis_pa.harness.observability import METRIC_RUNS_TOTAL
+from aegis_pa.harness.safety import scrub_pii_for_memory
 from aegis_pa.infra.queue_backend import require_delivery
 from aegis_pa.runtime.run_results import RESERVATIONS, run_status, snapshot
 from aegis_pa.runtime.run_state import RunState, TurnState, usage_dict
@@ -212,10 +214,84 @@ class RunLifecycle:
             await asyncio.gather(*tasks, return_exceptions=True)
             await run.redis.clear_active_run(run.session_id, run.run_id)
 
+    async def _append_terminal_fallback(self, status: str, turn: TurnState) -> None:
+        """Ensure non-cancelled budget/error stops still surface status and pending auth/handoff cards."""
+        reason_map = {
+            "step_budget_exceeded": "本轮工具调用达到步数上限，已自动停止。",
+            "tool_error_limit": "连续多次工具调用失败，已自动停止重试。",
+            "token_budget_exceeded": "本轮达到 Token 用量上限，已自动停止。",
+            "cost_budget_exceeded": "本轮达到费用预算上限，已自动停止。",
+            "deadline_exceeded": "本轮处理超过时限，已自动停止。",
+            "empty_response": "模型未返回有效文本答复，请重试或缩小查询范围。",
+            "grounding_failed": "未能完成必需工具核验，为防臆造已停止输出，请重试。",
+            "truncated_tool_call_aborted": "模型工具调用输出多次被截断，已中止本轮，请拆短请求重试。",
+            "source_changed": "本轮执行期间记忆资料发生更新，请重新提问以获取最新结果。",
+        }
+        headline = reason_map.get(status)
+        run = self.run
+        if not headline or run.answer is not None or run.controller.cancel_event.is_set():
+            return
+        parts = [headline]
+        if not turn.limited:
+            completed = sorted(t for t in turn.successful if t not in {"tool_search", "load_skill"})
+            if completed:
+                parts.append(f"已完成工具：{', '.join(completed)}。")
+            failed = sorted(turn.blocked_counts.keys())
+            if failed:
+                parts.append(f"受限或失败工具：{', '.join(failed)}。")
+        text = " ".join(parts)
+        handoff = None
+        if not run.is_task and run.plan and not run.handoff:
+            handoff = LastMileHandoffBuilder.build(
+                plan=run.plan,
+                user_message=turn.prompt or "",
+                completed_summary=text,
+                suspension_ids=run.suspension_ids,
+            )
+            if handoff:
+                run.handoff = handoff
+                text = f"{text}\n{LastMileHandoffBuilder.render_markdown(handoff)}".strip()
+        text, _ = scrub_pii_for_memory(text)
+        try:
+            run.answer = await run.append(
+                announce=True,
+                node_type="assistant",
+                role="assistant",
+                content=text,
+                details={"handoff": handoff, "terminal_status": status}
+                if handoff
+                else {"terminal_status": status},
+                provenance="assistant",
+                tainted=turn.taint.tainted,
+                turn_index=run.step,
+                meta={"terminal_status": status},
+            )
+            if not run.controller.cancel_event.is_set():
+                await run.emit("token_delta", step=run.step, delta=text)
+        except Exception:
+            logger.debug("Skipped terminal fallback append for %s (%s)", run.run_id, status, exc_info=True)
+
     async def finish(self, status: str, turn: TurnState) -> dict[str, Any]:
         run = self.run
         if status == "completed" and not (run.answer or {}).get("content", "").strip():
             status = "empty_response"
+        ran_work = bool(
+            (run.usage.prompt_tokens + run.usage.completion_tokens) > 0
+            or turn.successful
+            or turn.failed_notes
+        )
+        if status in {
+            "step_budget_exceeded",
+            "tool_error_limit",
+            "empty_response",
+            "grounding_failed",
+            "truncated_tool_call_aborted",
+            "source_changed",
+        } or (
+            status in {"token_budget_exceeded", "cost_budget_exceeded", "deadline_exceeded"}
+            and ran_work
+        ):
+            await self._append_terminal_fallback(status, turn)
         terminal = run_status(status)
         await run.refresh_usage()
         if not await self.checkpoint(

@@ -18,6 +18,14 @@ def dynamic_guidance(plan: dict[str, Any] | None) -> str:
     notes = []
     if entity := plan.get("resolved_entity"):
         notes.append(f"历史复核已确定指代实体：{entity}，请直接使用该实体完成查询。")
+    if missing_auth := plan.get("missing_auth_capabilities"):
+        auth_desc = ", ".join(
+            f"{m.get('capability_key')}({m.get('missing_auth')})" for m in missing_auth
+        )
+        notes.append(
+            f"缺授权挂起项：[{auth_desc}] 当前尚未完成对应账号授权，相关工具暂不可用。"
+            "请勿重复用 tool_search 搜索未授权的邮箱或日历工具，先完成其余可执行查询，并在答复中告知用户补齐授权（系统会自动附加授权入口）。"
+        )
     if blocked := plan.get("blocked_subtasks"):
         codes = ", ".join(f"{b.get('capability_key')}({b.get('reason_code')})" for b in blocked)
         notes.append(
@@ -33,11 +41,17 @@ def comparison_guidance(turn: TurnState) -> str:
         notes.append(f"本轮已有成功查询 {names}。直接根据工具结果回答，勿重复请求同一查询。")
     if turn.limited:
         notes.append("只核对匹配数量或是否存在，不读取正文，不复述个人资料或标识符。")
+    if turn.chat_only_draft:
+        notes.append("用户要求在对话里拟稿。直接展示文案，不要调用 email_draft 写入邮箱。")
     if "hotel_search" in turn.successful:
         notes.append(
-            "预算是查询条件。仅当实价明确且低于预算时才列为符合。"
+            "预算是查询条件。仅当实价明确且满足用户上限时才列为符合。“不超过”包括等于，“低于”不包括。"
             "无价格证据的酒店单列为待核实，标题和总结都不得宣称这些酒店在预算内。"
         )
+    elif turn.empty_hotel_search:
+        notes.append("酒店检索没有取得可核实报价。说明缺少报价，勿猜测房价或补充无来源的替代行程费用。")
+    elif "hotel_search" in turn.blocked_counts:
+        notes.append("本次没有新增报价。若只追问此前酒店的预算或排序，直接核对上轮已有报价，注明沿用上轮数据。")
     if len(turn.forecasts) == 2:
         (a, left), (b, right) = turn.forecasts.items()
         notes.append("气温逐城逐日分行，行首写城市，数值紧跟所属城市。只对同一日期同一指标比较，温差另列。")

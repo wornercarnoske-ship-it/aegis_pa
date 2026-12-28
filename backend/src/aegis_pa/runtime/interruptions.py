@@ -15,7 +15,24 @@ _NOT_CANCEL = re.compile(
 )
 _SUPPLEMENT = re.compile(
     r"对了|补充|改成|换成|改为|别超过|预算|要能带|加上|不要|排除|顺便把那个|刚才那个任务|换到|改到"
+    r"|加(?:一?[个条])?(?:条件|要求|限制)|^(?:请|就)?只(?:看|查|考虑|保留)"
 )
+_KEEP_RUNNING = re.compile(
+    r"^(?:请|先)?(?:别|不用|不要|无需)(?:取消|停掉|停止)[^，,。；;]*[，,。；;]\s*"
+)
+_TASK_STATUS_QUERY = re.compile(
+    r"(?:请问|看一下|查一下)?(?:刚才的|刚刚的|那个|这个|我的)?(?:后台)?任务(?:现在|目前)?"
+    r"(?:(?:进度|状态)(?:怎么样|如何|呢)?|(?:做|进行)到哪(?:里|一步)?了?|(?:做得)?怎么样了"
+    r"|(?:已经|已)?(?:取消|完成|结束)了吗)[。?？]*"
+)
+_ACTIVE_STATUS = {
+    "QUEUED": "还在排队",
+    "RUNNING": "正在执行",
+    "WAITING_USER": "正在等你补充信息",
+    "WAITING_AUTH": "正在等待授权",
+    "WAITING_APPROVAL": "正在等待审批",
+    "NEEDS_ATTENTION": "需要人工处理",
+}
 _NEW_QUESTION = re.compile(
     r"^(?:另外|再帮我|帮我查|查一下|新问题|请问|现在几点|几点了|今天几号|今天星期几)"
     r"|(?:天气|股价|汇率|新闻).{0,12}(?:如何|怎么样|多少|[?？])|[?？]$"
@@ -58,11 +75,26 @@ def _target(text: str, tasks: list[dict[str, Any]]) -> dict[str, Any] | None:
 def classify_interruption(user_message: str, active_tasks: list[dict[str, Any]]) -> dict[str, Any]:
     text = user_message.strip()
     new_question = {"kind": "new_question", "target_task": None, "ambiguous": False}
-    if not active_tasks or _NOT_CANCEL.search(text) or _NEW_QUESTION.search(text):
+    if active_tasks and _TASK_STATUS_QUERY.fullmatch(text):
+        # A progress check must not consume a task's outstanding clarification.
+        if len(active_tasks) > 1:
+            return {**new_question, "status_reply": "当前有多个后台任务，请在任务列表中查看各自进度。"}
+        state = _ACTIVE_STATUS.get(active_tasks[0]["task_status"])
+        if state:
+            return {**new_question, "status_reply": f"当前的后台任务{state}。"}
+    if not active_tasks or _NEW_QUESTION.search(text):
         return new_question
+    cancellation_excluded = _NOT_CANCEL.search(text)
+    if cancellation_excluded:
+        # “不要取消” alone is neither a cancellation nor an answer to a pending question.
+        # Permit an explicit change in a subsequent clause without dropping the original text.
+        keep = _KEEP_RUNNING.match(text)
+        rest = text[keep.end():] if keep else ""
+        if not _SUPPLEMENT.search(rest) or _NOT_CANCEL.search(rest) or _NEW_QUESTION.search(rest):
+            return new_question
     waiting = [t for t in active_tasks if t["task_status"] == "WAITING_USER"]
     running = [t for t in active_tasks if t["task_status"] in ("RUNNING", "QUEUED")]
-    if _CANCEL.search(text):
+    if not cancellation_excluded and _CANCEL.search(text):
         kind, choices = "cancel_task", active_tasks
     elif (
         running
@@ -99,10 +131,16 @@ def match_choice(message: str, options: list[str]) -> str | None:
     if len(exact) == 1:
         return exact[0]
     ordinal = re.fullmatch(
-        r"(?:就选|选|选择)?\s*第?([一二三四五六七八九]|[1-9]\d?)\s*(?:个|项|家|位)?", text
+        r"(?:就选|选|选择)?\s*第?([一二三四五六七八九]|[1-9]\d?)\s*(?:个|项|家|位)?吧?", text
     )
     if not ordinal:
         return None
     value = ordinal[1]
     index = int(value) - 1 if value.isdigit() else "一二三四五六七八九".index(value)
     return options[index] if index < len(options) else None
+
+
+def match_task_choice(message: str, options: list[str]) -> str | None:
+    """A task can receive both an option and an additional request in the same turn."""
+    first = re.split(r"[，,；;]\s*(?=顺便|另外|再帮我|也帮我)", message, maxsplit=1)[0]
+    return match_choice(first, options)

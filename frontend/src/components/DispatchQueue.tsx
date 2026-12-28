@@ -30,6 +30,7 @@ export function DispatchQueue({ onOpenSession, onChanged }: Props) {
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [noticeError, setNoticeError] = useState(false);
 
   const refresh = useCallback(async () => {
     request.current?.abort();
@@ -62,6 +63,7 @@ export function DispatchQueue({ onOpenSession, onChanged }: Props) {
     if (busy) return;
     setBusy(item.run_id);
     setNotice("");
+    setNoticeError(false);
     setConfirm("");
     try {
       const result = await api.decideDispatch(item.run_id, action, item.attempts);
@@ -71,6 +73,7 @@ export function DispatchQueue({ onOpenSession, onChanged }: Props) {
         : result.status === "run_queued" ? "已重新入队。" : "续跑已结束，请查看会话。");
       onChanged();
     } catch (err) {
+      setNoticeError(true);
       setNotice((err as Error).message);
     } finally {
       setBusy("");
@@ -110,7 +113,7 @@ export function DispatchQueue({ onOpenSession, onChanged }: Props) {
           ))}
         </dl>}
         {error && <p role="alert" className="text-red-700">{error}</p>}
-        <div role="status" className="text-[var(--accent)] empty:hidden">{notice}</div>
+        <div role={noticeError ? "alert" : "status"} className={`${noticeError ? "text-red-700" : "text-[var(--accent)]"} empty:hidden`}>{notice}</div>
         {data && <p className="text-xs leading-5 text-slate-600">
           等待超过 {data.warn_seconds} 秒或积压达到 {data.warn_count} 项时提醒。续跑最多自动投递 {data.max_attempts} 次。
           手动重试沿用原任务编号，不重复执行已批准的操作。

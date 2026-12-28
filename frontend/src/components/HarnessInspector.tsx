@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Activity, Cpu, Database, History, Layers, RotateCcw, Shield, Wrench } from "lucide-react";
 import type {
   ApprovalAction,
@@ -40,6 +41,8 @@ export function HarnessInspector({
     calls: 0,
   };
 
+  const [undoBusyId, setUndoBusyId] = useState<string | null>(null);
+  const [undoError, setUndoError] = useState("");
   const utilPct = projection ? Math.min(100, Math.round(projection.utilization_ratio * 100)) : 0;
 
   return (
@@ -82,9 +85,10 @@ export function HarnessInspector({
                 ? "首轮建立"
                 : `${snapshot?.prefix_stability_pct ?? 0}%`}
             </dd>
-            <dt className="text-[var(--text-muted)]">观测掩码节省</dt>
+            <dt className="text-[var(--text-muted)]">上下文压缩状态</dt>
             <dd className="text-right text-[var(--text-primary)]">
-              {projection?.masked_observations_count ?? 0} 条旧结果
+              {projection?.compaction_mode || (projection?.needs_compaction ? "触发安全压缩" : "完整保留")}
+              {projection?.cache_temperature ? ` · ${projection.cache_temperature}` : ""}
             </dd>
           </dl>
 
@@ -235,17 +239,29 @@ export function HarnessInspector({
                   {act.can_undo && (
                     <button
                       type="button"
-                      onClick={() => void onUndoAction(act.action_id)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border-strong)] bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--bg-subtle)]"
+                      disabled={undoBusyId === act.action_id}
+                      onClick={async () => {
+                        setUndoBusyId(act.action_id);
+                        setUndoError("");
+                        try {
+                          await onUndoAction(act.action_id);
+                        } catch (err) {
+                          setUndoError((err as Error).message || "撤销失败");
+                        } finally {
+                          setUndoBusyId(null);
+                        }
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border-strong)] bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                     >
                       <RotateCcw className="h-3 w-3" />
-                      撤销
+                      {undoBusyId === act.action_id ? "撤销中" : "撤销"}
                     </button>
                   )}
                 </li>
               ))}
             </ul>
           )}
+          {undoError && <p role="alert" className="text-[11px] text-red-700">{undoError}</p>}
         </section>
 
         {/* Registered Read-only Connectors */}
@@ -262,7 +278,7 @@ export function HarnessInspector({
               >
                 <span className="font-mono text-[var(--text-primary)]">{t.name}</span>
                 <span className="text-[11px] text-[var(--text-muted)]">
-                  {t.risk_level} · {t.provenance}
+                  {t.risk_level} · {t.exposure === "on_demand" ? "按需" : t.provenance}
                 </span>
               </li>
             ))}

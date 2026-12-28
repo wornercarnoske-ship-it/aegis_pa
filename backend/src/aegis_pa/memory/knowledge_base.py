@@ -27,7 +27,7 @@ IDENTIFIER = re.compile(r"(?<![a-z0-9_])[a-z]+[-_]?\d+|[a-z]+(?:[-_][a-z]+)+", r
 # An exact protocol or error code needs evidence in a document visible to
 # the caller. Topical similarity (for example, other charging methods) is insufficient.
 REFERENCE = re.compile(
-    r"(?:(?:订单|工单|运单|票据|售后单|物流单)\s*(?:编号|号码?|ID|#)|"
+    r"(?:(?:(?:参考|关联|对应)\s*)?(?:订单|工单|运单|票据|售后单|物流单)\s*(?:编号|号码?|ID|#)|"
     r"(?<![a-z])(?:order|ticket|case|tracking)\s*(?:number|id|no\.?|#))"
     r"\s*[:#=]?\s*(?=[a-z0-9_-]*\d)[a-z0-9][a-z0-9_-]*",
     re.IGNORECASE,

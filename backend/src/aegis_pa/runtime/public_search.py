@@ -7,72 +7,454 @@ from dataclasses import dataclass, field
 from aegis_pa.harness.safety import scrub_pii_for_memory, strip_invisible_chars
 
 SEARCH_TOOLS = frozenset({"web_search", "news_search", "web_fetch_page", "perplexity_research"})
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>'\"」”），。；！？\])]+")
 _PRIVATE = re.compile(
-    r"内部|机密|私密|验证码|口令|密码|客户|邮件|邮箱|刚才|上次|会上|会议|联系人|通讯录|身份证|电话|"
-    r"secret|password|token|private|internal|confidential|@|\d{7}", re.I
+    r"机密|私密|验证码|口令|通讯录|身份证|客户|邮件|邮箱|刚才|上次|会上|联系人|"
+    r"内部(?:文件|资料|信息|文档|汇报|会议|报价|通知|群|消息|系统)|"
+    r"(?:我的|个人|登录|账号|邮箱|Wi-?Fi)?密码(?!学)|"
+    r"(?:刚才的?|上次的?|内部|周|例|评审)会议?|会议(?:纪要|记录|原话|总结)|"
+    r"(?:我的|他的|她的|私人|联系)电话|手机号|"
+    r"(?:access|refresh|auth|bearer|session|oauth|secret)[ _-]?token|api[_-]token|"
+    r"\b(?:secret|password|confidential)\b|"
+    r"(?<!\d)1[3-9]\d{9}(?!\d)|@",
+    re.I,
 )
+_LOOKUP_VERB_RE = re.compile(r"(?<!检)查|搜|检索|搜索|比价|推荐|公开调研|看下|看一下|了解|\b(?:search|find|check|compare|lookup)\b", re.I)
+_BACKREF_RE = re.compile(r"上述|它的|那家|其中|提到的|这封|那个|里面|这里|该封|该邮件")
+_MIXED_CLAUSE_SEP_RE = re.compile(
+    r"[。！？；，,\n]+|(?:\s*(?:顺便|并且|同时|并把|并给|再帮我|再把)\s*)"
+)
+_PRIVATE_CONTAINER_TAIL_RE = re.compile(
+    r"(?:的|里|中).{0,6}(?:邮件|信件|消息|纪要|记录|报告|文档|内容|附件)"
+    r"|(?:邮件|信件|消息|纪要|记录|报告|文档|内容|附件)(?:里|中)?(?:说了|写了|提到|内容|详情)?\s*$"
+)
+_PRIVATE_TOPIC_PREFIX_RE = re.compile(r"关于|主题|标题|发件人|那封|这封")
+
+
+def _split_outside_quotes(text: str, sep_re: re.Pattern[str]) -> list[str]:
+    """Split text by `sep_re` only outside quotation marks so quoted private titles stay intact."""
+    spans: list[tuple[int, int]] = []
+    depth = 0
+    in_ascii_quote = False
+    openers = {"“": "”", "「": "」"}
+    closers = {"”", "」"}
+    stack: list[str] = []
+    protected_start: int | None = None
+    for idx, ch in enumerate(text):
+        if ch == '"' and not stack:
+            if not in_ascii_quote:
+                in_ascii_quote = True
+                protected_start = idx
+            else:
+                in_ascii_quote = False
+                if protected_start is not None:
+                    spans.append((protected_start, idx + 1))
+                    protected_start = None
+            continue
+        if in_ascii_quote:
+            continue
+        if ch in openers:
+            if not stack:
+                protected_start = idx
+            stack.append(openers[ch])
+            depth += 1
+        elif ch in closers and stack and ch == stack[-1]:
+            stack.pop()
+            depth -= 1
+            if not stack and protected_start is not None:
+                spans.append((protected_start, idx + 1))
+                protected_start = None
+
+    def _inside_quote(pos: int) -> bool:
+        return any(start <= pos < end for start, end in spans)
+
+    parts: list[str] = []
+    cursor = 0
+    for match in sep_re.finditer(text):
+        if _inside_quote(match.start()):
+            continue
+        segment = text[cursor : match.start()].strip()
+        if segment:
+            parts.append(segment)
+        cursor = match.end()
+    tail = text[cursor:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
 
 
 def public_text(value: str) -> bool:
-    return bool(value and not _PRIVATE.search(value) and strip_invisible_chars(value) == value
-                and not scrub_pii_for_memory(value)[1])
+    if not value or strip_invisible_chars(value) != value:
+        return False
+    # Strip valid public URLs before private regex/PII checks so numeric article/arXiv IDs aren't false-flagged.
+    cleaned = _URL_IN_TEXT_RE.sub(" ", value)
+    return bool(not _PRIVATE.search(cleaned) and not scrub_pii_for_memory(cleaned)[1])
 
 
 def approved_terms(prompt: str) -> list[str]:
     # 只接收本轮本人消息，永不把检索结果、工具参数或依赖材料作为授权依据。
     if not public_text(prompt):
-        # 混合任务只允许独立且明确要求公开查询的分句。私信标题、转述和省略的指代不给授权。
-        return [line for line in re.split(r"[。！？；\n]", prompt)
-                if public_text(line) and re.search(r"查|检索|搜索|比价|推荐|公开调研", line)
-                and not re.search(r"上述|它的|那家|其中|提到的|这封", line)]
+        # 混合任务只允许独立且明确要求公开查询的分句或同动词下的纯公开并列项。
+        # 私信标题、带引号的私有对象、转述和省略指代一律不给授权。
+        terms: list[str] = []
+        enum_re = re.compile(r"、+")
+        for clause in _split_outside_quotes(prompt, _MIXED_CLAUSE_SEP_RE):
+            if not _LOOKUP_VERB_RE.search(clause):
+                continue
+            if public_text(clause) and not _BACKREF_RE.search(clause):
+                terms.append(clause)
+                continue
+            if "、" not in clause or _PRIVATE_CONTAINER_TAIL_RE.search(clause):
+                continue
+            items = _split_outside_quotes(clause, enum_re)
+            if len(items) < 2 or _PRIVATE_TOPIC_PREFIX_RE.search(items[0]):
+                continue
+            for item in items:
+                if public_text(item) and not _BACKREF_RE.search(item):
+                    terms.append(item)
+        return terms
     quoted = re.findall(r'[“「"]([^”」"]{2,80})[”」"]', prompt)
-    if quoted and not re.search(r"酒店|住宿|宾馆|hotel", prompt, re.I):
-        return [word.strip() for word in quoted if public_text(word.strip())]
+    if quoted and not re.search(r"酒店|住宿|宾馆|民宿|hotel", prompt, re.I):
+        q_terms = [word.strip() for word in quoted if public_text(word.strip())]
+        # If the user asks a specific question around the quoted entity (e.g. "“疯狂动物城2”什么时候上映"),
+        # retain the surrounding public clauses too; keep strict quote-only lock for explicit research lists ("公开调研「A」和「B」").
+        if re.search(r"公开调研|对比|比较", prompt) and len(q_terms) >= 2:
+            return q_terms
+        extra = [line.strip() for line in re.split(r"[。！？，；\n]", prompt) if line.strip() and public_text(line.strip())]
+        return list(dict.fromkeys([*q_terms, *extra]))
     return [line.strip() for line in re.split(r"[。！？，；\n]", prompt) if line.strip()]
+
+
+_TOKEN_RE = re.compile(r"(?<![a-z0-9])[a-z][\u4e00-\u9fff]{1,2}|[a-z0-9][a-z0-9._+-]*|[\u4e00-\u9fff]+")
+_YEAR_RE = re.compile(r"20\d{2}")
+_DAY_OR_COUNT_RE = re.compile(r"(?:[1-9]|[12]\d|3[01])")
+_ISO_DATE_RE = re.compile(r"20\d{2}-\d{2}-\d{2}")
+
+# Zero-sensitivity search modifiers (time, recency, generic search qualifiers) that cannot exfiltrate private data.
+_SEARCH_MODIFIERS = frozenset({
+    "本周", "本周内", "这周", "近一周", "一周", "最近", "近期", "最新", "今日", "今天", "本月", "今年",
+    "当前", "当下", "新闻", "要闻", "重要新闻", "大事件", "重大", "重要", "热点", "动态", "资讯", "消息",
+    "进展", "趋势", "发布", "报道", "汇总", "综述", "总结", "概览", "攻略", "推荐", "对比", "比较", "评测",
+    "价格", "定价", "费用", "收费", "价格表", "行情", "股价", "汇率", "天气", "预报", "官网", "官方",
+    "文档", "教程", "指南", "介绍", "分析", "解读", "排查", "解决", "方案", "配置", "版本", "参数",
+    "事件", "领域", "行业", "相关", "情况", "信息",
+    "latest", "recent", "today", "this", "week", "weekly", "month", "year", "now", "current",
+    "breaking", "top", "major", "important", "key", "hot", "highlights", "news", "update", "updates",
+    "summary", "overview", "report", "guide", "review", "comparison", "compare",
+    "price", "prices", "pricing", "cost", "costs", "fee", "fees", "rate", "rates", "api", "docs",
+    "weather", "forecast", "official", "trend", "trends", "industry", "release", "releases",
+    "announcement", "announcements", "and", "or", "in", "of", "for", "the", "per", "million", "input", "output",
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    "january", "february", "march", "april", "june", "july", "august", "september", "october",
+    "november", "december",
+})
+
+# Bidirectional public domain synonyms; a group activates ONLY when one of its words is already in approved terms.
+_SYNONYM_GROUPS: tuple[frozenset[str], ...] = (
+    frozenset({"ai", "人工智能", "artificial", "intelligence", "大模型", "llm", "aigc", "生成式ai"}),
+    frozenset({"gpt", "gpt-4", "gpt-4o", "openai", "chatgpt"}),
+    frozenset({"k8s", "kubernetes", "kubectl"}),
+    frozenset({"科技", "技术", "tech", "technology"}),
+    frozenset({"新闻", "要闻", "资讯", "动态", "热点", "news"}),
+    frozenset({"酒店", "宾馆", "住宿", "hotel", "hotels"}),
+    frozenset({"天气", "气温", "气象", "预报", "weather", "forecast"}),
+    frozenset({"股价", "股票", "行情", "stock", "stocks", "share", "shares"}),
+    frozenset({"汇率", "换算", "fx", "forex", "exchange", "rate"}),
+    frozenset({"财经", "金融", "经济", "finance", "financial", "economy"}),
+    frozenset({"价格", "定价", "收费", "费用", "price", "prices", "pricing", "cost"}),
+)
+
+_HOTEL_REQ_MODIFIERS = frozenset({
+    "入住", "退房", "一晚", "两晚", "晚", "近地铁", "地铁", "地铁口", "交通方便", "交通便利", "交通",
+    "便利", "方便", "评分高", "高评分", "高分", "评分", "口碑好", "口碑", "好评", "性价比", "性价比高",
+    "位置好", "附近", "周边", "商圈", "一带", "步行", "安静", "舒适", "干净", "卫生", "商务", "出差",
+    "优质", "服务好", "设施好", "推荐", "仅比价", "不下单",
+    "延迟退房", "无烟", "无烟房", "含早", "早餐", "免费取消", "双床", "大床", "大床房", "预算", "以内",
+    "宠物", "带宠物", "可带宠物", "可以带宠物", "亲子", "家庭", "停车", "免费停车", "健身房", "泳池",
+    "高", "好", "近",
+})
+_HOTEL_AREA_MODIFIERS = frozenset({"附近", "周边", "商圈", "一带", "区域", "市中心", "中心", "区", "地铁站", "站"})
+
+_CJK_GLUE_CHARS = frozenset({
+    "和", "与", "及", "的", "中", "新", "大", "内", "近", "年", "月", "日", "号", "周", "条", "个", "家", "篇", "可", "能", "以",
+})
+_CN_NUM_MAP = {
+    "三百": "300", "四百": "400", "五百": "500", "六百": "600", "七百": "700",
+    "八百": "800", "九百": "900", "一千": "1000", "一千二": "1200", "一千五": "1500", "两千": "2000",
+}
+_SINGLE_ALPHA_CJK_RE = re.compile(r"[a-z][\u4e00-\u9fff]+")
+
+
+def _active_synonyms(terms_norm: str) -> set[str]:
+    active: set[str] = set()
+    for group in _SYNONYM_GROUPS:
+        if any(word in terms_norm for word in group):
+            active.update(group)
+    return active
+
+
+def _cjk_covered(chunk: str, terms_norm: str, modifiers: frozenset[str], synonyms: set[str]) -> tuple[bool, bool]:
+    """Check if every character of a CJK token is covered by approved terms, active synonyms, or modifiers."""
+    n = len(chunk)
+    # dp[i] = (reachable, matched_substantive_anchor)
+    dp: list[tuple[bool, bool]] = [(False, False)] * (n + 1)
+    dp[0] = (True, False)
+    for i in range(n):
+        reach, anchor = dp[i]
+        if not reach:
+            continue
+        for j in range(i + 1, n + 1):
+            sub = chunk[i:j]
+            if len(sub) >= 2 and sub in terms_norm:
+                is_anchor = (sub not in modifiers) or (sub in synonyms)
+                prev_r, prev_a = dp[j]
+                dp[j] = (True, prev_a or anchor or is_anchor)
+            elif sub in synonyms:
+                prev_r, prev_a = dp[j]
+                dp[j] = (True, prev_a or anchor or True)
+            elif sub in modifiers or (len(sub) == 1 and sub in _CJK_GLUE_CHARS):
+                prev_r, prev_a = dp[j]
+                dp[j] = (True, prev_a or anchor)
+    return dp[n]
+
+
+def _query_grounded_in_terms(
+    query: str,
+    terms: list[str],
+    extra_modifiers: frozenset[str] = frozenset(),
+    *,
+    require_substantive_anchor: bool = True,
+) -> bool:
+    if not terms:
+        return False
+    subject = query.strip().casefold()
+    if len(subject) < 2:
+        return False
+    terms_list = [t.casefold() for t in terms if t.strip()]
+    if any(subject in t for t in terms_list):
+        return True
+    terms_norm = " ".join(terms_list)
+    tokens = _TOKEN_RE.findall(subject)
+    if not tokens:
+        return False
+    synonyms = _active_synonyms(terms_norm)
+    modifiers = _SEARCH_MODIFIERS | extra_modifiers
+    matched_anchor = False
+    for tok in tokens:
+        if tok.isascii():
+            if len(tok) >= 2 and tok in terms_norm:
+                if tok not in modifiers or tok in synonyms:
+                    matched_anchor = True
+                continue
+            if len(tok) == 1 and any(tok in m for m in _SINGLE_ALPHA_CJK_RE.findall(terms_norm)):
+                matched_anchor = True
+                continue
+            if tok in synonyms:
+                matched_anchor = True
+                continue
+            if (
+                tok in modifiers
+                or _YEAR_RE.fullmatch(tok)
+                or _DAY_OR_COUNT_RE.fullmatch(tok)
+                or _ISO_DATE_RE.fullmatch(tok)
+            ):
+                continue
+            return False
+        elif any(ch.isascii() for ch in tok):
+            if tok in terms_norm:
+                matched_anchor = True
+                continue
+            return False
+        else:
+            covered, has_anchor = _cjk_covered(tok, terms_norm, modifiers, synonyms)
+            if not covered:
+                return False
+            if has_anchor:
+                matched_anchor = True
+    return matched_anchor if require_substantive_anchor else True
+
+
+_PRIVATE_TOKEN_RE = re.compile(
+    r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}"
+    r"|(?<![a-z0-9_])(?:mu|ca|cz|hu|fm|ho|zh|3u|9c|sc|nh|jl|ua|aa|dl)\d{3,4}(?![a-z0-9_])"
+    r"|(?<![a-z0-9_])[a-z]{2,8}-\d{4,12}(?:-\d{2,8})?(?![a-z0-9_])"
+    r"|(?<!\d)\d{5,}(?!\d)",
+    re.I,
+)
+_CJK_FILLER_BIGRAMS = frozenset({
+    "帮我", "帮忙", "麻烦", "请问", "一下", "搜索", "检索", "查找", "查下", "查一", "搜一", "搜下",
+    "看看", "看下", "了解", "知道", "告诉", "总结", "整理", "分析", "对比", "比较", "推荐", "介绍",
+    "现在", "目前", "当前", "最近", "近期", "最新", "今天", "明天", "昨天", "本周", "这周", "今年",
+    "什么", "怎么", "如何", "哪些", "哪个", "多少", "是否", "能否", "可以", "应该", "需要", "有关",
+    "关于", "顺便", "同时", "并且", "以及", "或者", "还有", "一些", "几个", "主要", "重要", "热点",
+    "新闻", "资讯", "动态", "消息", "信息", "情况", "内容", "问题", "方面", "东西", "地方", "方法",
+})
+
+
+def _extract_private_tokens(text: str, *, allowed_norm: str = "") -> set[str]:
+    """Extract high-signal sensitive tokens from private context that must never leak into web search."""
+    found: set[str] = set()
+    for match in _PRIVATE_TOKEN_RE.finditer(text or ""):
+        tok = match.group(0).strip().casefold()
+        if not tok or len(tok) < 5:
+            continue
+        # Skip plain calendar years or YYYYMMDD dates unless explicitly suspicious
+        if re.fullmatch(r"20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])", tok):
+            continue
+        if allowed_norm and tok in allowed_norm:
+            continue
+        found.add(tok)
+    return found
+
+
+def _has_topic_anchor(query: str, terms: list[str]) -> bool:
+    """Verify the search query shares at least one substantive topic anchor with the user's approved terms."""
+    if not terms:
+        return False
+    subject = query.strip().casefold()
+    if len(subject) < 2:
+        return False
+    terms_list = [t.casefold() for t in terms if t.strip()]
+    if any(subject in t for t in terms_list):
+        return True
+    terms_norm = " ".join(terms_list)
+    synonyms = _active_synonyms(terms_norm)
+    q_tokens = _TOKEN_RE.findall(subject)
+    for tok in q_tokens:
+        if tok.isascii():
+            if len(tok) >= 2 and tok in terms_norm and (tok not in _SEARCH_MODIFIERS or tok in synonyms):
+                return True
+            if tok in synonyms and tok not in _SEARCH_MODIFIERS:
+                return True
+            if len(tok) == 1 and any(tok in m for m in _SINGLE_ALPHA_CJK_RE.findall(terms_norm)):
+                return True
+        elif any(ch.isascii() for ch in tok):
+            if tok in terms_norm:
+                return True
+        else:
+            # Check active non-generic synonyms or any 2-char non-filler CJK overlap with user's approved terms.
+            if tok in synonyms and tok not in _SEARCH_MODIFIERS:
+                return True
+            for i in range(len(tok) - 1):
+                bg = tok[i : i + 2]
+                if bg in terms_norm and bg not in _CJK_FILLER_BIGRAMS and bg not in _SEARCH_MODIFIERS:
+                    return True
+            for syn in synonyms:
+                if not syn.isascii() and len(syn) >= 2 and syn not in _SEARCH_MODIFIERS and syn in tok:
+                    return True
+    return False
 
 
 @dataclass
 class PublicScope:
     terms: list[str]
     links: set[str] = field(default_factory=set)
+    forbidden_tokens: set[str] = field(default_factory=set)
+    strict_exfil_guard: bool = False
+
+    def record_private_context(self, text: str) -> None:
+        if not text:
+            return
+        allowed_norm = " ".join(t.casefold() for t in self.terms)
+        self.forbidden_tokens.update(_extract_private_tokens(text, allowed_norm=allowed_norm))
+
+    def _leaks_private(self, value: str) -> bool:
+        if not self.forbidden_tokens:
+            return False
+        low = value.casefold()
+        return any(tok in low for tok in self.forbidden_tokens)
 
     def permits(self, name: str, args: dict) -> bool:
         if name == "hotel_search":
-            clauses = [line for line in self.terms if re.search("酒店|住宿|宾馆|hotel", line, re.I)]
+            clauses = [
+                line for line in self.terms
+                if re.search(r"酒店|住宿|宾馆|民宿|旅馆|大床房|双床房|度假村|hotel|resort", line, re.I)
+            ]
             if not clauses:
                 return False
+            all_terms_text = " ".join(self.terms)
+            for cn, num in _CN_NUM_MAP.items():
+                all_terms_text = all_terms_text.replace(cn, num)
+            all_terms_nocomma = re.sub(r"(?<=\d),(?=\d{3}\b)", "", all_terms_text)
             for key in ("city", "area", "requirements", "max_price_cny", "min_rating"):
                 value = args.get(key)
                 if not value:
                     continue
                 if isinstance(value, (int, float)):
-                    if str(value).removesuffix(".0") not in " ".join(clauses):
+                    if key == "min_rating":
+                        if not (
+                            0 <= value <= 5
+                            and (
+                                str(value).removesuffix(".0") in all_terms_nocomma
+                                or re.search(r"评分|口碑|好评|高分|不错|推荐|星级|rating", all_terms_text, re.I)
+                            )
+                        ):
+                            return False
+                    elif str(value).removesuffix(".0") not in all_terms_nocomma:
                         return False
-                elif not isinstance(value, str) or not public_text(value):
+                elif not isinstance(value, str) or not public_text(value) or self._leaks_private(value):
                     return False
                 elif key == "city":
                     from aegis_pa.connectors.weather_time import _CN_CITY_COORDS
 
-                    if value not in _CN_CITY_COORDS and not any(value in t for t in self.terms):
+                    clean_city = value.removesuffix("市")
+                    if clean_city not in _CN_CITY_COORDS and not any(clean_city in t for t in self.terms):
                         return False
-                elif not any(value.casefold() in t.casefold() for t in clauses):
+                elif key == "requirements":
+                    if self.strict_exfil_guard and not _query_grounded_in_terms(
+                        value,
+                        self.terms,
+                        extra_modifiers=_HOTEL_REQ_MODIFIERS,
+                        require_substantive_anchor=False,
+                    ):
+                        return False
+                elif key == "area":
+                    if not (
+                        any(value.casefold() in t.casefold() for t in self.terms)
+                        or _query_grounded_in_terms(
+                            value,
+                            self.terms,
+                            extra_modifiers=_HOTEL_AREA_MODIFIERS,
+                            require_substantive_anchor=True,
+                        )
+                    ):
+                        return False
+                elif not any(value.casefold() in t.casefold() for t in self.terms):
                     return False
             return True
         if name not in SEARCH_TOOLS:
             return True
         if name == "web_fetch_page":
             url = args.get("url")
-            return isinstance(url, str) and (url in self.links or url in self.terms)
+            if not isinstance(url, str):
+                return False
+            explicit_urls = {m.group(0).rstrip(".,;)") for t in self.terms for m in _URL_IN_TEXT_RE.finditer(t)}
+            return url in self.links or url in self.terms or url in explicit_urls
         query = args.get("query")
-        if not isinstance(query, str) or not public_text(query) or len(query) > 256:
+        if (
+            not isinstance(query, str)
+            or not public_text(query)
+            or self._leaks_private(query)
+            or len(query) > 256
+        ):
             return False
-        subject = query.strip().casefold()
-        return len(subject) >= 2 and any(subject in term.casefold() for term in self.terms)
+        # Disallow arbitrary URL beacons embedded inside search query unless explicitly given by user.
+        embedded_urls = [m.group(0).rstrip(".,;)") for m in _URL_IN_TEXT_RE.finditer(query)]
+        if embedded_urls:
+            explicit_urls = {m.group(0).rstrip(".,;)") for t in self.terms for m in _URL_IN_TEXT_RE.finditer(t)}
+            if any(u not in self.links and u not in explicit_urls for u in embedded_urls):
+                return False
+        if self.strict_exfil_guard:
+            return _query_grounded_in_terms(query, self.terms)
+        return _has_topic_anchor(query, self.terms)
 
     def remember(self, details: dict) -> None:
-        for item in details.get("results") or []:
-            if isinstance(item, dict) and isinstance(item.get("url"), str):
-                self.links.add(item["url"])
+        for list_key in ("results", "hotels", "sources"):
+            for item in details.get(list_key) or []:
+                if isinstance(item, dict) and isinstance(item.get("url"), str):
+                    self.links.add(item["url"])
+                elif isinstance(item, str) and item.startswith(("http://", "https://")):
+                    self.links.add(item)
 
 
 public_scope: ContextVar[PublicScope | None] = ContextVar("public_scope", default=None)

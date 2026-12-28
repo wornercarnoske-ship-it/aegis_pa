@@ -12,7 +12,10 @@ from aegis_pa.runtime.tools import FinalizedToolResult, PreparedCall
 logger = logging.getLogger(__name__)
 
 # Outbound DLP patterns (catches accidental leakage of OTPs, secrets, IDs even to trusted contacts)
-_OTP_RE = re.compile(r"(?:验证码|校验码|动态码|OTP|code)[^\d]{0,12}(\d{6})\b", re.I)
+_OTP_RE = re.compile(
+    r"(?:验证码|校验码|动态码|OTP|(?:verification|auth|security|login|one[- ]?time)\s+code)[^\d]{0,12}(\d{6})\b",
+    re.I,
+)
 _STANDALONE_OTP_RE = re.compile(r"\b\d{6}\b")
 
 

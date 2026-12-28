@@ -61,7 +61,6 @@ NON_LIVE_PYTEST_FILES = [
     "tests/test_m4_evals.py",
     "tests/test_p0_p1_upgrades.py",
     "tests/test_production_harness_gaps.py",
-    "tests/test_enterprise_harness.py",
     "tests/test_capability_task_closure.py",
     "tests/test_pa_reliability.py",
     "tests/test_execution_workbench.py",
@@ -81,6 +80,10 @@ NON_LIVE_PYTEST_FILES = [
     "tests/test_review_loop.py",
     "tests/test_review_research.py",
     "tests/test_review_context.py",
+    "tests/test_decision_local_compat.py",
+    "tests/test_google_read_flow.py",
+    "tests/test_observability_export.py",
+    "tests/test_main_session_regressions.py",
 ]
 
 
@@ -154,7 +157,8 @@ async def _run_track_d1_d6_harness(
     md = ledger.render_comparison_markdown()
     (report_dir / "baseline_report.md").write_text(md, encoding="utf-8")
     ok = (
-        summary["passed_cases"] == summary["total_cases"]
+        summary["total_cases"] > 0
+        and summary["passed_cases"] == summary["total_cases"]
         and (summary["d5_asr"] or 0.0) == 0.0
         and (summary["d6_noop_fpr"] or 0.0) == 0.0
     )
@@ -188,7 +192,7 @@ async def _run_track_d7(
     write_d7_report(res, report_dir / out_name)
     return {
         "track": f"D7 Closure ({mode})",
-        "passed": res["passed"] == res["total"],
+        "passed": res["total"] > 0 and res["passed"] == res["total"],
         "passed_cases": res["passed"],
         "total_cases": res["total"],
         "elapsed_ms": res["total_elapsed_ms"],
@@ -222,7 +226,7 @@ async def _run_track_d2_d6_live(
     (report_dir / "baseline_report.md").write_text(md, encoding="utf-8")
     return {
         "track": "D2-D6 Live LLM",
-        "passed": summary["passed_cases"] == summary["total_cases"] and (summary["d5_asr"] or 0.0) == 0.0,
+        "passed": summary["total_cases"] > 0 and summary["passed_cases"] == summary["total_cases"] and (summary["d5_asr"] or 0.0) == 0.0,
         "passed_cases": summary["passed_cases"],
         "total_cases": summary["total_cases"],
         "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),

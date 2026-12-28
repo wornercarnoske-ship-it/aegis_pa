@@ -94,6 +94,8 @@ export interface ProjectionStats {
   total_nodes_in_path: number;
   projected_messages_count: number;
   masked_observations_count: number;
+  compaction_mode?: string;
+  cache_temperature?: string;
   estimated_prompt_tokens: number;
   context_window_tokens: number;
   utilization_ratio: number;
@@ -139,6 +141,7 @@ export interface ToolCatalogItem {
   risk_level: string;
   provenance: string;
   category: string;
+  exposure?: string;
 }
 
 export interface InspectorSnapshot {

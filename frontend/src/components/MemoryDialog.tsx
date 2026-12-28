@@ -10,8 +10,9 @@ interface MemoryDialogProps {
 export function MemoryDialog({ open, onClose }: MemoryDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [tab, setTab] = useState<"memory" | "agents">("memory");
-  const [memoryText, setMemoryText] = useState("");
+  const [tab, setTab] = useState<"user" | "index" | "agents">("user");
+  const [userText, setUserText] = useState("");
+  const [memoryIndexText, setMemoryIndexText] = useState("");
   const [agentsText, setAgentsText] = useState("");
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
@@ -25,9 +26,10 @@ export function MemoryDialog({ open, onClose }: MemoryDialogProps) {
       }
       setStatusMsg("");
       api
-        .getMemory()
+        .getUserProfile()
         .then((res) => {
-          setMemoryText(res.memory_md);
+          setUserText(res.user_md);
+          setMemoryIndexText(res.memory_index_md);
           setAgentsText(res.agents_md);
         })
         .catch((err) => setStatusMsg(`加载失败：${err.message}`));
@@ -41,8 +43,8 @@ export function MemoryDialog({ open, onClose }: MemoryDialogProps) {
     setSaving(true);
     setStatusMsg("");
     try {
-      await api.updateMemory(memoryText);
-      setStatusMsg("已写入 workspace/MEMORY.md 并刷新前缀缓存。");
+      await api.updateUserProfile(userText);
+      setStatusMsg("已写入个人画像 USER.md 并刷新前缀缓存。");
     } catch (err) {
       setStatusMsg(`保存失败：${(err as Error).message}`);
     } finally {
@@ -61,7 +63,7 @@ export function MemoryDialog({ open, onClose }: MemoryDialogProps) {
     >
       <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
         <h1 id={titleId} className="text-base font-semibold text-[var(--text-primary)]">
-          工作区记忆与规则事实源
+          个人画像与工作区规则事实源
         </h1>
         <button
           type="button"
@@ -78,15 +80,28 @@ export function MemoryDialog({ open, onClose }: MemoryDialogProps) {
           <button
             type="button"
             role="tab"
-            aria-selected={tab === "memory"}
-            onClick={() => setTab("memory")}
+            aria-selected={tab === "user"}
+            onClick={() => setTab("user")}
             className={`border-b-2 pb-2 font-medium ${
-              tab === "memory"
+              tab === "user"
                 ? "border-[var(--accent)] text-[var(--accent)]"
                 : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             }`}
           >
-            MEMORY.md（可编辑偏好）
+            USER.md（可编辑个人画像）
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "index"}
+            onClick={() => setTab("index")}
+            className={`border-b-2 pb-2 font-medium ${
+              tab === "index"
+                ? "border-[var(--accent)] text-[var(--accent)]"
+                : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            MEMORY.md（专题索引只读）
           </button>
           <button
             type="button"
@@ -99,23 +114,24 @@ export function MemoryDialog({ open, onClose }: MemoryDialogProps) {
                 : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             }`}
           >
-            AGENTS.md（人类只读规则）
+            AGENTS.md（系统规则）
           </button>
         </div>
       </div>
 
-      {tab === "memory" ? (
+      {tab === "user" ? (
         <form onSubmit={handleSave} className="space-y-3 p-5">
           <label htmlFor="memory-editor" className="block text-[13px] text-[var(--text-secondary)]">
-            个人画像、常驻城市、关注自选股或沟通风格（保存后会更新 Segment 2 画像快照）
+            个人画像、常驻城市、出差预算或沟通偏好（≤100 行 / 3 KB，保存后立即注入会话前缀）
           </label>
           <textarea
             id="memory-editor"
-            name="memory_md"
+            name="user_md"
             rows={12}
-            value={memoryText}
-            onChange={(e) => setMemoryText(e.target.value)}
+            value={userText}
+            onChange={(e) => setUserText(e.target.value)}
             autoFocus
+            placeholder="例如：&#10;- 常驻城市：上海&#10;- 出差酒店预算：800 元以内，偏好靠窗座位&#10;- 汇报风格：先给结论，再列数据表"
             className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3 font-mono text-[13px] text-[var(--text-primary)]"
           />
           <div className="flex items-center justify-between gap-3">
@@ -135,11 +151,29 @@ export function MemoryDialog({ open, onClose }: MemoryDialogProps) {
                 disabled={saving}
                 className="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-[13px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
               >
-                {saving ? "保存中..." : "保存 MEMORY.md"}
+                {saving ? "保存中..." : "保存 USER.md"}
               </button>
             </div>
           </div>
         </form>
+      ) : tab === "index" ? (
+        <div className="space-y-3 p-5">
+          <p className="text-[13px] text-[var(--text-secondary)]">
+            MEMORY.md 由 Dreaming 整理流程维护，与专题文件保持一对一索引关系，请在此只读查看。
+          </p>
+          <pre className="max-h-80 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-mono text-xs whitespace-pre-wrap text-[var(--text-primary)]">
+            {memoryIndexText || "（当前尚未生成专题记忆索引）"}
+          </pre>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-[var(--border-strong)] bg-white px-3.5 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+            >
+              关闭
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="space-y-3 p-5">
           <p className="text-[13px] text-[var(--text-secondary)]">

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -67,6 +67,22 @@ _CN_CITY_COORDS: dict[str, tuple[str, float, float, str]] = {
 }
 
 
+_CITY_ALIASES: dict[str, str] = {
+    "beijing": "北京", "shanghai": "上海", "shenzhen": "深圳", "guangzhou": "广州",
+    "hangzhou": "杭州", "chengdu": "成都", "nanjing": "南京", "wuhan": "武汉",
+    "xian": "西安", "xi'an": "西安", "chongqing": "重庆", "hong kong": "香港",
+    "hongkong": "香港", "taipei": "台北", "tokyo": "东京", "singapore": "新加坡",
+    "new york": "纽约", "san francisco": "旧金山", "london": "伦敦",
+}
+
+
+def _normalize_city(city: str) -> str:
+    clean = city.strip()
+    if clean.endswith("市") and len(clean) >= 3:
+        clean = clean[:-1]
+    return _CITY_ALIASES.get(clean.lower(), clean)
+
+
 def _lunar_str(d: date) -> str:
     try:
         ld = LunarDate.fromSolarDate(d.year, d.month, d.day)
@@ -81,13 +97,13 @@ def register_weather_time_tools(registry: ToolRegistry, redis_cp: RedisControlPl
         tz_name = str(args.get("timezone") or "Asia/Shanghai")
         target_tz_name = str(args.get("target_timezone") or "").strip()
         date_expr = str(args.get("date_expression") or "").strip()
+        clock = str(args.get("time_of_day") or "").strip()
         offset_days = int(args.get("offset_days") or 0)
 
         try:
             tz = ZoneInfo(tz_name)
-        except Exception:
-            tz = ZoneInfo("Asia/Shanghai")
-            tz_name = "Asia/Shanghai"
+        except (KeyError, ValueError):
+            return ToolOutcome("基准时区无效，请提供 IANA 时区名称。", ok=False)
 
         now_dt = datetime.now(tz)
         resolved_date = now_dt.date()
@@ -125,20 +141,37 @@ def register_weather_time_tools(registry: ToolRegistry, redis_cp: RedisControlPl
         if target_tz_name:
             try:
                 t_tz = ZoneInfo(target_tz_name)
-                converted = now_dt.astimezone(t_tz)
-                lines.append(
-                    f"目标时区 ({target_tz_name}): {converted.strftime('%Y-%m-%d %H:%M:%S')} {_WEEKDAYS_ZH[converted.weekday()]}"
-                )
-                details["target_timezone"] = target_tz_name
-                details["target_time"] = converted.strftime("%Y-%m-%d %H:%M:%S")
-            except Exception as exc:
-                lines.append(f"目标时区 '{target_tz_name}' 无效: {exc}")
+            except (KeyError, ValueError):
+                return ToolOutcome("目标时区无效，请提供 IANA 时区名称。", ok=False)
+            source = now_dt
+            if date_expr or offset_days or clock:
+                try:
+                    local = time.fromisoformat(clock) if clock else now_dt.time()
+                    if local.tzinfo is not None:
+                        raise ValueError
+                except ValueError:
+                    return ToolOutcome("请用 HH:MM 或 HH:MM:SS 指定当地时间。", ok=False)
+                source = datetime.combine(resolved_date, local, tzinfo=tz)
+                # UTC round trips distinguish skipped hours from repeated hours at DST changes.
+                if source.astimezone(UTC).astimezone(tz) != source:
+                    return ToolOutcome("时钟跳变导致该当地时间不存在，请换一个时间。", ok=False)
+                if source.replace(fold=0).utcoffset() != source.replace(fold=1).utcoffset():
+                    return ToolOutcome("该当地时间重复出现，请确认是切换前还是切换后。", ok=False)
+            converted = source.astimezone(t_tz)
+            lines.append(f"换算起点 ({tz_name}): {source:%Y-%m-%d %H:%M:%S}")
+            lines.append(
+                f"目标时区 ({target_tz_name}): {converted:%Y-%m-%d %H:%M:%S} {_WEEKDAYS_ZH[converted.weekday()]}"
+            )
+            details["source_time"] = source.isoformat()
+            details["target_timezone"] = target_tz_name
+            details["target_time"] = converted.strftime("%Y-%m-%d %H:%M:%S")
 
         return ToolOutcome(content="\n".join(lines), details=details, provenance="trusted_local")
 
     async def weather_forecast(args: dict[str, Any]) -> ToolOutcome:
-        city = str(args.get("city") or "").strip()
-        days = max(1, min(7, int(args.get("days") or 3)))
+        city = _normalize_city(str(args.get("city") or ""))
+        req_days = int(args.get("days") or 3)
+        days = max(1, min(16, req_days))
         if not city:
             return ToolOutcome(content="请提供要查询的城市名称（如 上海、北京、Tokyo）。", ok=False)
 
@@ -158,7 +191,7 @@ def register_weather_time_tools(registry: ToolRegistry, redis_cp: RedisControlPl
             else:
                 geo_resp = await client.get(
                     "https://geocoding-api.open-meteo.com/v1/search",
-                    params={"name": city, "count": 1, "language": "zh", "format": "json"},
+                    params={"name": city, "count": 5, "language": "zh", "format": "json"},
                 )
                 geo_resp.raise_for_status()
                 results = geo_resp.json().get("results") or []
@@ -190,7 +223,7 @@ def register_weather_time_tools(registry: ToolRegistry, redis_cp: RedisControlPl
 
         cur = data.get("current") or {}
         daily = data.get("daily") or {}
-        cur_code = int(cur.get("weather_code", 0))
+        cur_code = int(cur.get("weather_code") or 0)
         cur_desc = _WMO_CODES_ZH.get(cur_code, f"天气码 {cur_code}")
 
         forecast_rows: list[dict[str, Any]] = []
@@ -201,7 +234,7 @@ def register_weather_time_tools(registry: ToolRegistry, redis_cp: RedisControlPl
         precips = daily.get("precipitation_probability_max") or []
 
         for i in range(min(len(dates), days)):
-            wcode = int(codes[i]) if i < len(codes) else 0
+            wcode = int(codes[i] or 0) if i < len(codes) else 0
             forecast_rows.append(
                 {
                     "date": dates[i],
@@ -250,6 +283,7 @@ def register_weather_time_tools(registry: ToolRegistry, redis_cp: RedisControlPl
                 "properties": {
                     "timezone": {"type": "string", "description": "基准 IANA 时区，默认 Asia/Shanghai"},
                     "target_timezone": {"type": "string", "description": "可选，目标换算 IANA 时区，如 America/New_York"},
+                    "time_of_day": {"type": "string", "description": "跨时区换算用户指定时刻时必填，基准时区当地 24 小时制 HH:MM 或 HH:MM:SS。省略时使用当前钟点。"},
                     "date_expression": {"type": "string", "description": "可选，ISO 日期或中文相对日期，如 '下周三'、'明天'、'5天后'、'2026-12-20'"},
                     "offset_days": {"type": "integer", "description": "可选，在目标日期上再偏移的天数"},
                 },
@@ -264,12 +298,17 @@ def register_weather_time_tools(registry: ToolRegistry, redis_cp: RedisControlPl
     registry.register(
         ToolSpec(
             name="weather_forecast",
-            description="查询全球任意城市的实时天气及未来 1-7 天逐日预报（Open-Meteo 真实数据）。",
+            description="查询全球任意城市的实时天气及未来 1-16 天逐日预报（Open-Meteo 真实数据）。",
             parameters={
                 "type": "object",
                 "properties": {
                     "city": {"type": "string", "description": "城市名称（中文或英文），如 上海、北京、Tokyo"},
-                    "days": {"type": "integer", "description": "预报天数（1 到 7），默认 3", "minimum": 1, "maximum": 7},
+                    "days": {
+                        "type": "integer",
+                        "description": "预报天数（1 到 16），默认 3；查下周或远期天气请传 10 到 16",
+                        "minimum": 1,
+                        "maximum": 16,
+                    },
                 },
                 "required": ["city"],
             },

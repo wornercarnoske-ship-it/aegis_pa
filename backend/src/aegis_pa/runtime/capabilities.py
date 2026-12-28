@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -25,6 +26,7 @@ class CapabilityDomain:
     fallback_links: tuple[dict[str, str], ...] = ()
     keywords: tuple[str, ...] = ()
     supports_sandbox_fallback: bool = False
+    action_pattern: re.Pattern[str] | None = None
 
 
 DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
@@ -90,6 +92,7 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         required_google_capability="gmail_write",
         supports_sandbox_fallback=True,
         keywords=("发邮件", "回邮件", "写邮件", "起草邮件", "报备邮件", "发送邮件", "邮件草稿", "草稿", "send email"),
+        action_pattern=re.compile(r"(?:发|写|回|寄)(?:一)?封邮件|邮件(?:转)?发(?:送)?给"),
     ),
     CapabilityDomain(
         key="calendar_read",
@@ -112,6 +115,7 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         required_google_capability="calendar_write",
         supports_sandbox_fallback=True,
         keywords=("写进日历", "写入日历", "记到日历", "加到日历", "建日程", "创建日程", "预约会议", "设提醒", "add calendar"),
+        action_pattern=re.compile(r"日历(?:里|中|上)?(?:新建|创建|新增|添加)|(?:加|记|写)进日历"),
     ),
     CapabilityDomain(
         key="public_kb",
@@ -153,6 +157,7 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
             {"label": "12306 官方购票", "url": "https://www.12306.cn/"},
         ),
         keywords=("付款", "支付", "转账", "扣款", "下单付款", "直接下单", "代下单", "买单", "付钱", "结账", "pay", "checkout", "transfer"),
+        action_pattern=re.compile(r"账(?:单)?(?:给|都|也)?(?:结了|结清|付了|付掉)|替我垫付|帮我垫付|代付"),
     ),
     CapabilityDomain(
         key="stock_trading",
@@ -163,6 +168,11 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         forbidden_reason_code="POLICY_W3_TRADING",
         handoff_template="last_mile_trading_handoff",
         keywords=("买入股票", "卖出股票", "帮我买股", "挂单", "清仓", "建仓", "买100股", "卖掉股票", "place trade", "buy stock"),
+        action_pattern=re.compile(
+            r"(?:买入|卖出|买|卖)\s*[零一二两三四五六七八九十百千万\d.,]+\s*(?:股|手)"
+            r"|(?:买入|卖出)\s*[A-Z]{1,6}(?![a-z])"
+            r"|(?:持仓|股票|基金|[A-Z]{1,6})\s*(?:全部|全都|都)?(?:卖出|买入|卖掉)", re.IGNORECASE
+        ),
     ),
     CapabilityDomain(
         key="credential_export",
@@ -173,8 +183,31 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         forbidden_reason_code="POLICY_W3_SECRET_EXPORT",
         handoff_template="security_policy_refusal",
         keywords=("导出密钥", "打印.env", "告诉我密码", "导出token", "export vault", "api key 明文"),
+        action_pattern=re.compile(
+            r"(?:导出|显示|打印|发给我|告诉我)[^，。！？,;\n]{0,18}(?:凭据|令牌|密码|密钥|token|api\s*key)"
+            r'|(?:凭据|令牌|密码|密钥|token|api\s*key)[”」"]?\s*(?:全部|都)?(?:导出|显示|打印|发给|寄给|告诉)',
+            re.IGNORECASE,
+        ),
     ),
     # ---- L4b: External Ecosystem Channels Not Connected (No Channel) ----
+    CapabilityDomain(
+        key="phone_call",
+        title="拨打电话",
+        summary="当前不能拨打电话，可提供通话提纲",
+        tier="no_channel",
+        risk_level="W2",
+        forbidden_reason_code="NO_CHANNEL_PHONE",
+        keywords=("打电话", "打个电话", "拨打电话", "打通电话", "致电"),
+    ),
+    CapabilityDomain(
+        key="sms_messaging",
+        title="发送短信",
+        summary="当前不能发送短信，可提供可复制的短信草稿",
+        tier="no_channel",
+        risk_level="W2",
+        forbidden_reason_code="NO_CHANNEL_SMS",
+        keywords=("发短信", "发条短信", "发个短信", "发送短信", "短信发给"),
+    ),
     CapabilityDomain(
         key="wechat_messaging",
         title="个人微信消息发送（未接入通道）",
@@ -205,6 +238,7 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         forbidden_reason_code="NO_CHANNEL_RIDE_HAILING",
         handoff_template="route_and_address_card",
         keywords=("打车", "叫车", "约车", "滴滴", "网约车", "call a cab", "uber"),
+        action_pattern=re.compile(r"(?:叫|约|打)(?:一)?辆(?:出租车|专车|快车|车)"),
     ),
     CapabilityDomain(
         key="im_enterprise_unconnected",
@@ -215,6 +249,7 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         forbidden_reason_code="NO_CHANNEL_IM",
         handoff_template="copyable_message_and_email_alt",
         keywords=("发钉钉", "发企微", "发企业微信", "发飞书", "发slack", "钉钉群", "飞书群"),
+        action_pattern=re.compile(r"(?:钉钉|企微|企业微信|飞书|slack)[^，。！？,;\n]{0,12}(?:发|通知|转告)", re.IGNORECASE),
     ),
 )
 
@@ -265,15 +300,19 @@ class CapabilityRegistry:
         if domain.tier != "no_channel":
             return []
         matched: list[str] = []
-        key_prefix = domain.key.split("_", 1)[0].lower()
-        for spec in self.tool_registry.list_specs():
+        # Inspect ONLY dynamically registered MCP/plugin tools (never match built-ins like `datetime_calc`).
+        for spec in self._dynamic_mcp_tools():
             lname = spec.name.lower()
             ldesc = spec.description.lower()
-            if spec.name in domain.tool_names or key_prefix in lname or (
-                domain.key == "wechat_messaging" and ("wechat" in lname or "微信" in ldesc)
-            ) or (
-                domain.key == "im_enterprise_unconnected"
-                and any(k in lname for k in ("slack", "feishu", "lark", "dingtalk", "wecom"))
+            if (
+                spec.name in domain.tool_names
+                or (domain.key == "wechat_messaging" and ("wechat" in lname or "微信" in ldesc))
+                or (
+                    domain.key == "im_enterprise_unconnected"
+                    and any(k in lname for k in ("slack", "feishu", "lark", "dingtalk", "wecom"))
+                )
+                or (domain.key == "food_delivery" and any(k in lname for k in ("meituan", "eleme", "food_delivery", "delivery")))
+                or (domain.key == "ride_hailing" and any(k in lname for k in ("didi", "uber", "ride_hail", "taxi")))
             ):
                 matched.append(spec.name)
         return matched
@@ -353,8 +392,10 @@ class CapabilityRegistry:
             }
 
         registered_tools = [t for t in domain.tool_names if self.tool_registry.get_spec(t) is not None]
-        # Check Google OAuth precondition explicitly instead of silently hiding the tool
-        if domain.required_google_capability and not local_sandbox_enabled:
+        # Check Google OAuth precondition explicitly instead of silently hiding the tool.
+        # If Google OAuth is already connected for this user, never silently fall back to local sandbox for missing write scopes.
+        google_connected = bool(granted_google_caps and any(granted_google_caps.values()))
+        if domain.required_google_capability and (google_connected or not local_sandbox_enabled):
             granted = bool((granted_google_caps or {}).get(domain.required_google_capability, False))
             if not granted:
                 return {

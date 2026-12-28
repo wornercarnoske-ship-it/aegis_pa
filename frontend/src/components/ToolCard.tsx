@@ -22,6 +22,15 @@ interface ToolCardProps {
   contentPreview?: string;
 }
 
+function safeHref(url: unknown): string | undefined {
+  const s = String(url ?? "").trim();
+  return /^https?:\/\//i.test(s) ? s : undefined;
+}
+
+function cleanPreview(text: string): string {
+  return text.replace(/<\/?untrusted_data[^>]*>/gi, "").trim();
+}
+
 export function ToolCard({
   toolName,
   riskLevel = "R0",
@@ -33,51 +42,58 @@ export function ToolCard({
 }: ToolCardProps) {
   const cardType = typeof details?.card_type === "string" ? details.card_type : "";
   const cached = Boolean(details?.cached);
+  const blocked = Boolean(details?.blocked);
 
-  const Icon =
-    cardType === "weather"
-      ? CloudSun
-      : cardType === "stock"
-      ? TrendingUp
-      : cardType === "fx"
-      ? DollarSign
-      : cardType === "news"
-      ? Newspaper
-      : cardType.startsWith("email")
-      ? Mail
-      : cardType.startsWith("calendar")
-      ? Calendar
-      : cardType === "hotel_search"
-      ? Building2
-      : cardType === "web_search" || cardType === "web_page"
-      ? Globe
-      : details?.blocked
-      ? ShieldAlert
-      : Terminal;
-
+  const Icon = blocked
+    ? ShieldAlert
+    : cardType === "weather"
+    ? CloudSun
+    : cardType === "stock"
+    ? TrendingUp
+    : cardType === "fx"
+    ? DollarSign
+    : cardType === "news"
+    ? Newspaper
+    : cardType.startsWith("email")
+    ? Mail
+    : cardType.startsWith("calendar")
+    ? Calendar
+    : cardType === "hotel_search"
+    ? Building2
+    : cardType === "web_search" || cardType === "web_page"
+    ? Globe
+    : Terminal;
   const statusColor =
     status === "running"
       ? "text-blue-700"
-      : status === "error"
+      : status === "error" || blocked
       ? "text-red-700"
       : "text-emerald-700";
 
+  const iconColor = status === "error" || blocked ? "text-red-600" : "text-[var(--accent)]";
+  const borderColor =
+    status === "error" || blocked ? "border-red-200 bg-red-50/40" : "border-[var(--border-hairline)] bg-[var(--bg-surface)]";
+
   return (
-    <details className="tool-disclosure rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[13px]">
+    <details className={`tool-disclosure rounded-lg border px-3 py-2 text-[13px] ${borderColor}`}>
       <summary className="select-none font-medium text-[var(--text-primary)]">
         <ChevronRight className="chevron-icon h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-        <Icon className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+        <Icon className={`h-4 w-4 shrink-0 ${iconColor}`} />
         <span className="font-mono text-[13px]">{toolName}</span>
         <span className="text-xs text-[var(--text-muted)]">{riskLevel}</span>
         {cached && <span className="text-xs text-emerald-700">缓存命中</span>}
         {tainted && <span className="text-xs text-amber-700">外源隔离</span>}
+        {blocked && <span className="text-xs font-medium text-red-700">策略拦截</span>}
+        {status === "error" && !blocked && <span className="text-xs font-medium text-red-700">调用失败</span>}
         <span className={`ml-auto tabular-nums text-xs ${statusColor}`}>
           {status === "running"
             ? "执行中..."
+            : status === "error" || blocked
+            ? blocked
+              ? "已拦截"
+              : "失败"
             : latencyMs !== undefined
             ? `${latencyMs.toFixed(0)} ms`
-            : status === "error"
-            ? "失败"
             : "完成"}
         </span>
       </summary>
@@ -91,7 +107,7 @@ export function ToolCard({
         {cardType === "email_read" && renderEmailReadDetails(details!)}
         {!["weather", "stock", "fx", "web_search", "news", "hotel_search", "email_read"].includes(cardType) && (
           <pre className="max-h-56 overflow-auto rounded bg-[#f8fafc] p-2.5 font-mono text-xs text-[var(--text-primary)] whitespace-pre-wrap">
-            {contentPreview || JSON.stringify(details ?? {}, null, 2)}
+            {contentPreview ? cleanPreview(contentPreview) : JSON.stringify(details ?? {}, null, 2)}
           </pre>
         )}
       </div>
@@ -190,19 +206,26 @@ function renderWebSearchDetails(d: Record<string, unknown>) {
         检索源：{String(d.provider ?? "")} · 关键词：{String(d.query ?? "")}
       </div>
       <ul className="space-y-1.5">
-        {items.map((it, idx) => (
-          <li key={idx} className="border-l-2 border-[var(--border-strong)] pl-2.5">
-            <a
-              href={it.url}
-              target="_blank"
-              rel="noreferrer"
-              className="font-medium text-[var(--accent)] hover:underline"
-            >
-              {it.title || it.url}
-            </a>
-            {it.snippet && <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{it.snippet}</p>}
-          </li>
-        ))}
+        {items.map((it, idx) => {
+          const href = safeHref(it.url);
+          return (
+            <li key={idx} className="border-l-2 border-[var(--border-strong)] pl-2.5">
+              {href ? (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="font-medium text-[var(--accent)] hover:underline"
+                >
+                  {it.title || href}
+                </a>
+              ) : (
+                <span className="font-medium text-[var(--text-primary)]">{it.title || it.url}</span>
+              )}
+              {it.snippet && <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{it.snippet}</p>}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -230,8 +253,8 @@ function renderHotelDetails(d: Record<string, unknown>) {
               {hotels.map((h, i) => (
                 <tr key={i}>
                   <td className="border border-[var(--border-hairline)] px-2 py-1 font-medium text-[var(--text-primary)]">
-                    {h.url ? (
-                      <a href={String(h.url)} target="_blank" rel="noreferrer" className="text-[var(--accent)] hover:underline">
+                    {safeHref(h.url) ? (
+                      <a href={safeHref(h.url)} target="_blank" rel="noreferrer noopener" className="text-[var(--accent)] hover:underline">
                         {String(h.name ?? "")}
                       </a>
                     ) : (

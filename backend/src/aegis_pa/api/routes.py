@@ -9,7 +9,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, select
+from sqlalchemy import delete, desc, func, select
 
 from aegis_pa.api.auth import (
     COOKIE_NAME,
@@ -19,7 +19,17 @@ from aegis_pa.api.auth import (
     set_auth_cookie,
     verify_session_token,
 )
-from aegis_pa.db.models import UsageEntryRecord
+from aegis_pa.db.models import (
+    ActionExecutionRecord,
+    DeliveryOutboxRecord,
+    RunExecutionRecord,
+    SessionNodeRecord,
+    SessionRecord,
+    SubAgentTaskRecord,
+    TaskSuspensionRecord,
+    TurnIdempotencyRecord,
+    UsageEntryRecord,
+)
 from aegis_pa.harness.safety import public_payload
 from aegis_pa.infra.worker_pool import BackpressureError
 from aegis_pa.runtime.compaction import CompactionOutcome
@@ -215,6 +225,48 @@ async def update_session(session_id: str, body: UpdateSessionRequest, request: R
     return {"session": sess}
 
 
+@router.delete("/sessions/{session_id}", dependencies=[Depends(require_local_auth)])
+async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
+    state = request.app.state
+    ctx = get_tenant_context()
+    sess = await state.tree_store.get_session(session_id, tenant=ctx)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if sess.get("session_kind") == "main":
+        raise HTTPException(status_code=400, detail="常驻主会话不可删除")
+    is_running, _ = await state.runtime.is_session_running(session_id)
+    if is_running:
+        raise HTTPException(status_code=409, detail="会话正在运行中，请先停止再删除")
+    async with state.redis_cp.lane_lock(session_id):
+        async with state.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as db_sess:
+            for model in (
+                UsageEntryRecord,
+                ActionExecutionRecord,
+                DeliveryOutboxRecord,
+                TaskSuspensionRecord,
+                TurnIdempotencyRecord,
+                SubAgentTaskRecord,
+                RunExecutionRecord,
+                SessionNodeRecord,
+            ):
+                await db_sess.execute(
+                    delete(model).where(
+                        model.session_id == session_id,
+                        model.tenant_id == ctx.tenant_id,
+                        model.user_id == ctx.user_id,
+                    )
+                )
+            await db_sess.execute(
+                delete(SessionRecord).where(
+                    SessionRecord.id == session_id,
+                    SessionRecord.tenant_id == ctx.tenant_id,
+                    SessionRecord.user_id == ctx.user_id,
+                )
+            )
+        state.projector.forget_session(session_id)
+    return {"deleted": True, "session_id": session_id}
+
+
 @router.get("/sessions/{session_id}/tree", dependencies=[Depends(require_local_auth)])
 async def get_session_tree(
     session_id: str, request: Request,
@@ -373,6 +425,14 @@ async def post_message(
                 )
             except Exception as exc:
                 logger.exception("Background run_turn error: %s", exc)
+                try:
+                    await state.redis_cp.publish_event(
+                        session_id,
+                        "run_error",
+                        {"error": f"后台运行异常 ({type(exc).__name__})，请重试。"},
+                    )
+                except Exception:
+                    logger.debug("Failed to publish run_error event", exc_info=True)
 
     task = asyncio.create_task(_bg_run())
     state.background_tasks.add(task)
@@ -441,15 +501,30 @@ async def stream_session_events(
 async def get_inspector_snapshot(session_id: str, request: Request) -> dict[str, Any]:
     state = request.app.state
     ctx = get_tenant_context()
+    where_clause = (
+        UsageEntryRecord.session_id == session_id,
+        UsageEntryRecord.tenant_id == ctx.tenant_id,
+        UsageEntryRecord.user_id == ctx.user_id,
+    )
     async with state.db.session() as db_sess:
         res = await db_sess.execute(
             select(UsageEntryRecord)
-            .where(UsageEntryRecord.session_id == session_id,
-                   UsageEntryRecord.tenant_id == ctx.tenant_id, UsageEntryRecord.user_id == ctx.user_id)
+            .where(*where_clause)
             .order_by(desc(UsageEntryRecord.created_at))
             .limit(40)
         )
         rows = res.scalars().all()
+        agg_row = (
+            await db_sess.execute(
+                select(
+                    func.coalesce(func.sum(UsageEntryRecord.prompt_tokens), 0),
+                    func.coalesce(func.sum(UsageEntryRecord.completion_tokens), 0),
+                    func.coalesce(func.sum(UsageEntryRecord.cached_tokens), 0),
+                    func.coalesce(func.sum(UsageEntryRecord.cost_usd), 0.0),
+                    func.count(UsageEntryRecord.id),
+                ).where(*where_clause)
+            )
+        ).one()
 
     entries = [
         {
@@ -471,11 +546,11 @@ async def get_inspector_snapshot(session_id: str, request: Request) -> dict[str,
     ]
 
     totals = {
-        "prompt_tokens": sum(e["prompt_tokens"] for e in entries),
-        "completion_tokens": sum(e["completion_tokens"] for e in entries),
-        "cached_tokens": sum(e["cached_tokens"] for e in entries),
-        "cost_usd": round(sum(e["cost_usd"] for e in entries), 6),
-        "calls": len(entries),
+        "prompt_tokens": int(agg_row[0] or 0),
+        "completion_tokens": int(agg_row[1] or 0),
+        "cached_tokens": int(agg_row[2] or 0),
+        "cost_usd": round(float(agg_row[3] or 0.0), 6),
+        "calls": int(agg_row[4] or 0),
     }
 
     main_hashes = [e["prefix_hash"] for e in entries if e["tier"] == "main" and e["prefix_hash"]]
@@ -527,6 +602,38 @@ async def update_workspace_memory(body: UpdateMemoryRequest, request: Request) -
     saved, _ = await store.put_text(INDEX, body.content, expected_sha256=digest(previous))
     if not saved:
         raise HTTPException(status_code=409, detail="画像已被更新，请刷新后重试")
+    state.projector.invalidate_tenant_profile()
+    return {"saved": True, "chars": len(body.content)}
+
+
+@router.get("/workspace/user-profile", dependencies=[Depends(require_local_auth)])
+async def get_workspace_user_profile(request: Request) -> dict[str, Any]:
+    from aegis_pa.memory.markdown_memory import INDEX, STATE, USER, parse_state
+
+    store = request.app.state.memory_store.artifacts
+    docs = await store.get_texts((USER, INDEX, STATE))
+    memory = "" if parse_state(docs.get(STATE))["review"] else (docs.get(INDEX) or "")
+    return {
+        "user_md": docs.get(USER) or "",
+        "memory_index_md": memory,
+        "agents_md": await request.app.state.artifact_store.get_text("AGENTS.md") or "",
+    }
+
+
+@router.put("/workspace/user-profile", dependencies=[Depends(require_local_auth)])
+async def update_workspace_user_profile(body: UpdateMemoryRequest, request: Request) -> dict[str, Any]:
+    from aegis_pa.memory.markdown_memory import USER, digest, validate_user
+
+    state = request.app.state
+    store = state.memory_store.artifacts
+    try:
+        validate_user(body.content)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    previous = await store.get_text(USER)
+    saved, _ = await store.put_text(USER, body.content, expected_sha256=digest(previous))
+    if not saved:
+        raise HTTPException(status_code=409, detail="个人画像已被更新，请刷新后重试")
     state.projector.invalidate_tenant_profile()
     return {"saved": True, "chars": len(body.content)}
 

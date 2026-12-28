@@ -104,6 +104,11 @@ class LastMileHandoffBuilder:
             explanation = "明文密码、API Key 与凭据导出属于 W3 安全红线，系统已物理拦截。"
             copyable = ""
             alternatives = ["请直接在受控运维终端检查本地密钥管理配置"]
+        elif st.capability_key in ("phone_call", "sms_messaging"):
+            channel, verb = ("电话", "拨打") if st.capability_key == "phone_call" else ("短信", "发送")
+            explanation = f"当前未接入{channel}服务，无法代你{verb}{channel}。"
+            copyable = completed_summary[:260].strip() or st.description
+            alternatives = [f"请核对联系人和内容后，自行{verb}{channel}"]
         elif st.capability_key in ("wechat_messaging", "im_enterprise_unconnected"):
             channel_label = "微信个人号" if st.capability_key == "wechat_messaging" else "该协同 IM"
             explanation = (

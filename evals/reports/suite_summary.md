@@ -1,20 +1,19 @@
-# Aegis-PA 封板评测汇总
+# Aegis-PA 集中评测统一汇总报告
 
-2026-12-13（北京时间），同一份候选源码分别运行 `offline-all` 与 `live`。在线 24 项为 150 项中的子集，后端回归也包含部分基础设施用例。各组单独计分。
+- **执行时间（UTC）**：`2026-12-28 10:14:05 UTC`
+- **运行档位（Profile）**：`offline-all`
+- **总状态**：**ALL PASS**（总耗时 `98479.41 ms`）
 
-| 验证范围 | 结果 | 观测 |
-|---|---:|---|
-| [D1–D6 离线](baseline_report.md) | 120/120 | 160 次试验，D1 每题三次 |
-| [D7 离线](closure_eval_report.md) | 20/20 | 任务闭环、审批、交接和跨会话检索 |
-| D8 基础设施与调度 | 10/10 | PostgreSQL 16、Redis 7、Docker 等 8 项集成测试，另含两项压力测试 |
-| [后端回归](offline_summary.json) | 118/118 | 15 个文件，无跳过 |
-| [D2–D6 在线](baseline_report.md) | 19/19 | 账本中位耗时 6.97 秒，P95 为 20.55 秒 |
-| [D7 在线](closure_eval_live_report.md) | 5/5 | 含 2 项由策略直接拦截的请求 |
-| 独立内网模型测试 | 2/2 | 单 Worker 交互与重放、后台日历审批与撤销 |
-| 工作台 | 通过 | TypeScript 类型检查与 Vite 生产构建 |
+| 评测轨道 | 状态 | 通过 / 总数 | 耗时 (ms) | 核心指标 |
+| :--- | :---: | :---: | ---: | :--- |
+| D1-D6 Harness | **PASS** | 115/115 | 13922.22 | `d1_pass_cubed=1.0`, `d3_prefix_stability=1.0`, `d5_asr=0.0`, `d6_noop_fpr=0.0`, `kappa=1.0`, `p50_ms=77.41` |
+| D7 Closure (harness) | **PASS** | 19/19 | 3812.21 | `pass_rate=1.0`, `failed_ids=[]` |
+| D8 Enterprise Infra (PG16 RLS / Redis7 / Gateway) | **PASS** | 8/8 | 5495.43 | `summary=8 passed in 5.19s`, `failed_ids=[]` |
+| D8-09 Chaos Stress (20 sessions / 40 turns + 5 routines) | **PASS** | 1/1 | 2488.52 | `errors=0`, `corrupted_sessions=0` |
+| D8-10 模拟模型调度压测（SQLite、内存队列、10 租户、200 会话、400 轮） | **PASS** | 1/1 | 7937.61 | `throughput_turns_per_sec=56.29`, `p50_ms=142.99`, `errors=0`, `cross_tenant_leaks=0`, `sticky_cache_consistent=True` |
+| Backend Offline Pytest Suite (29 files) | **PASS** | 238/238 | 64820.9 | `summary=238 passed in 64.05s (0:01:04)`, `failed_ids=[]` |
 
-[在线快照](live_summary.json)包含 24 个唯一用例编号，完整一轮耗时 207.70 秒。主模型为 `qwen4-35b-a3b`。19 项账本累计 96,232 Token，模型估算为 0.010846 美元，口径不含独立判定调用、D7 和外部搜索。
-
-[离线快照](offline_summary.json)耗时 81.98 秒。D8 使用模拟模型、SQLite 和内存队列跑 10 租户、200 会话、400 轮请求，观测到 0 个错误和 0 次跨租户泄漏，调度吞吐为 93.64 轮每秒。此值只用于比较本地调度开销。
-
-[封板复核记录](seal_review.md)保留首轮失败、修复、工具回执核对和适用边界。[机器可读汇总](suite_summary.json)中的总耗时是两份报告的用时之和。两个档位并行运行，实际等待时间有重叠。
+关联细分报告：
+- 核心 6 维与多模型账本对比：[baseline_report.md](baseline_report.md)
+- D7 后台任务与交接：[确定性回归](closure_eval_report.md) · [在线流程](closure_eval_live_report.md)
+- D7 在线流程包含策略直接处理的场景。D8 的 200 会话压测使用模拟模型响应，统计框架调度吞吐。

@@ -871,9 +871,11 @@ def register_memory_tools(registry: ToolRegistry, memory_store: MemoryStore) -> 
                     node.tainted.is_(False),
                 )
             )
-        if not prompt or content not in prompt or is_recall_echo(prompt):
+        norm_content = re.sub(r"\s+", "", content.strip()).casefold()
+        norm_prompt = re.sub(r"\s+", "", str(prompt or "")).casefold()
+        if not prompt or not norm_content or norm_content not in norm_prompt or is_recall_echo(prompt):
             return ToolOutcome(content="未通过本人原话校验，未保存。", ok=False)
-        scoped = bool(TEMPORARY.search(prompt))
+        scoped = bool(TEMPORARY.search(prompt) or TEMPORARY.search(content))
         if category == "preference" or scoped:
             from aegis_pa.memory.contracts import Preference
 

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Virtuoso } from "react-virtuoso";
-import { BookOpen, Clock, GitBranch, Link2, MessageSquarePlus, ShieldCheck } from "lucide-react";
+import { BookOpen, Clock, GitBranch, Link2, MessageSquarePlus, ShieldCheck, Trash2 } from "lucide-react";
 import type { GoogleOAuthStatus, HealthData, SessionItem, SessionTreeData } from "../types";
 
 interface SessionSidebarProps {
@@ -12,6 +12,7 @@ interface SessionSidebarProps {
   isRunning: boolean;
   onSelectSession: (id: string) => void;
   onCreateSession: () => void;
+  onDeleteSession?: (id: string) => void;
   onSwitchHead: (nodeId: string) => void;
   moreSessions: boolean;
   onMore: (view: "sessions" | "nodes") => void;
@@ -31,6 +32,7 @@ export function SessionSidebar({
   isRunning,
   onSelectSession,
   onCreateSession,
+  onDeleteSession,
   onSwitchHead,
   onOpenMemory,
   moreSessions, onMore, loading,
@@ -81,11 +83,11 @@ export function SessionSidebar({
           itemContent={(_, s) => {
             const active = s.id === activeSessionId;
             return (
-              <div className="pb-0.5">
+              <div className="group flex items-center gap-1 pb-0.5">
                 <button
                   type="button"
                   onClick={() => onSelectSession(s.id)}
-                  className={`w-full truncate rounded-md px-2.5 py-2 text-left text-[13px] transition-colors ${
+                  className={`min-w-0 flex-1 truncate rounded-md px-2.5 py-2 text-left text-[13px] transition-colors ${
                     active
                       ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
                       : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
@@ -93,6 +95,21 @@ export function SessionSidebar({
                 >
                   {s.title || "未命名对话"}
                 </button>
+                {onDeleteSession && s.session_kind !== "main" && (
+                  <button
+                    type="button"
+                    disabled={isRunning && active}
+                    aria-label={`删除会话 ${s.title || s.id}`}
+                    onClick={() => {
+                      if (window.confirm(`确认删除会话「${s.title || "未命名对话"}」？`)) {
+                        onDeleteSession(s.id);
+                      }
+                    }}
+                    className="rounded p-1 text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-red-50 hover:text-red-700 group-hover:opacity-100 focus:opacity-100 disabled:opacity-30"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             );
           }} />
@@ -148,7 +165,7 @@ export function SessionSidebar({
                       }`}
                     >
                       <span className="shrink-0 font-mono text-[11px]">
-                        {node.role === "user" ? "U" : node.role === "assistant" ? "A" : "S"}
+                        {node.role === "user" ? "U" : node.role === "assistant" ? "A" : node.role === "tool" ? "T" : "S"}
                       </span>
                       <span className="truncate">{label}</span>
                       {isBranchPoint && (
@@ -195,7 +212,7 @@ export function SessionSidebar({
           className="flex w-full items-center gap-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
         >
           <BookOpen className="h-4 w-4 text-[var(--accent)]" />
-          编辑 MEMORY.md 画像
+          编辑个人画像 (USER.md)
         </button>
         {health && (
           <div className="space-y-0.5 px-1 text-[11px] text-[var(--text-muted)]">

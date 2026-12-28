@@ -6,9 +6,9 @@ import logging
 import re
 from urllib.parse import urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from aegis_pa.db.memory import Event, Segment, now
+from aegis_pa.db.memory import Event, Segment, Source, now
 from aegis_pa.memory.common import Conflict, clean, ident, parse_object, terms
 from aegis_pa.memory.contracts import Filter, PersonalRequest
 from aegis_pa.memory.items import current_event_ids
@@ -316,6 +316,24 @@ async def _read_all(j, kind, plan, calls, grant_key, clock):
     return reports, missing
 
 
+async def _named_projects(j, question):
+    """Recognize project names embedded in a decision question without guessing a suffix."""
+    position = func.strpos if j.db.is_postgres else func.instr
+
+    def names(model, *filters):
+        return select(model.project).where(
+            *model.scope(),
+            *filters,
+            func.length(model.project) >= 2,
+            position(question.lower(), func.lower(model.project)) > 0,
+        )
+
+    meetings = names(Source, Source.category == "meeting_copilot", Source.status != "revoked")
+    items = names(Event, Event.verified.is_(True))
+    async with j.db.session() as db:
+        return list(await db.scalars(meetings.union(items).limit(2)))
+
+
 async def answer_team(
     j, p: PersonalRequest, *, synthesize_answer=True, deadline=None, grant_key=""
 ):
@@ -332,6 +350,22 @@ async def answer_team(
     )
     if clock.remaining_ms < 150:
         raise TimeoutError
+    if kind == "decision" and not p.project:
+        # The user can name a project without saying “项目”. Scope all branches, including
+        # risks and verified decisions, before retrieval so unrelated records cannot crowd it out.
+        async with clock.timeout():
+            projects = await _named_projects(j, p.query)
+        if len(projects) > 1:
+            return {
+                "status": "needs_clarification",
+                "tool": "team",
+                "source": "team",
+                "answer": "请指定要评估的项目。",
+            }
+        if projects:
+            p = p.model_copy(update={"project": projects[0]})
+            for spec in plan:
+                spec["project"] = p.project
     # One final model call plus at most one per reader. Raw mode never calls chat models.
     calls = j.settings.team_max_calls if synthesize_answer else 0
     combined = await _read_all(j, kind, plan, calls, grant_key, clock)

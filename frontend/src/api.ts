@@ -15,6 +15,42 @@ import type {
   TrustedContact,
 } from "./types";
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+function formatErrorDetail(detail: unknown, status: number): string {
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object") {
+          const obj = item as { loc?: unknown[]; msg?: string };
+          const loc = Array.isArray(obj.loc) ? obj.loc.slice(1).join(".") : "";
+          const msg = obj.msg || JSON.stringify(obj);
+          return loc ? `${loc}: ${msg}` : msg;
+        }
+        return String(item);
+      })
+      .filter(Boolean);
+    if (parts.length) return parts.join("；");
+  }
+  if (detail && typeof detail === "object") {
+    try {
+      return JSON.stringify(detail);
+    } catch {
+      return `HTTP ${status}`;
+    }
+  }
+  return `HTTP ${status}`;
+}
+
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(path, {
     credentials: "include",
@@ -28,11 +64,11 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     let detail = `HTTP ${resp.status}`;
     try {
       const body = await resp.json();
-      if (body?.detail) detail = String(body.detail);
+      if (body?.detail !== undefined) detail = formatErrorDetail(body.detail, resp.status);
     } catch {
       // ignore json parse error
     }
-    throw new Error(detail);
+    throw new ApiError(detail, resp.status);
   }
   return resp.json() as Promise<T>;
 }
@@ -86,6 +122,10 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  deleteSession: (sessionId: string) =>
+    apiFetch<{ deleted: boolean; session_id: string }>(`/api/sessions/${sessionId}`, {
+      method: "DELETE",
+    }),
 
   getSessionTree: (sessionId: string) =>
     apiFetch<SessionTreeData>(`/api/sessions/${sessionId}/tree?limit=48`),
@@ -122,6 +162,13 @@ export const api = {
   getMemory: () => apiFetch<{ memory_md: string; agents_md: string }>("/api/workspace/memory"),
   updateMemory: (content: string) =>
     apiFetch<{ saved: boolean; chars: number }>("/api/workspace/memory", {
+      method: "PUT",
+      body: JSON.stringify({ content }),
+    }),
+  getUserProfile: () =>
+    apiFetch<{ user_md: string; memory_index_md: string; agents_md: string }>("/api/workspace/user-profile"),
+  updateUserProfile: (content: string) =>
+    apiFetch<{ saved: boolean; chars: number }>("/api/workspace/user-profile", {
       method: "PUT",
       body: JSON.stringify({ content }),
     }),

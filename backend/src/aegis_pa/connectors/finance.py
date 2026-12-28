@@ -4,11 +4,12 @@ import logging
 import re
 from datetime import datetime, time as dtime, timezone
 from typing import Any
+from urllib.parse import quote as url_quote
 from zoneinfo import ZoneInfo
 
 import httpx
 
-from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded
+from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded, current_deadline
 
 from aegis_pa.config import Settings
 from aegis_pa.connectors.web_research import run_multi_provider_search
@@ -35,6 +36,19 @@ _NAME_ALIAS: dict[str, str] = {
     "谷歌": "GOOGL",
     "亚马逊": "AMZN",
 }
+
+
+_CURRENCY_ALIAS: dict[str, str] = {
+    "RMB": "CNY", "人民币": "CNY", "元": "CNY", "美元": "USD", "美金": "USD",
+    "日元": "JPY", "日圆": "JPY", "欧元": "EUR", "英镑": "GBP", "港币": "HKD",
+    "港元": "HKD", "新元": "SGD", "新加坡元": "SGD", "台币": "TWD", "新台币": "TWD",
+    "韩元": "KRW", "澳元": "AUD", "加元": "CAD", "瑞郎": "CHF",
+}
+
+
+def _should_abort_deadline(exc: DeadlineExceeded) -> bool:
+    clock = current_deadline.get()
+    return exc.outcome == "caller_exhausted" or (clock is not None and clock.remaining_ms <= 2000)
 
 
 def _determine_cn_market_status() -> str:
@@ -172,13 +186,104 @@ async def _fetch_eastmoney_cn(client: httpx.AsyncClient, code: str) -> dict[str,
     }
 
 
-async def _fetch_yahoo(client: httpx.AsyncClient, symbol: str) -> dict[str, Any]:
+async def _fetch_tencent_us(client: httpx.AsyncClient, symbol: str) -> dict[str, Any]:
+    sym = symbol.upper().replace("-", ".")
     resp = await client.get(
-        f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
-        params={"interval": "1d", "range": "5d"},
+        f"https://qt.gtimg.cn/q=us{url_quote(sym, safe='.')}",
         headers={"User-Agent": "Mozilla/5.0"},
     )
     resp.raise_for_status()
+    text = resp.content.decode("gbk", errors="ignore")
+    m = re.search(r'"([^"]+)"', text)
+    if not m:
+        raise ValueError(f"腾讯财经未返回美股 {sym} 行情")
+    parts = m.group(1).split("~")
+    if len(parts) < 35 or not parts[3]:
+        raise ValueError(f"腾讯财经美股返回字段不完整: {sym}")
+
+    def _f(idx: int) -> float | None:
+        try:
+            return round(float(parts[idx]), 3) if parts[idx] else None
+        except Exception:
+            return None
+
+    return {
+        "symbol": sym,
+        "name": parts[1] or sym,
+        "market": "US",
+        "currency": "USD",
+        "price": _f(3),
+        "prev_close": _f(4),
+        "open": _f(5),
+        "change": _f(31),
+        "change_pct": _f(32),
+        "high": _f(33),
+        "low": _f(34),
+        "market_status": _determine_us_market_status(None),
+        "quote_time": f"{parts[30]} EST" if len(parts) > 30 and parts[30] else datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M:%S CST"),
+        "source": "Tencent Finance (US)",
+    }
+
+
+async def _fetch_tencent_hk(client: httpx.AsyncClient, hk_num: str) -> dict[str, Any]:
+    code5 = hk_num.zfill(5)
+    resp = await client.get(
+        f"https://qt.gtimg.cn/q=hk{code5}",
+        headers={"User-Agent": "Mozilla/5.0"},
+    )
+    resp.raise_for_status()
+    text = resp.content.decode("gbk", errors="ignore")
+    m = re.search(r'"([^"]+)"', text)
+    if not m:
+        raise ValueError(f"腾讯财经未返回港股 {code5} 行情")
+    parts = m.group(1).split("~")
+    if len(parts) < 35 or not parts[3]:
+        raise ValueError(f"腾讯财经港股返回字段不完整: {code5}")
+
+    def _f(idx: int) -> float | None:
+        try:
+            return round(float(parts[idx]), 3) if parts[idx] else None
+        except Exception:
+            return None
+
+    return {
+        "symbol": f"{hk_num.lstrip('0').zfill(4)}.HK",
+        "name": parts[1] or code5,
+        "market": "HK",
+        "currency": "HKD",
+        "price": _f(3),
+        "prev_close": _f(4),
+        "open": _f(5),
+        "change": _f(31),
+        "change_pct": _f(32),
+        "high": _f(33),
+        "low": _f(34),
+        "market_status": "HKEX",
+        "quote_time": f"{parts[30]} HKT" if len(parts) > 30 and parts[30] else datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M:%S CST"),
+        "source": "Tencent Finance (HK)",
+    }
+
+
+async def _fetch_yahoo(client: httpx.AsyncClient, symbol: str) -> dict[str, Any]:
+    last_exc: Exception | None = None
+    encoded = url_quote(symbol, safe=".-^")
+    resp: httpx.Response | None = None
+    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        try:
+            r = await client.get(
+                f"https://{host}/v8/finance/chart/{encoded}",
+                params={"interval": "1d", "range": "5d"},
+                headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+            )
+            r.raise_for_status()
+            resp = r
+            break
+        except DeadlineExceeded:
+            raise
+        except Exception as exc:
+            last_exc = exc
+    if resp is None:
+        raise last_exc or ValueError(f"Yahoo Finance 无法连接: {symbol}")
     result = (resp.json().get("chart") or {}).get("result") or []
     if not result:
         raise ValueError(f"Yahoo Finance 未返回 {symbol} 的行情")
@@ -233,9 +338,15 @@ def register_finance_tools(
             return ToolOutcome(content="请提供股票代码或常见中文名称（如 AAPL、NVDA、600519、0700.HK、茅台）。", ok=False)
 
         norm = _NAME_ALIAS.get(raw_sym, raw_sym).upper()
-        # Normalize 600519.SS / 000001.SZ -> 600519 for Eastmoney
-        cn_match = re.match(r"^(\d{6})(?:\.(?:SS|SH|SZ))?$", norm)
-        hk_match = re.match(r"^(\d{4,5})\.HK$", norm)
+        # Normalize SH600519 / SZ000001 / 600519.SS / 000001.SZ -> 600519; bare 0700/00700 -> 0700.HK
+        prefixed_cn = re.match(r"^(?:SH|SZ|BJ)(\d{6})$", norm)
+        if prefixed_cn:
+            norm = prefixed_cn.group(1)
+        cn_match = re.match(r"^(\d{6})(?:\.(?:SS|SH|SZ|BJ))?$", norm)
+        hk_match = re.match(r"^(\d{4,5})(?:\.HK)?$", norm) if not cn_match else None
+        if hk_match and "." not in norm and len(hk_match.group(1)) not in (4, 5):
+            hk_match = None
+        yahoo_sym = norm.replace(".", "-") if (not cn_match and not hk_match and re.fullmatch(r"[A-Z]{1,5}\.[A-Z]", norm)) else norm
 
         cache_key = f"stock:{norm}"
         cached = await redis_cp.cache_get(cache_key)
@@ -253,39 +364,71 @@ def register_finance_tools(
                 code = cn_match.group(1)
                 try:
                     quote = await _fetch_tencent_cn(client, code)
-                except DeadlineExceeded:
-                    raise
+                except DeadlineExceeded as exc:
+                    if _should_abort_deadline(exc):
+                        raise
+                    quote = None
                 except Exception as exc1:
                     logger.warning("Tencent CN quote failed (%s), falling back to Yahoo/Eastmoney", exc1)
+                if quote is None:
                     suffix = ".SS" if code.startswith(("5", "6", "9")) else ".SZ"
                     try:
                         quote = await _fetch_yahoo(client, f"{code}{suffix}")
                         quote["market"] = "CN_A"
                         quote["market_status"] = _determine_cn_market_status()
-                    except DeadlineExceeded:
-                        raise
-                    except Exception:
-                        try:
-                            quote = await _fetch_eastmoney_cn(client, code)
-                        except DeadlineExceeded:
+                    except DeadlineExceeded as exc:
+                        if _should_abort_deadline(exc):
                             raise
-                        except Exception:
-                            quote = None
+                        quote = None
+                    except Exception:
+                        quote = None
+                if quote is None:
+                    try:
+                        quote = await _fetch_eastmoney_cn(client, code)
+                    except DeadlineExceeded as exc:
+                        if _should_abort_deadline(exc):
+                            raise
+                        quote = None
+                    except Exception:
+                        quote = None
             elif hk_match:
                 hk_num = hk_match.group(1).lstrip("0").zfill(4)
                 try:
                     quote = await _fetch_yahoo(client, f"{hk_num}.HK")
-                except DeadlineExceeded:
-                    raise
+                except DeadlineExceeded as exc:
+                    if _should_abort_deadline(exc):
+                        raise
+                    quote = None
                 except Exception:
                     quote = None
+                if quote is None:
+                    try:
+                        quote = await _fetch_tencent_hk(client, hk_num)
+                    except DeadlineExceeded as exc:
+                        if _should_abort_deadline(exc):
+                            raise
+                        quote = None
+                    except Exception:
+                        quote = None
             else:
                 try:
-                    quote = await _fetch_yahoo(client, norm)
-                except DeadlineExceeded:
-                    raise
-                except Exception:
+                    quote = await _fetch_yahoo(client, yahoo_sym)
+                except DeadlineExceeded as exc:
+                    if _should_abort_deadline(exc):
+                        raise
                     quote = None
+                except Exception as exc:
+                    logger.warning("Yahoo US quote failed for %s (%s), falling back to Tencent US", yahoo_sym, exc)
+                    quote = None
+                if quote is None:
+                    try:
+                        quote = await _fetch_tencent_us(client, yahoo_sym)
+                    except DeadlineExceeded as exc:
+                        if _should_abort_deadline(exc):
+                            raise
+                        quote = None
+                    except Exception:
+                        quote = None
 
         if quote is None:
             # Fallback to authoritative financial web search (Tavily/Brave/Google with stock_quote domain boost)
@@ -325,9 +468,15 @@ def register_finance_tools(
         return ToolOutcome(content=content, details=details, provenance="trusted_api")
 
     async def fx_convert(args: dict[str, Any]) -> ToolOutcome:
-        base = str(args.get("from_currency") or "USD").strip().upper()
-        target = str(args.get("to_currency") or "CNY").strip().upper()
+        raw_base = str(args.get("from_currency") or "USD").strip()
+        raw_target = str(args.get("to_currency") or "CNY").strip()
+        base = _CURRENCY_ALIAS.get(raw_base, _CURRENCY_ALIAS.get(raw_base.upper(), raw_base.upper()))
+        target = _CURRENCY_ALIAS.get(raw_target, _CURRENCY_ALIAS.get(raw_target.upper(), raw_target.upper()))
+        if not re.fullmatch(r"[A-Z]{3}", base) or not re.fullmatch(r"[A-Z]{3}", target):
+            return ToolOutcome(content=f"货币代码格式无效：{raw_base} -> {raw_target}", ok=False)
         amount = float(args.get("amount") if args.get("amount") is not None else 1.0)
+        if amount < 0:
+            return ToolOutcome(content="换算金额不能为负数。", ok=False)
 
         cache_key = f"fx:{base}:{target}"
         cached = await redis_cp.cache_get(cache_key)
@@ -353,10 +502,11 @@ def register_finance_tools(
             await redis_cp.cache_set(cache_key, {"rate": rate, "updated_at": updated_at}, ttl_seconds=3600)
 
         converted = round(amount * rate, 4)
+        conv_str = f"{converted:.4f}" if 0 < abs(converted) < 1 else f"{converted:.2f}"
         content = (
             f"实时参考汇率（{source}，更新时间：{updated_at}）：\n"
             f"1 {base} = {rate:.4f} {target}\n"
-            f"换算结果：{amount:g} {base} = {converted:.2f} {target}"
+            f"换算结果：{amount:g} {base} = {conv_str} {target}"
         )
         details = {
             "card_type": "fx",

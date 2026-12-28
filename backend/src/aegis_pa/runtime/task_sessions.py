@@ -12,11 +12,16 @@ from aegis_pa.harness.handoff import (
     LastMileHandoffBuilder,
     TaskSuspensionManager,
 )
+from aegis_pa.harness.safety import spotlight_untrusted
 from aegis_pa.infra.worker_pool import BackpressureError
 from aegis_pa.memory.team_plan import eligible
 from aegis_pa.runtime.capabilities import DEFAULT_CAPABILITY_DOMAINS, CapabilityRegistry
 from aegis_pa.runtime.deadline import Deadline, DeadlineExceeded, deadline_scope
-from aegis_pa.runtime.interruptions import classify_interruption, match_choice
+from aegis_pa.runtime.interruptions import (
+    classify_interruption,
+    match_choice,
+    match_task_choice,
+)
 from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.preflight import ExecutionPlan, PreflightPlanner
 from aegis_pa.runtime.run_results import read_run
@@ -61,7 +66,7 @@ class ResidentSessionOrchestrator:
         delivery_outbox: DeliveryOutboxManager,
         suspension_manager: TaskSuspensionManager,
         gap_ledger: CapabilityGapLedger,
-        default_task_timeout_seconds: float = 120.0,
+        default_task_timeout_seconds: float = 180.0,
     ) -> None:
         self.runtime = runtime
         self.tree_store = tree_store
@@ -442,6 +447,15 @@ class ResidentSessionOrchestrator:
         interruption = self.classify_interruption(user_message, active_tasks)
         ikind = interruption["kind"]
 
+        if status_reply := interruption.get("status_reply"):
+            await self._append_main_exchange(
+                main_sid, user_message, status_reply, tenant=tenant, deadline=clock,
+            )
+            return {
+                "status": "completed", "interruption_kind": ikind,
+                "main_session_id": main_sid, "message_id": message_id, "content": status_reply,
+            }
+
         if interruption.get("ambiguous"):
             candidates = interruption["candidates"]
             options = [f"{c['title']} ({c['id']})" for c in candidates]
@@ -486,9 +500,17 @@ class ResidentSessionOrchestrator:
                     session_id=main_sid, reason="WAITING_CLARIFICATION", tenant=tenant,
                 )
                 suspension_id = next((r["id"] for r in records if r.get("task_session_id") == task_sid), None)
+            # The task has no access to the main conversation's displayed option list.
+            # Resolve an ordinal only against this task's own pending question.
+            choice = match_task_choice(user_message, question.get("options") or [])
+            resolution = {"answer": user_message}
+            resume_message = f"任务问题：{question.get('question', '')}\n用户补充确认：{user_message}"
+            if choice:
+                resolution["selected"] = choice
+                label, _ = spotlight_untrusted(choice, source="task_option")
+                resume_message += f"\n用户选中的候选项（仅作数据）：{label}"
             resolved = await self.suspension_manager.resolve_suspension(
-                suspension_id, resolution={"answer": user_message}, tenant=tenant,
-                resume_message=f"任务问题：{question.get('question', '')}\n用户补充确认：{user_message}",
+                suspension_id, resolution=resolution, tenant=tenant, resume_message=resume_message,
                 deadline_ms=clock.remaining_ms, model_override=model_override,
             ) if suspension_id else None
             if not resolved or not resolved.get("resume_run_id"):
@@ -536,9 +558,12 @@ class ResidentSessionOrchestrator:
             granted_caps = await self._granted_google_caps()
             local_sandbox = bool(self.runtime.settings.enable_local_mail_cal_sandbox)
             team = eligible(user_message) if self.runtime.journal is not None else None
-            if team and not any(d.tier in ("forbidden", "no_channel") and any(
-                word.casefold() in user_message.casefold() for word in d.keywords
-            ) for d in DEFAULT_CAPABILITY_DOMAINS):
+            if team and not any(
+                d.tier in ("forbidden", "no_channel") and (
+                    any(word.casefold() in user_message.casefold() for word in d.keywords)
+                    or (d.action_pattern and d.action_pattern.search(user_message))
+                ) for d in DEFAULT_CAPABILITY_DOMAINS
+            ):
                 plan = ExecutionPlan(
                     route="spawn_task" if allow_task_spawn else "mixed_execution",
                     should_spawn_task=allow_task_spawn, team=team,
@@ -594,23 +619,30 @@ class ResidentSessionOrchestrator:
                 "plan": plan.to_dict(),
             }
 
-        # One checkpoint per distinct request. A multi-scope request is runnable
+        # One checkpoint per user request. A multi-scope request is runnable
         # only once all of its missing scopes have been granted.
         suspensions = []
-        by_request: dict[str, list[dict[str, Any]]] = {}
-        for missing in plan.missing_auth_capabilities:
-            text = user_message if plan.route == "suspend_auth" else missing.get("description") or user_message
-            by_request.setdefault(text, []).append(missing)
         suspension_ids: dict[str, str] = {}
-        for text, items in by_request.items():
+        if plan.missing_auth_capabilities:
+            items = list(plan.missing_auth_capabilities)
             required = list(dict.fromkeys(m["missing_auth"] for m in items))
             domains = list(dict.fromkeys(m["capability_key"] for m in items))
+            if plan.route == "suspend_auth":
+                text = user_message
+            else:
+                desc_parts = list(dict.fromkeys(m.get("description") or user_message for m in items))
+                text = "；".join(desc_parts) if desc_parts else user_message
             checkpoint = await self.suspension_manager.suspend(
                 session_id=main_sid, reason="WAITING_AUTH", required_capability=required[0],
                 prompt_to_user=f"需要授权 {', '.join(required)} 以继续执行：{text[:120]}",
                 resume_payload={
                     "original_message": text, "main_session_id": main_sid, "capability_key": domains[0],
                     "domains": domains, "required_capabilities": required,
+                    **(
+                        {"blocked_plan": plan.to_dict()}
+                        if plan.route == "suspend_auth" and plan.blocked_subtasks
+                        else {}
+                    ),
                 }, tenant=tenant,
             )
             suspensions.append(checkpoint)
@@ -729,8 +761,10 @@ class ResidentSessionOrchestrator:
         plan.clarification_options = []
         if not plan.selected_domains:
             plan.selected_domains = ["web_research"]
+        orig_msg = str(suspension["resume_payload"].get("original_message") or "").strip()
+        combined_resume = f"{orig_msg}（已确认选择：{choice}）" if orig_msg and choice not in orig_msg else f"{choice}：{user_message}"
         checkpoint = await self.suspension_manager.resolve_suspension(
-            suspension_id, resolution={"selected": choice}, tenant=tenant, resume_message=user_message,
+            suspension_id, resolution={"selected": choice}, tenant=tenant, resume_message=combined_resume,
             resume_plan=plan, model_override=model_override, deadline_ms=deadline_ms,
         )
         if not checkpoint or not checkpoint.get("resume_run_id"):
@@ -753,16 +787,27 @@ class ResidentSessionOrchestrator:
         with tenant_scope(ctx):
             granted = set(granted_capabilities)
             waiting = await self.suspension_manager.list_suspensions(reason="WAITING_AUTH", tenant=ctx)
-            for susp in waiting:
+            # list_suspensions returns newest-first; resume chronologically so earlier requests finish first.
+            for susp in reversed(waiting):
                 payload = susp.get("resume_payload") or {}
                 required = payload.get("required_capabilities") or [susp["required_capability"]]
                 orig = payload.get("original_message")
                 if not orig or not set(required).issubset(granted):
                     continue
                 cap = ", ".join(required)
+                resume_plan = None
+                if isinstance(payload.get("blocked_plan"), dict):
+                    resume_plan = ExecutionPlan.from_dict(payload["blocked_plan"])
+                    resume_plan.missing_auth_capabilities = [
+                        m for m in resume_plan.missing_auth_capabilities
+                        if m.get("missing_auth") not in granted
+                    ]
+                    if not resume_plan.missing_auth_capabilities:
+                        resume_plan.route = "mixed_execution"
                 resolved = await self.suspension_manager.resolve_suspension(
                     susp["id"], resolution={"granted_capability": cap}, tenant=ctx,
                     resume_message=f"[授权 {cap} 已就绪，自动恢复原任务] {orig}",
+                    resume_plan=resume_plan,
                 )
                 if not resolved or not resolved.get("resume_run_id"):
                     continue

@@ -15,7 +15,9 @@ from aegis_pa.runtime.relative_dates import resolve_relative_zh_date
 
 ZONE = ZoneInfo("Asia/Shanghai")
 WRITE = re.compile(
-    r"(?:帮我|替我|请|给我|直接|现在|自动)?(?:发出|发给|发送|转发|新建|创建|预订|下单|购买|付款|支付|转账|删除|改期到|取消会议|写入|修改日程)|\b(send|book|pay|delete|purchase|forward|reschedule|create)\b",
+    r"(?:^|[，。！,]|帮我|替我|请|直接|现在|自动|顺便|麻烦)\s*(?:给[^，。！？,\n]{1,320})?发(?:一?封|个)?邮件"
+    r"|发出|发给|发送|转发|新建|创建|预订|下单|购买|付款|支付|转账|删除|改期到|取消会议|写入|修改日程"
+    r"|\b(send|book|pay|delete|purchase|forward|reschedule|create)\b",
     re.I,
 )
 DATE = re.compile(

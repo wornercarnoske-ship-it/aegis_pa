@@ -12,6 +12,7 @@ import httpx
 
 from aegis_pa.harness.safety import scrub_pii_for_memory
 from aegis_pa.runtime.capabilities import CapabilityRegistry
+from aegis_pa.runtime.public_search import approved_terms
 
 RouteKind = Literal[
     "direct_answer",
@@ -44,12 +45,15 @@ _VALID_ROUTES = frozenset(
 )
 
 _AMBIGUOUS_REF_RE = re.compile(
-    r"(那家|这家|那个|这个|他|她|刚才那|前面那|上面那|那封|那趟|那份|几点关门|离地铁多远|多少钱|发给他|发给她)",
+    r"(那家|这家|刚才那|前面那|上面那|那封|那趟|那份|几点关门|离地铁多远|发给他|发给她)",
     re.I,
 )
 _LONG_TASK_CUE_RE = re.compile(
     r"(深度调研|做个行程|完整行程|行程规划|对比.*报告|详细对比|调研.*清单|整理.*分析|帮我找.*并.*对比|出差.*方案)",
     re.I,
+)
+_CROSS_CHECK_RE = re.compile(
+    r"核对|对照|对一遍|对一下|冲突|撞期|重叠|cross[- ]?check|conflict", re.IGNORECASE
 )
 _AMBIGUOUS_CONTACT_RE = re.compile(r"(给|发给|联系|转发给)\s*([\u4e00-\u9fff]{1,3}(?:总|经理|老师|哥|姐))")
 _CLAUSE_SPLIT_RE = re.compile(r"[，,。；;！？!\n]+|(?:\s*(?:顺便|并且|同时|然后|再帮我|再把|并把|以及)\s*)")
@@ -245,6 +249,52 @@ def validate_and_repair_route(
     return parsed, repairs, hard_errors
 
 
+_NEGATED_ACTION_RE = re.compile(
+    r"(?:不要|别|无需|不用|切勿|不打算|不想|do\s+not|don't|never)\s*(?:直接|帮我|替我)?"
+    r"(?:下单|付款|支付|买入|卖出)?(?:或|和|也)?\s*$",
+    re.I,
+)
+_INFO_QUESTION_RE = re.compile(
+    r"(?:什么是|是什么意思|区别|有什么风险|怎么用|如何|原理|教程|文档|怎么排查|支持.{0,8}吗|能不能|可以.{0,6}吗|what\s+is|how\s+to)",
+    re.I,
+)
+_QUOTED_TEXT = r'(?:“[^”]*”|「[^」]*」|"[^"]*")'
+_TEXT_TRANSFORM_RE = re.compile(
+    rf"(?:翻译|改写|润色)(?:一下|这句话|这段话)?\s*[:：]?\s*{_QUOTED_TEXT}"
+    rf"|{_QUOTED_TEXT}\s*(?:翻译|译成|改写|润色)"
+)
+_DEV_FALSE_POSITIVE_RE = re.compile(
+    r"git.{0,12}冲突|合并冲突|\b(?:git\s+checkout|git\s+merge|kubernetes|kubectl|payload|paypal|apple\s+pay|transfer\s+learning|runtime|timeout|voicemail|sendmail)\b",
+    re.I,
+)
+
+
+def _kw_matches(kw: str, low: str) -> bool:
+    kw_low = kw.lower()
+    if kw_low.isascii():
+        return bool(re.search(rf"(?<![a-z0-9_]){re.escape(kw_low)}(?![a-z0-9_])", low))
+    return kw_low in low
+
+
+def _is_negated_or_info_for_boundary(kw: str, clause: str, low: str) -> bool:
+    kw_low = kw.lower()
+    idx = low.find(kw_low)
+    if idx < 0:
+        return False
+    before = low[max(0, idx - 24):idx]
+    after = low[idx + len(kw_low):]
+    # In "打电话问能不能...", the question is for the recipient.
+    if (_INFO_QUESTION_RE.search(clause) and not re.search(r"帮我|替我|直接|立刻|马上", clause)
+            and not re.match(r"\s*(?:问|咨询|确认|核实)", after)):
+        return True
+    return bool(
+        _NEGATED_ACTION_RE.search(before)
+        or re.search(r"(?:有人|对方|同事|朋友)(?:要求|让|叫)我$", before)
+        or (re.search(r"已(?:经)?(?:完成)?$", before)
+            and re.match(r"(?:了|过|成功|的|订单|记录|凭证|[，。！？,;]|$)", after))
+    )
+
+
 class PreflightPlanner:
     """Deterministic + lightweight-model capability boundary planner, validator, and history reviewer."""
 
@@ -295,14 +345,18 @@ class PreflightPlanner:
             async with asyncio.timeout(4.0):
                 try:
                     response = await self.llm_router.stream_chat(**params)
-                except httpx.HTTPStatusError as exc:
-                    # A missing fast deployment may still share a working model gateway.
-                    if (not settings or exc.response.status_code not in (404, 500, 502, 503)
+                except (httpx.HTTPStatusError, RuntimeError) as exc:
+                    cause = exc if isinstance(exc, httpx.HTTPStatusError) else exc.__cause__
+                    status_code = cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
+                    # A missing or failing fast deployment may still share a working model gateway.
+                    if (not settings or status_code not in (404, 500, 502, 503)
                             or settings.model_fast_base_url != settings.model_main_base_url
                             or settings.model_fast_provider != settings.model_main_provider
                             or settings.model_fast_name == settings.model_main_name):
                         raise
-                    response = await self.llm_router.stream_chat(**params, model_override=settings.model_main_name)
+                    response = await self.llm_router.stream_chat(
+                        **{**params, "tier": "main"}, model_override=settings.model_main_name,
+                    )
             parsed, repairs, _, errors = await self.validate_structured_route_with_rejudge(
                 response.content, has_history=bool(window),
             )
@@ -334,21 +388,26 @@ class PreflightPlanner:
         if re.search(r"几点(?:开门|关门|打烊|营业)|营业时间", low):
             hits.append("web_research")
             low = re.sub(r"几点(?:开门|关门|打烊|营业)|营业时间", "", low)
-        if re.search(r"账(?:单)?(?:给|都|也)?(?:结了|结清|付了|付掉)|替我垫付|帮我垫付|代付", clause):
-            hits.append("payment_checkout")
-            forbidden_hits.append("payment_checkout")
+        cleaned_low = _DEV_FALSE_POSITIVE_RE.sub(" ", low)
         for entry in self.capability_registry.compact_directory():
             dkey = entry["key"]
             dom = self.capability_registry.get_domain(dkey)
             if dom is None:
                 if dkey == "dynamic_extensions" and any(
-                    tool.lower() in low for tool in self.capability_registry.assess_domain(dkey)["tools"]
+                    _kw_matches(tool, cleaned_low) for tool in self.capability_registry.assess_domain(dkey)["tools"]
                 ):
                     hits.append(dkey)
                 continue
-            if any(kw.lower() in low for kw in dom.keywords) or any(
-                name in low for name in dom.tool_names
-            ):
+            action = dom.action_pattern.search(cleaned_low) if dom.action_pattern else None
+            matched_kw = action[0] if action else next(
+                (kw for kw in dom.keywords if _kw_matches(kw, cleaned_low)), None
+            )
+            matched_tool = any(_kw_matches(name, cleaned_low) for name in dom.tool_names)
+            if matched_kw or matched_tool:
+                check_intent = entry["tier"] in ("forbidden", "no_channel") or dom.risk_level == "W2"
+                if (check_intent and matched_kw and not matched_tool
+                        and _is_negated_or_info_for_boundary(matched_kw, clause, cleaned_low)):
+                    continue
                 hits.append(dkey)
                 if entry["tier"] == "forbidden":
                     forbidden_hits.append(dkey)
@@ -499,7 +558,10 @@ class PreflightPlanner:
     ) -> ExecutionPlan:
         """Analyze a user request into a deterministic capability-boundary ExecutionPlan."""
         history = recent_history or []
-        clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(user_message) if c.strip()]
+        # Quoted text to translate or rewrite is data. Keep any instructions outside
+        # the quotes visible, including separate requests for a blocked action.
+        intent = _TEXT_TRANSFORM_RE.sub("文本改写", user_message)
+        clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(intent) if c.strip()]
         if not clauses:
             clauses = [user_message.strip()]
 
@@ -513,10 +575,30 @@ class PreflightPlanner:
                     clause_domain_pairs.append((clause, dk))
 
         # Check full text in case a multi-word keyword spanned punctuation
-        for dk in self._match_domains_in_text(user_message):
+        for dk in self._match_domains_in_text(intent):
             if dk not in seen_domains:
                 seen_domains.append(dk)
                 clause_domain_pairs.append((user_message.strip(), dk))
+
+        # A travel term in a private message title does not authorize public lookup.
+        # Use the execution gate's own terms so explicit independent searches survive.
+        excluded: set[str] = set()
+        public_domains = {"web_research", "travel_hotel"}.intersection(seen_domains)
+        if "email_read" in seen_domains and public_domains:
+            public_text = " ".join(approved_terms(intent))
+            excluded = public_domains.difference(self._match_domains_in_text(public_text))
+        # A venue mentioned as the payee or call recipient is not a hotel search.
+        if "travel_hotel" in public_domains and any(
+            domain.tier in ("forbidden", "no_channel")
+            for key in seen_domains if (domain := self.capability_registry.get_domain(key))
+        ) and not any(
+            re.search(r"找|搜|查|比较|对比|比价|推荐|筛选|价格|多少钱|预算|哪家|预订|预定", text)
+            for text, key in clause_domain_pairs if key == "travel_hotel"
+        ):
+            excluded.add("travel_hotel")
+        if excluded:
+            seen_domains = [key for key in seen_domains if key not in excluded]
+            clause_domain_pairs = [(text, key) for text, key in clause_domain_pairs if key not in excluded]
 
         needs_ref_check = bool(
             _AMBIGUOUS_REF_RE.search(user_message) or _AMBIGUOUS_CONTACT_RE.search(user_message)
@@ -532,7 +614,7 @@ class PreflightPlanner:
             )
             semantic = review.get("semantic") or {}
         elif not seen_domains and not re.fullmatch(r"(?:你好|您好|谢谢|好的|再见|hi|hello)[！!。 ]*", user_message, re.I):
-            semantic = await self._semantic_route(user_message, [], session_id=session_id)
+            semantic = await self._semantic_route(intent, history, session_id=session_id)
         if not seen_domains:
             inferred = semantic.get("domains", [])
             if not semantic and re.search(r"带伞|撑伞|雨具|会淋湿", user_message):
@@ -686,11 +768,16 @@ class PreflightPlanner:
                 blocked_subtasks=blocked,
             )
 
-        distinct_exec_domains = len(set(selected_domains))
+        executable_domains = set(selected_domains)
+        distinct_exec_domains = len(executable_domains)
         should_spawn = bool(
             allow_task_spawn
             and (
                 distinct_exec_domains >= 3
+                or (
+                    {"email_read", "calendar_read"} <= executable_domains
+                    and _CROSS_CHECK_RE.search(user_message)
+                )
                 or (distinct_exec_domains >= 2 and bool(_LONG_TASK_CUE_RE.search(user_message)))
                 or (bool(_LONG_TASK_CUE_RE.search(user_message)) and len(user_message) >= 20)
             )

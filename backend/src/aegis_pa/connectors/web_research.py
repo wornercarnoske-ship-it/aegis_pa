@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import socket
 import urllib.parse
 from datetime import datetime, timezone
@@ -9,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded
+from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded, current_deadline
 from bs4 import BeautifulSoup
 
 from aegis_pa.config import Settings
@@ -323,6 +324,17 @@ async def _query_perplexity_agent(
     return answer.strip(), sources[:8]
 
 
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _hop_timeout_can_fallback(exc: DeadlineExceeded) -> bool:
+    """Allow provider fallback on per-hop timeout when overall run still has >2s budget."""
+    if exc.outcome == "caller_exhausted":
+        return False
+    clock = current_deadline.get()
+    return clock is None or clock.remaining_ms > 2000
+
+
 async def run_multi_provider_search(
     *,
     settings: Settings,
@@ -333,7 +345,8 @@ async def run_multi_provider_search(
     time_range: str | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
     """Deterministic fallback chain: Tavily -> Brave -> Google CSE -> DuckDuckGo -> Bing RSS."""
-    domains = TOPIC_DOMAINS.get(topic or "", []) or None
+    # English-only domain allowlists starve Chinese queries; skip domain boost for CJK queries.
+    domains = None if _CJK_RE.search(query) else (TOPIC_DOMAINS.get(topic or "", []) or None)
     async with DeadlineClient(timeout=14.0) as client:
         # 1. Tavily (supports native topic="news" + include_domains domain boost)
         if settings.tavily_api_key:
@@ -360,8 +373,10 @@ async def run_multi_provider_search(
                     )
                 if items:
                     return "tavily", items
-            except DeadlineExceeded:
-                raise
+            except DeadlineExceeded as exc:
+                if not _hop_timeout_can_fallback(exc):
+                    raise
+                logger.warning("Tavily hop timed out (%s), falling back", exc.outcome)
             except Exception as exc:
                 logger.warning("Tavily search failed, falling back: %s", exc)
 
@@ -378,8 +393,10 @@ async def run_multi_provider_search(
                 )
                 if items:
                     return "brave", items
-            except DeadlineExceeded:
-                raise
+            except DeadlineExceeded as exc:
+                if not _hop_timeout_can_fallback(exc):
+                    raise
+                logger.warning("Brave hop timed out (%s), falling back", exc.outcome)
             except Exception as exc:
                 logger.warning("Brave search failed, falling back: %s", exc)
 
@@ -396,8 +413,10 @@ async def run_multi_provider_search(
                 )
                 if items:
                     return "google_cse", items
-            except DeadlineExceeded:
-                raise
+            except DeadlineExceeded as exc:
+                if not _hop_timeout_can_fallback(exc):
+                    raise
+                logger.warning("Google CSE hop timed out (%s), falling back", exc.outcome)
             except Exception as exc:
                 logger.warning("Google CSE search failed, falling back: %s", exc)
 
@@ -406,8 +425,10 @@ async def run_multi_provider_search(
             items = await _search_duckduckgo_html(client, query, limit)
             if items:
                 return "duckduckgo", items
-        except DeadlineExceeded:
-            raise
+        except DeadlineExceeded as exc:
+            if not _hop_timeout_can_fallback(exc):
+                raise
+            logger.warning("DDG hop timed out (%s), falling back", exc.outcome)
         except Exception as exc:
             logger.warning("DDG fallback failed: %s", exc)
 
@@ -415,8 +436,10 @@ async def run_multi_provider_search(
             items = await _search_bing_rss(client, query, limit)
             if items:
                 return "bing_rss", items
-        except DeadlineExceeded:
-            raise
+        except DeadlineExceeded as exc:
+            if not _hop_timeout_can_fallback(exc):
+                raise
+            logger.warning("Bing RSS hop timed out (%s)", exc.outcome)
         except Exception as exc:
             logger.warning("Bing RSS fallback failed: %s", exc)
 
@@ -564,8 +587,12 @@ def register_web_research_tools(
                 await redis_cp.set_cooldown(cooldown_key, 30.0)
             logger.warning("Perplexity HTTP %s; falling back to native search", exc.response.status_code)
             return await web_search({"query": query, "max_results": 5})
-        except DeadlineExceeded:
-            raise
+        except DeadlineExceeded as exc:
+            if not _hop_timeout_can_fallback(exc):
+                raise
+            await redis_cp.set_cooldown(cooldown_key, 20.0)
+            logger.warning("Perplexity hop timed out (%s); falling back to native search", exc.outcome)
+            return await web_search({"query": query, "max_results": 5})
         except Exception as exc:
             await redis_cp.set_cooldown(cooldown_key, 20.0)
             logger.warning("Perplexity failed (%s); falling back to native search", exc)
@@ -603,8 +630,35 @@ def register_web_research_tools(
                 ok=False,
             )
 
-        async with DeadlineClient(timeout=12.0, follow_redirects=True, max_redirects=4) as client:
-            resp = await client.get(url, headers={"User-Agent": _UA})
+        async with DeadlineClient(timeout=12.0, follow_redirects=False) as client:
+            current_url = url
+            resp: httpx.Response | None = None
+            for _hop in range(5):
+                resp = await client.get(current_url, headers={"User-Agent": _UA})
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = (resp.headers.get("location") or "").strip()
+                    if not location:
+                        break
+                    next_url = urllib.parse.urljoin(current_url, location)
+                    safe_hop, reason_hop = _is_safe_public_url(next_url)
+                    if not safe_hop:
+                        return ToolOutcome(
+                            content=f"重定向目标被 SSRF 防护拦截：{reason_hop}",
+                            details={"card_type": "web_page", "url": next_url, "blocked": True, "reason": reason_hop},
+                            provenance="harness_policy",
+                            ok=False,
+                        )
+                    current_url = next_url
+                    continue
+                break
+            assert resp is not None
+            if resp.status_code in (301, 302, 303, 307, 308):
+                return ToolOutcome(
+                    content="网页重定向次数过多，已停止读取。",
+                    details={"card_type": "web_page", "url": current_url},
+                    provenance="public_web",
+                    ok=False,
+                )
             resp.raise_for_status()
             final_url = str(resp.url)
             safe_final, reason_final = _is_safe_public_url(final_url)

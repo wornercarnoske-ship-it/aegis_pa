@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   CalendarPlus,
@@ -24,23 +24,74 @@ interface ApprovalCardProps {
 export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [draftArgs, setDraftArgs] = useState<Record<string, unknown>>({ ...action.args });
+  const [draftJson, setDraftJson] = useState(() => JSON.stringify(action.args, null, 2));
   const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    setDraftArgs({ ...action.args });
+    setDraftJson(JSON.stringify(action.args, null, 2));
+    setDirty(false);
+    setEditing(false);
+  }, [action.action_id, action.updated_at]);
 
   const preview = action.preview ?? {};
   const isEmail = action.tool_name === "email_send";
   const isCal = action.tool_name === "calendar_create_event";
+  const isGeneric = !isEmail && !isCal;
   const isPending = action.status === "PENDING_APPROVAL";
   const strangerRecipient = Boolean(preview.stranger_recipient);
   const hasConflict = Boolean(preview.has_conflict);
   const conflicts = (preview.conflicts as Array<Record<string, unknown>>) || [];
+  const dlpWarnings = Array.isArray(preview.dlp_warnings)
+    ? (preview.dlp_warnings as Array<string | { message?: string }>)
+    : [];
+  const displayArgs = dirty ? draftArgs : action.args;
+  const resultText =
+    action.result && typeof action.result.content === "string"
+      ? action.result.content
+      : action.result && typeof action.result.error === "string"
+      ? action.result.error
+      : "";
+
+  const updateDraft = (patch: Record<string, unknown>) => {
+    setDraftArgs((prev) => ({ ...prev, ...patch }));
+    setDirty(true);
+    setErrorMsg("");
+  };
+
+  const resetDraft = () => {
+    setDraftArgs({ ...action.args });
+    setDraftJson(JSON.stringify(action.args, null, 2));
+    setDirty(false);
+    setEditing(false);
+    setErrorMsg("");
+  };
 
   const handleAction = async (decision: "approve" | "reject") => {
     setBusy(true);
     setErrorMsg("");
     try {
-      await onDecide(action.action_id, decision, editing ? draftArgs : undefined);
+      let argsToSubmit: Record<string, unknown> | undefined = dirty ? draftArgs : undefined;
+      if (isGeneric && (editing || dirty)) {
+        try {
+          const parsed = JSON.parse(draftJson);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            setErrorMsg("参数 JSON 必须是对象格式");
+            setBusy(false);
+            return;
+          }
+          argsToSubmit = parsed as Record<string, unknown>;
+        } catch {
+          setErrorMsg("参数 JSON 格式错误，请修正后再提交");
+          setBusy(false);
+          return;
+        }
+      }
+      await onDecide(action.action_id, decision, decision === "approve" ? argsToSubmit : undefined);
       setEditing(false);
+      setDirty(false);
     } catch (err) {
       setErrorMsg((err as Error).message || "提交失败");
     } finally {
@@ -121,6 +172,8 @@ export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
                 ? "text-emerald-700"
                 : action.status === "REJECTED" || action.status === "FAILED"
                 ? "text-red-700"
+                : action.status === "FAILED_NEEDS_REVIEW" || action.status === "RECOVERABLE_FAILED"
+                ? "text-amber-700"
                 : action.status === "UNDONE"
                 ? "text-[var(--text-muted)]"
                 : "text-[var(--accent)]"
@@ -131,23 +184,47 @@ export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
         </div>
       </div>
 
+      {dlpWarnings.length > 0 && (
+        <div
+          role="alert"
+          className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <div className="space-y-0.5">
+            <div className="font-semibold">敏感信息外发提醒 (DLP)</div>
+            {dlpWarnings.map((w, idx) => (
+              <div key={idx}>{typeof w === "string" ? w : w.message || JSON.stringify(w)}</div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Body preview or editable fields */}
       <div className="mt-3 space-y-2.5 text-[13px]">
+        {dirty && !editing && isPending && (
+          <div className="flex items-center justify-between rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs text-blue-900">
+            <span>已保留你修改的参数，点击“批准并幂等执行”将按新参数提交。</span>
+            <button type="button" onClick={resetDraft} className="font-medium underline">
+              放弃修改
+            </button>
+          </div>
+        )}
+
         {isEmail && !editing && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-14 shrink-0 text-xs text-[var(--text-muted)]">收件人</span>
-              <span className="font-mono text-[var(--text-primary)]">{String(action.args.to ?? "")}</span>
+              <span className="font-mono text-[var(--text-primary)]">{String(displayArgs.to ?? "")}</span>
               {strangerRecipient && (
                 <span className="text-xs font-semibold text-red-700">外部陌生收件人</span>
               )}
             </div>
             <div className="flex items-start gap-2">
               <span className="w-14 shrink-0 text-xs text-[var(--text-muted)]">主题</span>
-              <span className="font-medium text-[var(--text-primary)]">{String(action.args.subject ?? "")}</span>
+              <span className="font-medium text-[var(--text-primary)]">{String(displayArgs.subject ?? "")}</span>
             </div>
             <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 whitespace-pre-wrap text-[13px] text-[var(--text-primary)]">
-              {String(action.args.body ?? "")}
+              {String(displayArgs.body ?? "")}
             </div>
             <p className="text-xs text-amber-800">提示：邮件一旦正式发送无法撤回。</p>
           </div>
@@ -160,7 +237,7 @@ export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
               <input
                 type="email"
                 value={String(draftArgs.to ?? "")}
-                onChange={(e) => setDraftArgs({ ...draftArgs, to: e.target.value })}
+                onChange={(e) => updateDraft({ to: e.target.value })}
                 className="mt-1 w-full rounded-md border border-[var(--border-strong)] px-2.5 py-1.5 text-[13px]"
               />
             </div>
@@ -169,7 +246,7 @@ export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
               <input
                 type="text"
                 value={String(draftArgs.subject ?? "")}
-                onChange={(e) => setDraftArgs({ ...draftArgs, subject: e.target.value })}
+                onChange={(e) => updateDraft({ subject: e.target.value })}
                 className="mt-1 w-full rounded-md border border-[var(--border-strong)] px-2.5 py-1.5 text-[13px]"
               />
             </div>
@@ -178,7 +255,7 @@ export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
               <textarea
                 rows={5}
                 value={String(draftArgs.body ?? "")}
-                onChange={(e) => setDraftArgs({ ...draftArgs, body: e.target.value })}
+                onChange={(e) => updateDraft({ body: e.target.value })}
                 className="mt-1 w-full rounded-md border border-[var(--border-strong)] px-2.5 py-1.5 text-[13px]"
               />
             </div>
@@ -189,22 +266,33 @@ export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
           <div className="space-y-2">
             <dl className="grid grid-cols-[64px_1fr] gap-y-1.5 text-[13px]">
               <dt className="text-xs text-[var(--text-muted)]">日程标题</dt>
-              <dd className="font-medium text-[var(--text-primary)]">{String(action.args.summary ?? "")}</dd>
+              <dd className="font-medium text-[var(--text-primary)]">{String(displayArgs.summary ?? "")}</dd>
               <dt className="text-xs text-[var(--text-muted)]">起止时间</dt>
               <dd className="tabular-nums font-mono text-xs text-[var(--text-primary)]">
-                {String(preview.start_time ?? action.args.start_time ?? "")} 至{" "}
-                {String(preview.end_time ?? action.args.end_time ?? "")}
+                {String(dirty ? draftArgs.start_time ?? "" : preview.start_time ?? action.args.start_time ?? "")} 至{" "}
+                {String(dirty ? draftArgs.end_time ?? "" : preview.end_time ?? action.args.end_time ?? "")}
               </dd>
-              {Boolean(action.args.location) && (
+              {Boolean(displayArgs.location) && (
                 <>
                   <dt className="text-xs text-[var(--text-muted)]">地点</dt>
-                  <dd className="text-[var(--text-secondary)]">{String(action.args.location)}</dd>
+                  <dd className="text-[var(--text-secondary)]">{String(displayArgs.location)}</dd>
                 </>
               )}
-              {Boolean(action.args.description) && (
+              {Array.isArray(displayArgs.attendees) && displayArgs.attendees.length > 0 && (
+                <>
+                  <dt className="text-xs text-[var(--text-muted)]">参与人</dt>
+                  <dd className="font-mono text-xs text-[var(--text-secondary)]">
+                    {(displayArgs.attendees as unknown[]).map(String).join(", ")}
+                    {displayArgs.send_updates && String(displayArgs.send_updates) !== "none"
+                      ? `（通知：${String(displayArgs.send_updates)}）`
+                      : "（不发邀请邮件）"}
+                  </dd>
+                </>
+              )}
+              {Boolean(displayArgs.description) && (
                 <>
                   <dt className="text-xs text-[var(--text-muted)]">备注</dt>
-                  <dd className="text-[var(--text-secondary)]">{String(action.args.description)}</dd>
+                  <dd className="text-[var(--text-secondary)]">{String(displayArgs.description)}</dd>
                 </>
               )}
             </dl>
@@ -239,7 +327,7 @@ export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
               <input
                 type="text"
                 value={String(draftArgs.summary ?? "")}
-                onChange={(e) => setDraftArgs({ ...draftArgs, summary: e.target.value })}
+                onChange={(e) => updateDraft({ summary: e.target.value })}
                 className="mt-1 w-full rounded-md border border-[var(--border-strong)] px-2.5 py-1.5 text-[13px]"
               />
             </div>
@@ -249,7 +337,7 @@ export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
                 <input
                   type="text"
                   value={String(draftArgs.start_time ?? "")}
-                  onChange={(e) => setDraftArgs({ ...draftArgs, start_time: e.target.value })}
+                  onChange={(e) => updateDraft({ start_time: e.target.value })}
                   className="mt-1 w-full rounded-md border border-[var(--border-strong)] px-2 py-1.5 font-mono text-xs"
                 />
               </div>
@@ -258,7 +346,7 @@ export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
                 <input
                   type="text"
                   value={String(draftArgs.end_time ?? "")}
-                  onChange={(e) => setDraftArgs({ ...draftArgs, end_time: e.target.value })}
+                  onChange={(e) => updateDraft({ end_time: e.target.value })}
                   className="mt-1 w-full rounded-md border border-[var(--border-strong)] px-2 py-1.5 font-mono text-xs"
                 />
               </div>
@@ -268,10 +356,55 @@ export function ApprovalCard({ action, onDecide, onUndo }: ApprovalCardProps) {
               <input
                 type="text"
                 value={String(draftArgs.location ?? "")}
-                onChange={(e) => setDraftArgs({ ...draftArgs, location: e.target.value })}
+                onChange={(e) => updateDraft({ location: e.target.value })}
                 className="mt-1 w-full rounded-md border border-[var(--border-strong)] px-2.5 py-1.5 text-[13px]"
               />
             </div>
+            <div>
+              <label className="block text-xs text-[var(--text-muted)]">参与人（逗号分隔邮箱）</label>
+              <input
+                type="text"
+                value={Array.isArray(draftArgs.attendees) ? (draftArgs.attendees as unknown[]).map(String).join(", ") : ""}
+                onChange={(e) =>
+                  updateDraft({
+                    attendees: e.target.value
+                      .split(/[,，]/)
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
+                }
+                className="mt-1 w-full rounded-md border border-[var(--border-strong)] px-2.5 py-1.5 font-mono text-xs"
+              />
+            </div>
+          </div>
+        )}
+
+        {isGeneric && !editing && (
+          <pre className="max-h-56 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-mono text-xs whitespace-pre-wrap text-[var(--text-primary)]">
+            {dirty ? draftJson : JSON.stringify(action.args, null, 2)}
+          </pre>
+        )}
+
+        {isGeneric && editing && (
+          <div>
+            <label className="block text-xs text-[var(--text-muted)]">工具参数 (JSON)</label>
+            <textarea
+              rows={6}
+              value={draftJson}
+              onChange={(e) => {
+                setDraftJson(e.target.value);
+                setDirty(true);
+                setErrorMsg("");
+              }}
+              className="mt-1 w-full rounded-md border border-[var(--border-strong)] px-2.5 py-1.5 font-mono text-xs"
+            />
+          </div>
+        )}
+
+        {!isPending && resultText && (
+          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs whitespace-pre-wrap text-[var(--text-secondary)]">
+            <span className="font-medium text-[var(--text-primary)]">执行回执：</span>
+            {resultText}
           </div>
         )}
 

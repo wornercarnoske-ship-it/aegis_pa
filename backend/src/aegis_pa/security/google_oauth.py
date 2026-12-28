@@ -99,7 +99,7 @@ def required_capability(method: str, url: str) -> str:
         base = "/calendar/v3/"
         if method == "GET" and (
             path in {base + "users/me/calendarList", base + "calendars/primary"}
-            or re.fullmatch(base + r"calendars/[^/?#]+/events(?:/[a-zA-Z0-9_-]+)?", path)
+            or re.fullmatch(base + r"calendars/[^/?]+/events(?:/[a-zA-Z0-9_-]+)?", path)
         ):
             return "calendar_read"
         if (method == "POST" and path == base + "calendars/primary/events") or (
@@ -259,9 +259,11 @@ class GoogleOAuthManager:
         if preset not in SCOPE_PRESETS:
             raise ValueError("不支持的 Google 权限组合")
         scopes = list(SCOPE_PRESETS[preset])
+        upgrading_scopes = False
         if incremental:
             previous = await self.get_status()
             if previous.connected:
+                upgrading_scopes = bool(set(scopes) - set(previous.granted_scopes))
                 scopes.extend(scope for scope in previous.granted_scopes if scope not in scopes)
         for sc in scopes:
             if sc in FORBIDDEN_SCOPES:
@@ -279,8 +281,8 @@ class GoogleOAuthManager:
             "code_challenge": challenge,
             "code_challenge_method": "S256",
         }
-        # First connection forces consent screen so Google issues a refresh_token
-        if not incremental:
+        # First connection or scope upgrade forces consent screen so Google issues a refresh_token.
+        if not incremental or upgrading_scopes:
             params["prompt"] = "consent"
 
         auth_url = f"{GOOGLE_AUTH_URL}?{urllib.parse.urlencode(params)}"

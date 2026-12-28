@@ -480,6 +480,7 @@ class SubAgentDispatcher:
             findings = "；".join(progress["completed_findings"][:4])
             return "PARTIAL", (findings + "\n待核实：" + reason).strip()
 
+        raw_evidence: list[str] = []
         prefetched = "\n".join(progress["completed_findings"])[:3500]
         if tool_name and not prefetched:
             ok, content, details, is_blocked = await self._execute_r0_tool(
@@ -488,6 +489,8 @@ class SubAgentDispatcher:
             if is_blocked:
                 raise PermissionError(content)
             _evidence(progress, tool_name, ok, content)
+            if ok and content:
+                raw_evidence.append(content[:3500])
             prefetched = content if ok else ""
             tools_called.append(tool_name)
             artifacts.append({"tool": tool_name, "ok": ok, "details": details})
@@ -553,7 +556,7 @@ class SubAgentDispatcher:
 
             if not resp.tool_calls:
                 final_text = resp.content.strip()
-                evidence = "\n".join(progress["completed_findings"] + [
+                evidence = "\n".join(raw_evidence + progress["completed_findings"] + [
                     item for dep in (dependencies or {}).values() for item in dep["completed_findings"]
                 ])
                 issue = validate_report(final_text, schema, progress, evidence)
@@ -615,6 +618,8 @@ class SubAgentDispatcher:
                     tools_called.append(tc_item.name)
                 if not blk_i:
                     _evidence(progress, tc_item.name, ok_i, txt_i)
+                    if ok_i and txt_i:
+                        raw_evidence.append(txt_i[:3500])
                 artifacts.append({"step": step, "tool": tc_item.name, "ok": ok_i, "blocked": blk_i})
                 worker_msgs.append({"role": "tool", "tool_call_id": tc_item.id, "content": txt_i})
             await checkpoint()

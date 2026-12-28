@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -44,9 +45,14 @@ class TurnState:
     errors: int = 0
     truncations: int = 0
     grounding_retries: int = 0
+    evidence_retries: int = 0
+    empty_searches: int = 0
+    empty_hotel_search: bool = False
+    blocked_counts: dict[str, int] = field(default_factory=dict)
     successful: set[str] = field(default_factory=set)
     lookup_retry: str | None = None
     snippets: list[str] = field(default_factory=list)
+    failed_notes: list[str] = field(default_factory=list)
     read_facts: list[ReadFact] = field(default_factory=list)
     confirmed_actions: list[str] = field(default_factory=list)
     limited: bool = field(init=False)
@@ -57,6 +63,8 @@ class TurnState:
     request_id: str = ""
     approval_replanned: bool = False
     skill_loads: int = 0
+    turn_tainted: bool = False
+    resolved_entity: str | None = None
     directory: str = ""
     skills: str = ""
     deferred: set[str] = field(default_factory=set)
@@ -65,7 +73,25 @@ class TurnState:
 
     def __post_init__(self):
         self.limited = limited_request(self.prompt or "")
-        self.public = PublicScope(approved_terms(self.prompt or ""))
+        terms = approved_terms(self.prompt or "")
+        if self.resolved_entity and self.resolved_entity.strip():
+            from aegis_pa.runtime.public_search import public_text
+
+            if public_text(self.resolved_entity.strip()) and self.resolved_entity.strip() not in terms:
+                terms.append(self.resolved_entity.strip())
+        self.public = PublicScope(terms)
+
+    @property
+    def chat_only_draft(self) -> bool:
+        prompt = self.prompt or ""
+        if re.search(r"(?:不要|别|无需|不用)(?:保存|存|写入).{0,6}草稿", prompt):
+            return True
+        if re.search(r"(?:保存|存入|存到|放到|写入).{0,8}草稿", prompt):
+            return False
+        return bool(re.search(
+            r"(?:在这里|在这儿|在(?:当前)?(?:聊天|对话)(?:框|里|中)?).{0,12}(?:拟|写|起草|给我看|展示|草稿)"
+            r"|只(?:给我看|显示|展示)(?:一下)?(?:内容|正文|文案|草稿)", prompt
+        ))
 
     @property
     def offered(self) -> set[str]:

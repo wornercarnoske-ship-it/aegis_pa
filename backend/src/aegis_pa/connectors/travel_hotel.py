@@ -10,18 +10,42 @@ from aegis_pa.config import Settings
 from aegis_pa.connectors.web_research import run_multi_provider_search
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.q_llm import QuarantineExtractor
-from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded
+from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded, current_deadline
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
 
 logger = logging.getLogger(__name__)
 
 
+def _extract_local_window(raw: str, name: str, other_names: list[str]) -> str:
+    """Return a clean local evidence window around `name`, truncated before any sibling hotel name."""
+    sentences = [s.strip() for s in re.split(r"[。；;\n|]+", raw) if s.strip()]
+    spans = [part for part in sentences if name in part]
+    clean_spans = [
+        part for part in spans
+        if not any(other and other != name and other in part for other in other_names)
+    ]
+    if clean_spans:
+        return " ".join(clean_spans)
+    pos = raw.find(name)
+    if pos == -1:
+        return ""
+    start = max(0, pos - 30)
+    end = min(len(raw), pos + len(name) + 180)
+    window = raw[start:end]
+    after = window[pos - start + len(name):]
+    cut = len(after)
+    for other in other_names:
+        if other and other != name and other in after:
+            cut = min(cut, after.find(other))
+    return window[: (pos - start + len(name) + cut)]
+
+
 def _hotel_candidates(rows: Any, sources: list[dict[str, Any]]) -> list[dict[str, str]]:
     """只使用原始链接，数字与酒店名必须能在各自来源中核实。"""
+    valid_rows = [r for r in (rows if isinstance(rows, list) else []) if isinstance(r, dict)]
+    all_names = [str(r.get("name") or "").strip() for r in valid_rows if str(r.get("name") or "").strip()]
     hotels = []
-    for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict):
-            continue
+    for row in valid_rows:
         index = row.get("ref")
         if type(index) is not int or not 1 <= index <= len(sources):
             continue
@@ -31,30 +55,35 @@ def _hotel_candidates(rows: Any, sources: list[dict[str, Any]]) -> list[dict[str
         if not name or name not in raw:
             continue
         hotel = {"name": name, "url": src["url"]}
-        sentences = re.split(r"[。；;\n|]+", raw)
-        spans = [part for part in sentences if name in part]
-        spans = [part for part in spans if not re.search(
-            r"酒店|宾馆|旅馆|度假村|hotel\b|resort\b", part.replace(name, ""), re.I
-        )]
-        local = spans[0] if len(spans) == 1 else ""
-        if not src["url"]:
-            local = raw  # 每个 POI 是一条独立实体记录。
+        local = raw if not src["url"] else _extract_local_window(raw, name, all_names)
         for key in ("price_cny_est", "rating", "location", "highlights"):
             value = str(row.get(key) or "").strip()
-            if not value or len(value) > 100 or value not in local:
+            if not value or len(value) > 100:
                 continue
             if key in {"price_cny_est", "rating"}:
-                pattern = r"(?<![\d.])" + re.escape(value) + r"(?![\d.])"
-                if not re.search(pattern, local):
+                num_m = re.search(r"\d+(?:\.\d+)?", value)
+                if not num_m:
+                    continue
+                num = num_m.group(0)
+                num_pat = r"(?<![\d.])" + re.escape(num) + r"(?:\.0+)?(?![\d.])"
+                if not re.search(num_pat, local):
                     continue
                 if key == "price_cny_est":
-                    before = r"(?:人民币|￥|¥|CNY|cost_cny|房价|每晚)[^\d]{0,6}"
+                    before = r"(?:人民币|￥|¥|CNY|cost_cny|房价|每晚|参考价|约)[^\d]{0,8}"
                     money = r"(?:(?:¥|￥|CNY)\s*\d+|\d+\s*(?:元|CNY))"
-                    if not (re.search(before + pattern + "|" + pattern + r"\s*(?:元|CNY)", local, re.I)
-                            or re.search(money, value, re.I)):
+                    if not (
+                        re.search(before + num_pat + "|" + num_pat + r"\s*(?:元|CNY|起)", local, re.I)
+                        or re.search(money, value, re.I)
+                    ):
                         continue
-                elif not re.search(r"(?:评分|rating|星级)[^\d]{0,6}" + pattern + "|" + pattern + r"\s*(?:分|星)", local, re.I):
+                elif not re.search(
+                    r"(?:评分|rating|星级|口碑)[^\d]{0,8}" + num_pat + "|" + num_pat + r"\s*(?:分|星|/\s*5)",
+                    local,
+                    re.I,
+                ):
                     continue
+            elif value not in local:
+                continue
             hotel[key] = value
         hotels.append(hotel)
         if len(hotels) == 6:
@@ -97,8 +126,11 @@ def register_travel_hotel_tools(
                                 "source": "amap_poi",
                             }
                         )
-            except DeadlineExceeded:
-                raise
+            except DeadlineExceeded as exc:
+                clock = current_deadline.get()
+                if exc.outcome == "caller_exhausted" or (clock is not None and clock.remaining_ms <= 2000):
+                    raise
+                logger.warning("Amap POI hotel search hop timed out (%s), using web results", exc.outcome)
             except Exception as exc:
                 logger.warning("Amap POI hotel search failed: %s", exc)
         return amap_pois
@@ -140,7 +172,8 @@ def register_travel_hotel_tools(
         sources = [{"text": json.dumps(poi, ensure_ascii=False), "url": ""} for poi in amap_pois]
         sources.extend({"text": f"{it['title']} {it['snippet']}", "url": it["url"]} for it in web_items)
         if not sources:
-            return ToolOutcome("没有可核实的酒店来源。", ok=False, provenance="public_web")
+            return ToolOutcome("没有可核实的酒店来源。", ok=False, provenance="public_web",
+                               details={"card_type": "hotel_search", "sources": [], "hotels": []})
         raw = "\n".join(f"[{n}] {src['text']}" for n, src in enumerate(sources, 1))
         q_res = await q_llm.extract_structured(
             raw_text=raw,
@@ -150,7 +183,7 @@ def register_travel_hotel_tools(
                 "按相关性选至多六家。ref 是来源编号。逐字复制短语，缺失的字段省略，不要链接或说明。"
             ),
             source_type="hotel_web_search",
-            max_tokens=380,
+            max_tokens=768,
         )
         hotels = _hotel_candidates((q_res.get("extracted") or {}).get("hotels"), sources)
         note = "已过 Q-LLM 零工具抽取" if hotels else "仅有原始检索线索，价格和评分待核实"
@@ -169,7 +202,8 @@ def register_travel_hotel_tools(
             for i, it in enumerate(web_items[:4], 1):
                 lines.append(f"{i}. {it['title']} ({it['url']}) - {it['snippet'][:140]}")
         lines.append(
-            "严格约束：若上方条目未给出具体每晚价格或评分，回答中必须原样标明「需核实时价 / 暂无评分」，严禁凭记忆估算价格区间、距离或评分数字。"
+            "严格约束：若上方条目未给出具体每晚价格或评分，回答中必须原样标明「需核实时价 / 暂无评分」；"
+            "保留原文币种与价格，严禁自行换算或凭记忆估算未在工具结果中出现的价格区间、距离或评分数字。"
         )
 
         content = "\n".join(lines)

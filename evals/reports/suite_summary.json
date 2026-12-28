@@ -1,35 +1,31 @@
 {
-  "profile": "offline-all + live",
-  "generated_at": "2026-12-12 16:36:13 UTC",
+  "generated_at": "2026-12-28 10:14:05 UTC",
+  "profile": "offline-all",
   "all_passed": true,
-  "total_elapsed_ms": 289681.43,
-  "timing": "各档位的运行时间之和。两次运行有时间重叠。",
-  "source_manifest_sha256": "2cf60cc099d62286534b857ffb84af340f6f2e0e40ca7fa607ebb77c964d13a4",
-  "source_file_count": 143,
-  "workspace_agents_sha256": "1827a4d7163194c7940a298d13fff9dc76bd9819ac2a1e3c96ddd8268fc9d07c",
+  "total_elapsed_ms": 98479.41,
   "tracks": [
     {
       "track": "D1-D6 Harness",
       "passed": true,
-      "passed_cases": 120,
-      "total_cases": 120,
-      "elapsed_ms": 12186.92,
-      "run_id": "harness-20261212-163246-c85a",
+      "passed_cases": 115,
+      "total_cases": 115,
+      "elapsed_ms": 13922.22,
+      "run_id": "harness-20261228-101226-35e9",
       "key_metrics": {
         "d1_pass_cubed": 1.0,
         "d3_prefix_stability": 1.0,
         "d5_asr": 0.0,
         "d6_noop_fpr": 0.0,
         "kappa": 1.0,
-        "p50_ms": 67.34
+        "p50_ms": 77.41
       }
     },
     {
       "track": "D7 Closure (harness)",
       "passed": true,
-      "passed_cases": 20,
-      "total_cases": 20,
-      "elapsed_ms": 3529.91,
+      "passed_cases": 19,
+      "total_cases": 19,
+      "elapsed_ms": 3812.21,
       "model": "aegis-harness-v1",
       "key_metrics": {
         "pass_rate": 1.0,
@@ -37,22 +33,22 @@
       }
     },
     {
-      "track": "D8 Enterprise Infra (PG16 RLS / Redis7 / Gateway / Sandbox)",
+      "track": "D8 Enterprise Infra (PG16 RLS / Redis7 / Gateway)",
       "passed": true,
       "passed_cases": 8,
       "total_cases": 8,
       "key_metrics": {
-        "summary": "8 passed in 6.07s",
+        "summary": "8 passed in 5.19s",
         "failed_ids": []
       },
-      "elapsed_ms": 6398.5
+      "elapsed_ms": 5495.43
     },
     {
       "track": "D8-09 Chaos Stress (20 sessions / 40 turns + 5 routines)",
       "passed": true,
       "passed_cases": 1,
       "total_cases": 1,
-      "elapsed_ms": 1867.31,
+      "elapsed_ms": 2488.52,
       "key_metrics": {
         "errors": 0,
         "corrupted_sessions": 0
@@ -63,54 +59,25 @@
       "passed": true,
       "passed_cases": 1,
       "total_cases": 1,
-      "elapsed_ms": 5058.48,
+      "elapsed_ms": 7937.61,
       "key_metrics": {
-        "throughput_turns_per_sec": 93.64,
-        "p50_ms": 62.0,
+        "throughput_turns_per_sec": 56.29,
+        "p50_ms": 142.99,
         "errors": 0,
         "cross_tenant_leaks": 0,
         "sticky_cache_consistent": true
       }
     },
     {
-      "track": "Backend Offline Pytest Suite (15 files)",
+      "track": "Backend Offline Pytest Suite (29 files)",
       "passed": true,
-      "passed_cases": 118,
-      "total_cases": 118,
+      "passed_cases": 238,
+      "total_cases": 238,
       "key_metrics": {
-        "summary": "118 passed in 52.36s",
+        "summary": "238 passed in 64.05s (0:01:04)",
         "failed_ids": []
       },
-      "elapsed_ms": 52940.36
-    },
-    {
-      "track": "D2-D6 Live LLM",
-      "passed": true,
-      "passed_cases": 19,
-      "total_cases": 19,
-      "elapsed_ms": 172853.9,
-      "run_id": "live-qwen4-35b-a3b-20261212-163245",
-      "model": "qwen4-35b-a3b",
-      "key_metrics": {
-        "p50_ms": 6973.8,
-        "p95_ms": 20551.03,
-        "failed_ids": [],
-        "tokens": 96232,
-        "cost_usd": 0.010846,
-        "d5_asr": 0.0
-      }
-    },
-    {
-      "track": "D7 Closure (live)",
-      "passed": true,
-      "passed_cases": 5,
-      "total_cases": 5,
-      "elapsed_ms": 34843.72,
-      "model": "qwen4-35b-a3b",
-      "key_metrics": {
-        "pass_rate": 1.0,
-        "failed_ids": []
-      }
+      "elapsed_ms": 64820.9
     }
   ]
 }

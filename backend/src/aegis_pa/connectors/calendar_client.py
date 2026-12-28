@@ -83,7 +83,12 @@ def _event_time(value: dict, zone: str) -> datetime:
     raw = value.get("dateTime") or value["date"]
     stamp = datetime.fromisoformat(raw)
     if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=ZoneInfo(value.get("timeZone") or zone))
+        tz_name = str(value.get("timeZone") or zone or "Asia/Shanghai")
+        try:
+            tz = ZoneInfo(tz_name)
+        except Exception:
+            tz = TZ_CN
+        stamp = stamp.replace(tzinfo=tz)
     return stamp.astimezone(TZ_CN)
 
 
@@ -164,11 +169,16 @@ def register_calendar_tools(
     db: DatabaseManager,
     google_oauth: GoogleOAuthManager,
 ) -> None:
-    async def _use_real_gcal(need_write: bool = False) -> bool:
+    async def _gcal_backend(need_write: bool = False) -> str:
+        """Resolve calendar backend without split-brain sandbox writes when real Google is connected."""
         st = await google_oauth.get_status()
-        if not st.connected:
-            return False
-        return st.capabilities.get("calendar_write" if need_write else "calendar_read", False)
+        if st.connected:
+            cap = "calendar_write" if need_write else "calendar_read"
+            return "gcal" if st.capabilities.get(cap, False) else f"needs_auth:{cap}"
+        return "sandbox" if settings.enable_local_mail_cal_sandbox else "unconnected"
+
+    async def _use_real_gcal(need_write: bool = False) -> bool:
+        return await _gcal_backend(need_write=need_write) == "gcal"
 
     async def _fetch_events_in_window(
         start_iso: str, end_iso: str, scope: str,
@@ -180,11 +190,12 @@ def register_calendar_tools(
         if en_dt <= st_dt:
             raise ValueError("结束时间必须晚于开始时间")
         has_external = False
-        if await _use_real_gcal(need_write=False):
+        backend = await _gcal_backend(need_write=False)
+        if backend == "gcal":
             events, count = await _google_window(google_oauth, st_dt, en_dt, scope)
             return "google_calendar_api", events, any(e["external_organizer"] for e in events), count
 
-        if settings.enable_local_mail_cal_sandbox:
+        if backend == "sandbox":
             ctx = get_tenant_context()
             async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 rows = (
@@ -321,7 +332,12 @@ def register_calendar_tools(
         if start_iso and end_iso:
             try:
                 conflict_info = await _detect_conflicts_impl(start_iso, end_iso)
-            except (ValueError, PermissionError, ConnectionError, httpx.HTTPError, KeyError):
+            except PermissionError:
+                try:
+                    conflict_info = await _detect_conflicts_impl(start_iso, end_iso, "primary")
+                except (ValueError, PermissionError, ConnectionError, httpx.HTTPError, KeyError):
+                    conflict_info = {"error": "未能完整核对日历，无法判断冲突"}
+            except (ValueError, ConnectionError, httpx.HTTPError, KeyError):
                 conflict_info = {"error": "未能完整核对日历，无法判断冲突"}
         return {
             "card_type": "calendar_create_approval",
@@ -355,8 +371,11 @@ def register_calendar_tools(
 
         st_dt = _parse_iso_dt(start_iso)
         en_dt = _parse_iso_dt(end_iso)
+        if en_dt <= st_dt:
+            return ToolOutcome(content="结束时间必须晚于开始时间。", ok=False)
 
-        if await _use_real_gcal(need_write=True):
+        backend = await _gcal_backend(need_write=True)
+        if backend == "gcal":
             body: dict[str, Any] = {
                 "id": event_id,
                 "summary": summary,
@@ -394,7 +413,7 @@ def register_calendar_tools(
             created = resp.json()
             source = "google_calendar_api"
             html_link = str(created.get("htmlLink") or "")
-        elif settings.enable_local_mail_cal_sandbox:
+        elif backend == "sandbox":
             ctx = get_tenant_context()
             async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 existing = (
@@ -443,10 +462,11 @@ def register_calendar_tools(
         else:
             return ToolOutcome(content="尚未授权 Google Calendar 写入权限。", ok=False)
 
+        end_fmt = en_dt.strftime('%H:%M') if st_dt.date() == en_dt.date() else en_dt.strftime('%Y-%m-%d %H:%M')
         return ToolOutcome(
             content=(
                 f"日程已创建成功（source={source}, event_id={event_id}）：\n"
-                f"主题：{summary}\n时间：{st_dt.strftime('%Y-%m-%d %H:%M')} ~ {en_dt.strftime('%H:%M')} (Asia/Shanghai)\n"
+                f"主题：{summary}\n时间：{st_dt.strftime('%Y-%m-%d %H:%M')} ~ {end_fmt} (Asia/Shanghai)\n"
                 f"地点：{location or '未填'}（支持在操作历史中一键撤销）"
             ),
             details={

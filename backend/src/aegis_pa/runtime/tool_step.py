@@ -19,10 +19,29 @@ from aegis_pa.runtime.run_state import RunState, TurnState
 from aegis_pa.runtime.tools import FinalizedToolResult, PreparedCall, ToolRegistry
 
 
+IDEMPOTENT_READ_TOOLS = READ_TOOLS | frozenset({
+    "datetime_calc",
+    "weather_forecast",
+    "hotel_search",
+    "stock_quote",
+    "fx_convert",
+    "web_search",
+    "news_search",
+    "web_fetch_page",
+    "perplexity_research",
+    "kb_search",
+    "history_search",
+    "history_read",
+    "memory_search",
+    "memory_read_topic",
+    "tool_search",
+})
+
+
 def _read_key(call: PreparedCall) -> tuple[str, str] | None:
     name = call.tool_call.name
     if (call.blocked_reason or call.needs_approval or not call.spec or call.risk_level != "R0"
-            or call.spec.risk_level != "R0" or name not in READ_TOOLS):
+            or call.spec.risk_level != "R0" or name not in IDEMPOTENT_READ_TOOLS):
         return None
     args = dict(call.parsed_args)
     if name.startswith("calendar_"):
@@ -103,7 +122,44 @@ class ToolStep:
                         turn.completed_reads.add(key)
             for result in results:
                 await self._record(run, turn, result, turn_id)
-            turn.errors = 0 if any(r.ok for r in results) else turn.errors + 1
+            meaningful_ok = any(
+                r.ok and not (r.tool_name == "tool_search" and r.content.strip() == "[]")
+                for r in results
+            )
+            turn.errors = 0 if meaningful_ok else turn.errors + 1
+            repeated_failed = sorted({
+                (r.tool_name, turn.blocked_counts[r.tool_name])
+                for r in results
+                if not r.ok and turn.blocked_counts.get(r.tool_name, 0) >= 2
+            })
+            if repeated_failed and not any(c.needs_approval for c in ctx.prepared):
+                names = ", ".join(f"{name}({cnt}次)" for name, cnt in repeated_failed)
+                await run.emit(
+                    "harness_guard",
+                    guard="repeated_tool_failure",
+                    step=run.step,
+                    tools=[name for name, _ in repeated_failed],
+                    message=f"检测到工具反复失败/受限（{names}），已提示停止重试。",
+                )
+                await run.correction(
+                    f"[Harness Recovery] 工具 {names} 在本轮已连续失败或被策略拦截。"
+                    "请立即停止重试这些工具，直接基于已获取的成功结果汇总回答，并如实说明失败或受限项。"
+                )
+            elif (
+                turn.empty_searches >= 2
+                and any(r.tool_name == "tool_search" and r.ok and r.content.strip() == "[]" for r in results)
+                and not any(c.needs_approval for c in ctx.prepared)
+            ):
+                await run.emit(
+                    "harness_guard",
+                    guard="empty_tool_search_loop",
+                    step=run.step,
+                    message="连续多次 tool_search 未匹配到可用工具，已提示直接汇总。",
+                )
+                await run.correction(
+                    "[Harness Recovery] 连续多次 tool_search 均未找到匹配工具（相关能力可能尚未授权或未接入）。"
+                    "请停止继续搜索工具，直接汇总已完成的结果，并告知用户需要授权或当前不可用的部分。"
+                )
         await run.emit("taint_updated", step=run.step, taint=turn.taint.to_dict())
 
         approvals = [call for call in ctx.prepared if call.needs_approval]
@@ -215,6 +271,10 @@ class ToolStep:
             if turn.limited and call.tool_call.name == "email_read":
                 call.blocked_reason = "查询数量或是否匹配时只使用 email_search，不读取邮件正文。"
                 continue
+            if call.tool_call.name == "email_draft" and turn.chat_only_draft:
+                call.blocked_reason = "用户要求在对话中拟稿，未保存到邮箱。请直接展示文案。"
+                call.needs_approval = False
+                continue
             if call.risk_level == "W1":
                 # 同一项用户请求内，换步骤号重试仍然只允许一次写入。
                 call.action_id = compute_action_id(run.session_id, turn.request_id or run.budget_id or run.run_id,
@@ -224,7 +284,7 @@ class ToolStep:
                 call.needs_approval = False
                 continue
             if not turn.public.permits(call.tool_call.name, call.parsed_args):
-                call.blocked_reason = "公网查询只允许用户本轮明确给出的公开词，其他内容须先澄清。"
+                call.blocked_reason = "公网查询被防外泄策略拦截：仅允许围绕本轮明确主题检索公开信息，不得包含私密数据或未授权外链。"
                 continue
             if call.tool_call.name == "load_skill":
                 if turn.skill_loads >= 2:
@@ -235,18 +295,39 @@ class ToolStep:
             if call.tool_call.name == "memory_remember":
                 # The model cannot assert ownership or rewrite a third-party quote into a preference.
                 value = call.parsed_args.get("content")
-                if (not isinstance(value,str) or not value.strip() or value.strip() not in (turn.prompt or "")
-                        or turn.taint.tainted or len(prepared)!=1 or not turn.prompt
-                        or not re.search(r"记住|记下|记忆里|保存.*偏好|remember|save my",turn.prompt,re.I)):
-                    call.blocked_reason="只能单独保存本人本轮直接提出的记忆原文。"
+                prompt_text = turn.prompt or ""
+                norm_val = re.sub(r"\s+", "", value.strip()).casefold() if isinstance(value, str) else ""
+                norm_prompt = re.sub(r"\s+", "", prompt_text).casefold()
+                has_untrusted_in_batch = any(
+                    other.spec and other.spec.provenance in {"public_web", "untrusted_email", "untrusted_calendar"}
+                    for other in prepared
+                )
+                if (
+                    not isinstance(value, str)
+                    or not norm_val
+                    or norm_val not in norm_prompt
+                    or turn.turn_tainted
+                    or has_untrusted_in_batch
+                    or not prompt_text
+                    or not re.search(
+                        r"记住|记下|记忆里|保存.*偏好|存一下|记录一下|备忘|以后默认|remember|save my|keep in mind|note that",
+                        prompt_text,
+                        re.I,
+                    )
+                ):
+                    call.blocked_reason = "只能保存本人本轮直接提出的记忆原文（未混入外源检索）。"
                 else:
-                    origin=next((n for n in reversed(await run.tree.get_recent_branch(
-                        run.session_id,run.head,limit=16)) if n["role"]=="user"),None)
-                    if not origin or origin.get("provenance")!="owner_direct" or origin["content"]!=turn.prompt:
-                        call.blocked_reason="缺少已核对的记忆来源。"
+                    branch = await run.tree.get_recent_branch(run.session_id, run.head, limit=24)
+                    origin = (
+                        next((n for n in reversed(branch) if n["id"] == turn.request_id), None)
+                        if turn.request_id
+                        else next((n for n in reversed(branch) if n["role"] == "user"), None)
+                    )
+                    if not origin or origin.get("provenance") != "owner_direct" or origin["content"] != prompt_text:
+                        call.blocked_reason = "缺少已核对的记忆来源。"
                     else:
-                        call.parsed_args["_source_session_id"]=run.session_id
-                        call.parsed_args["_source_node_id"]=origin["id"]
+                        call.parsed_args["_source_session_id"] = run.session_id
+                        call.parsed_args["_source_node_id"] = origin["id"]
         ctx = ToolExecContext(
             session_id=run.session_id,
             run_id=run.run_id,
@@ -327,17 +408,28 @@ class ToolStep:
         result: FinalizedToolResult,
         turn_id: str,
     ) -> None:
+        if result.tainted:
+            turn.turn_tainted = True
         if result.provenance == "private_memory":
             run.memory_dependent = True
         if result.ok:
+            turn.blocked_counts.pop(result.tool_name, None)
             if result.tool_name == "tool_search":
                 unlocked = set(run.session.get("unlocked_deferred_tools", []))
                 unlocked.update(result.details.get("unlocked_tools", []))
                 names = sorted(unlocked & turn.deferred)
                 await run.tree.update_session(run.session_id, unlocked_deferred_tools=names)
                 run.session["unlocked_deferred_tools"] = names
-            if result.tool_name in SEARCH_TOOLS:
+                if result.content.strip() == "[]":
+                    turn.empty_searches += 1
+                else:
+                    turn.empty_searches = 0
+            if result.tool_name in SEARCH_TOOLS or result.tool_name == "hotel_search":
                 turn.public.remember(result.details)
+            if result.provenance in {"private_email", "untrusted_email", "private_calendar", "untrusted_calendar", "private_memory"}:
+                turn.public.record_private_context(result.content[:2000])
+            if turn.turn_tainted and turn.taint.has_private_data:
+                turn.public.strict_exfil_guard = True
             turn.successful.add(result.tool_name)
             if result.read_fact is not None:
                 turn.read_facts.append(result.read_fact)
@@ -351,8 +443,14 @@ class ToolStep:
                 }
             if result.tool_name == turn.lookup_retry:
                 turn.lookup_retry = None
-            if result.tool_name not in {"tool_search", "load_skill", "dispatch_subagent"}:
-                turn.snippets.append(f"[{result.tool_name}] {result.content[:600]}")
+            if result.tool_name not in {"tool_search", "load_skill"}:
+                turn.snippets.append(f"[{result.tool_name}] {result.content[:2400]}")
+        else:
+            if result.tool_name == "hotel_search" and result.details.get("sources") == []:
+                turn.empty_hotel_search = True
+            turn.blocked_counts[result.tool_name] = turn.blocked_counts.get(result.tool_name, 0) + 1
+            if result.tool_name not in {"tool_search", "load_skill"}:
+                turn.failed_notes.append(f"[{result.tool_name} FAILED] {result.content[:240]}")
         domain = str((result.details or {}).get("reroute_to_domain") or "").strip()
         if domain and turn.reroutes < 2 and self.resolve_tools:
             turn.reroutes += 1
@@ -377,6 +475,7 @@ class ToolStep:
             turn_index=run.step,
             meta={
                 "ok": result.ok,
+                "risk_level": result.risk_level,
                 "latency_ms": result.latency_ms,
                 "spill_path": result.spill_path,
                 "action_id": result.action_id,

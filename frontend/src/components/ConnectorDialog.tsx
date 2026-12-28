@@ -159,6 +159,11 @@ export function ConnectorDialog({ open, onClose, onUpdated }: ConnectorDialogPro
       </div>
 
       <div className="space-y-4 p-5 text-[13px]">
+        {tab === "google" && !google && (
+          <div className="py-6 text-center text-xs text-[var(--text-muted)]">
+            {busy ? "正在加载 Google 授权状态..." : "暂未获取到连接器状态，请点击刷新重试。"}
+          </div>
+        )}
         {tab === "google" && google && (
           <div className="space-y-4">
             <div className="flex items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
@@ -191,6 +196,12 @@ export function ConnectorDialog({ open, onClose, onUpdated }: ConnectorDialogPro
               <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
                 Google 还授予了 {google.excluded_scopes.length} 项额外权限，应用已禁用这些权限。
                 如需移除 Google 端的额外授权，请使用独立的 OAuth 项目重新绑定。
+              </p>
+            )}
+
+            {google.network_ok === true && (
+              <p role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                代理与 Google OAuth / API 连通正常。
               </p>
             )}
 
@@ -259,7 +270,7 @@ export function ConnectorDialog({ open, onClose, onUpdated }: ConnectorDialogPro
                   >
                     仅授只读权限
                   </button>
-                  {google.connected && (
+                  {(google.connected || google.status === "REAUTH_REQUIRED") && (
                     <button
                       type="button"
                       onClick={() => void handleDisconnectGoogle()}
@@ -317,8 +328,13 @@ export function ConnectorDialog({ open, onClose, onUpdated }: ConnectorDialogPro
                     type="button"
                     aria-label={`移除 ${c.email}`}
                     onClick={async () => {
-                      await api.deleteContact(c.email);
-                      await loadAll(false);
+                      try {
+                        await api.deleteContact(c.email);
+                        setStatusMsg(`已移除白名单联系人：${c.email}`);
+                        await loadAll(false);
+                      } catch (err) {
+                        setStatusMsg(`移除失败：${(err as Error).message}`);
+                      }
                     }}
                     className="rounded p-1 text-[var(--text-muted)] hover:text-red-700"
                   >
@@ -330,6 +346,11 @@ export function ConnectorDialog({ open, onClose, onUpdated }: ConnectorDialogPro
           </div>
         )}
 
+        {tab === "sandbox" && !sandbox && (
+          <div className="py-6 text-center text-xs text-[var(--text-muted)]">
+            {busy ? "正在加载本地沙箱状态..." : "暂未获取到沙箱状态。"}
+          </div>
+        )}
         {tab === "sandbox" && sandbox && (
           <div className="space-y-3">
             <p className="text-xs text-[var(--text-secondary)]">

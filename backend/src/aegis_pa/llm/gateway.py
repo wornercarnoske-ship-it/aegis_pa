@@ -484,4 +484,4 @@ async def stream_with_ttft_and_hedge(
                 continue
             raise
 
-    raise RuntimeError(f"All LLM endpoints exhausted: {last_exc}")
+    raise RuntimeError(f"All LLM endpoints exhausted: {last_exc}") from last_exc

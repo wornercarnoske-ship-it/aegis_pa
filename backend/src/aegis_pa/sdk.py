@@ -199,6 +199,7 @@ class AegisHarness:
         cfg = Settings(
             DATABASE_URL=db_url,
             REDIS_URL=redis_url,
+            AEGIS_EXECUTION_MODE="distributed" if redis_url else "inline",
             MODEL_MAIN_PROVIDER=llm_provider,
             MODEL_MAIN_NAME=model_name,
             MODEL_MAIN_BASE_URL=model_base_url,

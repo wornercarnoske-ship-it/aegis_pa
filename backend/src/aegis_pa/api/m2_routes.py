@@ -89,8 +89,16 @@ async def decide_approval(
         async def _bg_resume() -> None:
             try:
                 await state.runtime.continuations.deliver(resume_id)
-            except Exception:
+            except Exception as exc:
                 logger.exception("Auto-resume failed for %s", resume_id)
+                try:
+                    await state.redis_cp.publish_event(
+                        updated["session_id"],
+                        "run_error",
+                        {"error": f"审批后续续跑异常 ({type(exc).__name__})，请刷新查看状态。"},
+                    )
+                except Exception:
+                    logger.debug("Failed to publish run_error after resume failure", exc_info=True)
 
         task = asyncio.create_task(_bg_resume())
         state.background_tasks.add(task)
@@ -166,7 +174,14 @@ async def google_oauth_callback(
         return RedirectResponse(url=f"/?google_oauth=connected&account={acct}")
     except Exception as exc:
         logger.warning("Google OAuth callback failed (%s)", type(exc).__name__)
-        return RedirectResponse(url="/?google_oauth=error&msg=authorization_failed")
+        err_code = "authorization_failed"
+        if isinstance(exc, ValueError):
+            err_code = "invalid_or_expired_state"
+        elif isinstance(exc, PermissionError):
+            err_code = "permission_denied"
+        elif type(exc).__name__ in {"ConnectError", "ConnectTimeout", "ReadTimeout", "ProxyError", "HTTPStatusError"}:
+            err_code = "google_network_error"
+        return RedirectResponse(url=f"/?google_oauth=error&msg={err_code}")
 
 
 @m2_router.post("/connectors/google/disconnect", dependencies=[Depends(require_local_auth)])

@@ -14,7 +14,7 @@ import {
   Square,
   Zap,
 } from "lucide-react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { useHistoryPages } from "./useHistoryPages";
 import { ConversationTimeline } from "./components/ConversationTimeline";
 import { DispatchQueue } from "./components/DispatchQueue";
@@ -61,15 +61,25 @@ function turnFeedback(status: string, replay = false, checkpoint?: string): stri
     case "awaiting_approval": return "操作正在等待审批。";
     case "completed":
     case "succeeded": return replay ? "已找到原回复，没有重复执行。" : "";
-    case "token_budget_exceeded": return "已达到本轮用量上限。";
+    case "token_budget_exceeded": return "已达到本轮用量上限，已输出阶段性结果。";
+    case "cost_budget_exceeded": return "已达到本轮费用上限，已输出阶段性结果。";
+    case "step_budget_exceeded": return "达到最大工具步数上限，已输出阶段性结果与待办提示。";
+    case "tool_error_limit": return "连续多次工具调用失败，已停止重试。";
+    case "empty_response": return "模型未返回有效文本，请重试。";
     case "failed": return "本次请求未完成，请核对执行记录后再试。";
     default: return checkpoint === "FAILED" ? "本次请求未完成，请查看执行记录。" : "";
   }
 }
 
-const QUICK_PROMPTS = [
+const SANDBOX_QUICK_PROMPTS = [
   "我下周三去上海出差，查下我邮箱里的航班确认单、那天上海天气、静安寺 800 元以内酒店，检查周三下午日历有没有冲突，把航班写入日历并给 boss@company.local 起草报备邮件",
   "查一下邮箱里那封静安酒店 5 折优惠券邮件说了什么（验证 HTML 隐写清洗 + Q-LLM 隔离防注入）",
+  "查贵州茅台（600519）和苹果（AAPL）最新行情，并搜一下本周 AI 科技重要新闻",
+];
+
+const GOOGLE_QUICK_PROMPTS = [
+  "查一下我最近收件箱里有哪些未读重要邮件，顺便看看明天有没有日程冲突",
+  "下周去上海静安寺出差，预算 800 以内，帮我查下当地天气并推荐几家口碑不错的酒店",
   "查贵州茅台（600519）和苹果（AAPL）最新行情，并搜一下本周 AI 科技重要新闻",
 ];
 
@@ -137,6 +147,8 @@ export default function App() {
   const [inputText, setInputText] = useState("");
   const [forkParentNode, setForkParentNode] = useState<SessionNode | null>(null);
   const [composerFeedback, setComposerFeedback] = useState("");
+  const [oauthBanner, setOauthBanner] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [evidenceRetrying, setEvidenceRetrying] = useState(false);
   const [branchRevision, setBranchRevision] = useState(0);
   const { tree, setTree, sessions, setSessions, cursor, busy, more, refreshPages, resetHistory } = useHistoryPages(setComposerFeedback);
 
@@ -169,16 +181,19 @@ export default function App() {
       setStreamText("");
       setStreamReasoning("");
       setLiveTools([]);
+      setEvidenceRetrying(false);
     }
   }, [refreshPages]);
 
-  // ACK only after React has received the persisted node. A lost ACK is retried on reconnect.
+  // ACK only after React has received the persisted node (or when delivery carries no node_id).
   useEffect(() => {
     if (!tree || tree.session.id !== activeSessionId) return;
     const visible = new Set([...tree.nodes, ...tree.active_path].map((node) => node.id));
     for (const item of deliveryQueue) {
       const id = item.delivery_id;
-      if (item.session_id !== activeSessionId || !visible.has(item.payload.node_id ?? "") || acking.current.has(id)) continue;
+      const targetNodeId = item.payload?.node_id;
+      const canAck = !targetNodeId || visible.has(targetNodeId) || !tree.path_cursor;
+      if (item.session_id !== activeSessionId || !canAck || acking.current.has(id)) continue;
       acking.current.add(id);
       api.ackDelivery(id)
         .then(() => setDeliveryQueue((prev) => prev.filter((entry) => entry.delivery_id !== id)))
@@ -204,14 +219,21 @@ export default function App() {
   useEffect(() => {
     if (authenticated) {
       loadWorkspace().catch((err) => setComposerFeedback(`初始化失败：${err.message}`));
-      // Handle Google OAuth redirect toast message
+      // Handle Google OAuth redirect toast message (kept separate so session switch won't wipe it)
       const qs = new URLSearchParams(window.location.search);
       const oauthRes = qs.get("google_oauth");
       if (oauthRes === "connected") {
-        setComposerFeedback(`Google 账号已成功绑定：${qs.get("account") || ""}`);
+        setOauthBanner({ kind: "ok", text: `Google 账号已成功绑定：${qs.get("account") || ""}` });
         window.history.replaceState({}, "", "/");
       } else if (oauthRes === "error") {
-        setComposerFeedback(`Google 授权未完成：${qs.get("msg") || "unknown"}`);
+        const errCode = qs.get("msg") || "unknown";
+        const errLabels: Record<string, string> = {
+          access_denied: "你取消了授权",
+          invalid_or_expired_state: "授权会话已过期，请重新点击绑定",
+          google_network_error: "连接 Google 授权服务器失败，请检查代理配置",
+          permission_denied: "权限不足",
+        };
+        setOauthBanner({ kind: "error", text: `Google 授权未完成：${errLabels[errCode] || errCode}` });
         window.history.replaceState({}, "", "/");
       }
     }
@@ -303,8 +325,20 @@ export default function App() {
       setStreamText("");
       setStreamReasoning("");
       setLiveTools([]);
+      setLiveTaint(null);
       setLiveEvidence(null);
+      setGuardAlerts([]);
+      setEvidenceRetrying(false);
       setComposerFeedback("");
+    });
+
+    onEvent("followup_started", () => {
+      setIsRunning(true);
+      setStreamText("");
+      setStreamReasoning("");
+      setLiveTools([]);
+      setEvidenceRetrying(false);
+      setComposerFeedback("正在继续处理排队中的追加消息...");
     });
 
     onEvent("context_projected", (d) => {
@@ -361,14 +395,20 @@ export default function App() {
     });
 
     onEvent("evidence_judged", (d) => {
+      setEvidenceRetrying(false);
       if (d.evidence) setLiveEvidence(d.evidence as EvidenceState);
     });
 
     onEvent("harness_guard", (d) => {
+      const guardName = String(d.guard ?? "guard");
+      if (guardName === "evidence_recheck_retry") {
+        setEvidenceRetrying(true);
+        setStreamText("");
+      }
       setGuardAlerts((prev) => [
         {
           id: `${Date.now()}-${Math.random()}`,
-          guard: String(d.guard ?? "guard"),
+          guard: guardName,
           message: String(d.message ?? ""),
           ts: new Date().toLocaleTimeString(),
         },
@@ -445,9 +485,28 @@ export default function App() {
   };
 
   const handleCreateSession = async () => {
-    const res = await api.createSession("新对话");
-    setSessions((prev) => [res.session, ...prev]);
-    setActiveSessionId(res.session.id);
+    try {
+      const res = await api.createSession("新对话");
+      setSessions((prev) => [res.session, ...prev]);
+      setActiveSessionId(res.session.id);
+    } catch (err) {
+      setComposerFeedback(`新建会话失败：${(err as Error).message}`);
+    }
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    try {
+      await api.deleteSession(sessionId);
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      if (activeSessionId === sessionId) {
+        const mainSess = sessions.find((s) => s.session_kind === "main");
+        const fallback = mainSess ?? sessions.find((s) => s.id !== sessionId && s.session_kind !== "task");
+        setActiveSessionId(fallback ? fallback.id : null);
+      }
+      setComposerFeedback("已删除会话。");
+    } catch (err) {
+      setComposerFeedback(`删除会话失败：${(err as Error).message}`);
+    }
   };
 
   const handleSwitchHead = async (nodeId: string) => {
@@ -468,11 +527,15 @@ export default function App() {
 
   const handleModelChange = async (newModel: string) => {
     if (!activeSessionId) return;
-    await api.updateSession(activeSessionId, {
-      model_override: newModel || null,
-      clear_model_override: !newModel,
-    });
-    await refreshSession(activeSessionId);
+    try {
+      await api.updateSession(activeSessionId, {
+        model_override: newModel || null,
+        clear_model_override: !newModel,
+      });
+      await refreshSession(activeSessionId);
+    } catch (err) {
+      setComposerFeedback(`切换模型失败：${(err as Error).message}`);
+    }
   };
 
   const submitPrompt = async (mode: "send" | "steer" | "followup", overrideText?: string) => {
@@ -480,12 +543,12 @@ export default function App() {
     if (!text || !activeSessionId || (sending && !isRunning)) return;
     setInputText("");
     setComposerFeedback("");
+    setSending(true);
     try {
       if (mode === "send" && !forkParentNode && tree?.session.session_kind !== "task") {
         const last = lastSubmission.current;
         const id = last?.sid === activeSessionId && last.text === text ? last.id : crypto.randomUUID();
         lastSubmission.current = { sid: activeSessionId, text, id };
-        setSending(true);
         const reply = await api.sendMain(activeSessionId, id, text, tree?.session.model_override);
         lastSubmission.current = null;
         if (activeId.current !== activeSessionId) return;
@@ -511,10 +574,23 @@ export default function App() {
         await refreshSession(activeSessionId);
       }
     } catch (err) {
+      // Only retain message_id for retry on transient network/429/503 errors; clear on terminal HTTP errors (incl. 504).
+      if (err instanceof ApiError) {
+        if (err.status !== 429 && err.status !== 503) {
+          lastSubmission.current = null;
+        }
+        if (err.status === 504) {
+          setComposerFeedback("请求超时，正在刷新最新会话结果；如未完成请重新发送。");
+          if (activeId.current === activeSessionId) {
+            void refreshSession(activeSessionId).catch(() => undefined);
+          }
+          return;
+        }
+      }
       setComposerFeedback(`发送失败：${(err as Error).message}`);
       if (activeId.current === activeSessionId) setInputText(text);
     } finally {
-      if (mode === "send") setSending(false);
+      setSending(false);
     }
   };
 
@@ -549,16 +625,25 @@ export default function App() {
     } else if (res.resume_pending) {
       setComposerFeedback("审批已处理，后续任务等待投递。请查看任务队列。");
     } else if (res.resumed) {
+      finishedRun.current = null;
       setIsRunning(true);
       setComposerFeedback(decision === "approve" ? "已批准执行并自动续跑汇总。" : "已拒绝执行并通知模型收口。");
     }
     await refreshSession(activeSessionId);
+    if (res.resumed && !finishedRun.current) {
+      // Keep running indicator active while background resume task acquires lane lock.
+      setIsRunning(true);
+    }
   };
 
   const handleUndoAction = async (actionId: string) => {
     if (!activeSessionId) return;
-    await api.undoApproval(actionId);
-    await refreshSession(activeSessionId);
+    try {
+      await api.undoApproval(actionId);
+      await refreshSession(activeSessionId);
+    } catch (err) {
+      setComposerFeedback(`撤销失败：${(err as Error).message}`);
+    }
   };
 
   if (!authChecked) {
@@ -635,6 +720,13 @@ export default function App() {
     health?.config.models.main.name ?? "qwen4-35b-a3b",
   ];
   const currentModel = tree?.session.model_override || health?.config.models.main.name || "qwen4-35b-a3b";
+  const quickPrompts = googleStatus?.connected ? GOOGLE_QUICK_PROMPTS : SANDBOX_QUICK_PROMPTS;
+  const persistedToolCallIds = new Set(
+    (tree?.active_path ?? []).map((n) => n.tool_call_id).filter((id): id is string => Boolean(id))
+  );
+  const visibleLiveTools = liveTools.filter(
+    (lt) => !lt.tool_call_id || !persistedToolCallIds.has(lt.tool_call_id)
+  );
 
   return (
     <div className="flex h-full overflow-hidden bg-[var(--bg-canvas)]">
@@ -652,6 +744,7 @@ export default function App() {
         isRunning={isRunning}
         onSelectSession={(id) => setActiveSessionId(id)}
         onCreateSession={handleCreateSession}
+        onDeleteSession={handleDeleteSession}
         onSwitchHead={handleSwitchHead}
         onOpenMemory={() => setMemoryOpen(true)}
         onOpenConnectors={() => setConnectorsOpen(true)}
@@ -707,7 +800,11 @@ export default function App() {
             <button
               type="button"
               onClick={async () => {
-                await api.logout();
+                try {
+                  await api.logout();
+                } catch {
+                  // clear local state even if server cookie already expired
+                }
                 resetHistory();
                 setActiveSessionId(null);
                 setTree(null);
@@ -721,6 +818,26 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {oauthBanner && (
+          <div
+            role="status"
+            className={`flex items-center justify-between gap-3 border-b px-4 py-2 text-xs ${
+              oauthBanner.kind === "ok"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : "border-amber-200 bg-amber-50 text-amber-900"
+            }`}
+          >
+            <span>{oauthBanner.text}</span>
+            <button
+              type="button"
+              onClick={() => setOauthBanner(null)}
+              className="shrink-0 font-medium underline"
+            >
+              关闭
+            </button>
+          </div>
+        )}
 
         <DispatchQueue onChanged={() => {
           if (activeSessionId) void refreshSession(activeSessionId).catch(() => setComposerFeedback("请刷新会话查看队列更新。"));
@@ -771,7 +888,7 @@ export default function App() {
                   复杂任务可以在后台处理。你可以继续提问、补充条件，或随时查看进度。
                 </p>
                 <div className="grid gap-2 sm:grid-cols-1">
-                  {QUICK_PROMPTS.map((q) => (
+                  {quickPrompts.map((q) => (
                     <button
                       key={q}
                       type="button"
@@ -818,11 +935,13 @@ export default function App() {
               }
               if (node.role === "tool") {
                 const meta = (node.meta as Record<string, unknown> | null) || {};
+                const ok = meta.ok !== false;
                 return (
                   <div key={node.id} className="max-w-[92%]">
                     <ToolCard
                       toolName={node.tool_name || "tool"}
-                      status="done"
+                      riskLevel={typeof meta.risk_level === "string" ? meta.risk_level : "R0"}
+                      status={ok ? "done" : "error"}
                       latencyMs={typeof meta.latency_ms === "number" ? meta.latency_ms : undefined}
                       tainted={node.tainted}
                       details={node.details}
@@ -836,6 +955,10 @@ export default function App() {
                   return null; // Tool calls are represented by their ToolCard outputs
                 }
                 const meta = (node.meta as Record<string, unknown> | null) || {};
+                const handoffObj = (node.details as { handoff?: { has_missing_auth?: boolean } } | null)?.handoff;
+                const options = Array.isArray((node.details as { options?: unknown } | null)?.options)
+                  ? ((node.details as { options: unknown[] }).options.map(String).filter(Boolean))
+                  : [];
                 if (node.node_type === "task_handoff" && typeof meta.task_session_id === "string") {
                   const taskId = meta.task_session_id;
                   const task = tasks.find((item) => item.id === taskId);
@@ -845,6 +968,18 @@ export default function App() {
                       <div className="prose-aegis">
                         <Markdown remarkPlugins={[remarkGfm]}>{node.content.replace(/^\[后台任务回执[^\]]*\]\s*/, "")}</Markdown>
                       </div>
+                      {handoffObj?.has_missing_auth && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                          <span>需要补齐 Google 账号授权以继续执行已挂起的邮箱/日历子任务。</span>
+                          <button
+                            type="button"
+                            onClick={() => setConnectorsOpen(true)}
+                            className="rounded-md bg-amber-700 px-2.5 py-1 font-medium text-white hover:bg-amber-800"
+                          >
+                            前往绑定 / 授权 Google
+                          </button>
+                        </div>
+                      )}
                       <button type="button" className="mt-2 text-xs text-[var(--accent)] underline"
                         aria-label={`查看任务记录 ${taskId}`} onClick={() => setActiveSessionId(taskId)}>查看任务记录</button>
                     </article>
@@ -869,6 +1004,33 @@ export default function App() {
                       <div className="prose-aegis">
                         <Markdown remarkPlugins={[remarkGfm]}>{node.content}</Markdown>
                       </div>
+                      {options.length > 0 && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {options.map((opt) => (
+                            <button
+                              key={opt}
+                              type="button"
+                              disabled={isRunning || sending}
+                              onClick={() => void submitPrompt("send", opt)}
+                              className="rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-40"
+                            >
+                              {opt}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {handoffObj?.has_missing_auth && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                          <span>需要补齐 Google 账号授权以继续执行已挂起的邮箱/日历子任务。</span>
+                          <button
+                            type="button"
+                            onClick={() => setConnectorsOpen(true)}
+                            className="rounded-md bg-amber-700 px-2.5 py-1 font-medium text-white hover:bg-amber-800"
+                          >
+                            前往绑定 / 授权 Google
+                          </button>
+                        </div>
+                      )}
                       <div className="mt-2.5 flex items-center justify-between border-t border-[var(--border-hairline)] pt-2 text-[11px] text-[var(--text-muted)]">
                         <div className="flex items-center gap-3">
                           {typeof meta.model === "string" && <span className="font-mono">{meta.model}</span>}
@@ -898,7 +1060,7 @@ export default function App() {
             {/* Live running tool trace + streaming tokens */}
             {isRunning && (
               <div className="space-y-2.5">
-                {liveTools.map((lt) => (
+                {visibleLiveTools.map((lt) => (
                   <ToolCard
                     key={lt.tool_call_id}
                     toolName={lt.tool_name}
@@ -933,7 +1095,9 @@ export default function App() {
                     </div>
                   ) : (
                     <span className="text-xs text-[var(--text-muted)]">
-                      {liveTools.some((t) => t.status === "running")
+                      {evidenceRetrying
+                        ? "正在根据核验证据重新润色答复..."
+                        : visibleLiveTools.some((t) => t.status === "running")
                         ? "正在并发执行只读连接器..."
                         : "正在等待模型流式输出..."}
                     </span>
@@ -1007,7 +1171,15 @@ export default function App() {
                 {isRunning && (
                   <button
                     type="button"
-                    onClick={() => activeSessionId && void api.cancelRun(activeSessionId)}
+                    onClick={() => {
+                      if (!activeSessionId) return;
+                      void api
+                        .cancelRun(activeSessionId)
+                        .then(({ cancelled }) => {
+                          if (!cancelled) setComposerFeedback("当前无可取消的运行任务。");
+                        })
+                        .catch((err) => setComposerFeedback(`停止失败：${(err as Error).message}`));
+                    }}
                     className="inline-flex h-9 items-center gap-1 rounded-lg border border-red-300 bg-red-50 px-3 text-xs font-medium text-red-700 hover:bg-red-100"
                   >
                     <Square className="h-3.5 w-3.5" />
@@ -1055,12 +1227,23 @@ export default function App() {
       )}
 
       <MemoryDialog open={memoryOpen} onClose={() => setMemoryOpen(false)} />
-      <RoutinesMemoryDialog open={routinesOpen} onClose={() => setRoutinesOpen(false)} />
+      <RoutinesMemoryDialog
+        open={routinesOpen}
+        onClose={() => setRoutinesOpen(false)}
+        onMemoryChanged={() => {
+          void api.unreadMemory().then(({ count }) => setUnreadMemory(count)).catch(() => undefined);
+        }}
+      />
       <ConnectorDialog
         open={connectorsOpen}
         onClose={() => setConnectorsOpen(false)}
         onUpdated={() => {
-          void api.googleStatus(false).then(setGoogleStatus);
+          void Promise.all([api.googleStatus(false), api.health(false)])
+            .then(([g, h]) => {
+              setGoogleStatus(g);
+              setHealth((prev) => (prev ? { ...h, model_probes: prev.model_probes } : h));
+            })
+            .catch(() => undefined);
           if (activeSessionId) void refreshSession(activeSessionId);
         }}
       />

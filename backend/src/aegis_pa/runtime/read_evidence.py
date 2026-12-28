@@ -14,15 +14,15 @@ _LIMITED = re.compile(
     r"|(?:不|勿|禁止|避免)(?:要|得)?(?:展示|泄露|列出|提供|显示|返回|透露|包含|输出|打开|读取)"
     r".{0,22}(?:发件人|地址|详情|标题|标识|邮件内容|主题|摘要|正文|链接|明细|隐私)"
     r"|(?:只|仅)(?:需|要)?(?:回答|回复|告诉我|返回|给出|说).{0,8}(?:有或无|有还是没有|有没有|是否|有无|是或否|能否找到)"
-    r"|(?:只|仅)(?:要|看|需|给)(?:数量|个数|条数|封数|数字|结果)"
+    r"|(?:只|仅)(?:要|看|需|给)(?:数量|个数|条数|封数|数字)"
     r"|(?:只|仅)?(?:回答|回复).{0,10}(?:有|是)[或/、](?:没有|无|否)"
     r"|(?:只|仅)(?:要|需)?(?:回复|回答|返回|输出|告诉我).{0,12}(?:有|是|否|几条|几场|几件|数字|数量)"
     r"|(?:只|仅)查日历.{0,80}(?:有没有冲突|是否冲突|有无冲突).{0,35}(?:一句话|时间和结果)"
-    r"|(?:only|just).{0,35}(?:yes|no|count|whether)|(?:count|yes/no) only|no (?:details|subjects?|senders?)",
+    r"|\b(?:only|just)\b.{0,35}\b(?:yes|no|count|whether)\b|\b(?:count|yes/no)\s+only\b|\bno\s+(?:details|subjects?|senders?)\b",
     re.IGNORECASE,
 )
 _COUNT = re.compile(
-    r"数量|数字|封数|个数|多少|几封|总数|统计|条数|[xX]\s*[封条]|count|how many", re.IGNORECASE
+    r"数量|数字|封数|个数|多少|几封|总数|统计|条数|[xX]\s*[封条]|\bcount\b|\bhow\s+many\b", re.IGNORECASE
 )
 
 
@@ -109,6 +109,9 @@ def concise_answer(prompt: str, facts: list[ReadFact]) -> str | None:
     counts = bool(_COUNT.search(prompt))
     times = bool(re.search(r"给出.{0,18}(?:日期|时间)|列出.{0,8}时段|起止时间", prompt))
     if len(facts) != len(names):
+        # Allow multiple non-overlapping conflict checks across distinct time intervals.
+        if all(f.name == "calendar_check_conflicts" for f in facts) and len({(f.start, f.end) for f in facts}) == len(facts):
+            return "；".join(f.describe(count=counts, times=True) for f in facts) + "。"
         # Different filters can overlap. Do not add their counts or confuse their scopes.
         return None
     return "，".join(f.describe(count=counts, times=times) for f in facts) + "。"

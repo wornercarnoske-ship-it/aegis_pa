@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import email.utils
 import json
@@ -108,18 +109,24 @@ def register_email_tools(
             ).scalar_one_or_none()
             return rec is not None
 
-    async def _use_real_gmail(need_write: bool = False) -> bool:
+    async def _gmail_backend(need_write: bool = False) -> str:
+        """Resolve mailbox backend without split-brain sandbox writes when real Google is connected."""
         st = await google_oauth.get_status()
-        if not st.connected:
-            return False
-        return st.capabilities.get("gmail_write" if need_write else "gmail_read", False)
+        if st.connected:
+            cap = "gmail_write" if need_write else "gmail_read"
+            return "gmail" if st.capabilities.get(cap, False) else f"needs_auth:{cap}"
+        return "sandbox" if settings.enable_local_mail_cal_sandbox else "unconnected"
+
+    async def _use_real_gmail(need_write: bool = False) -> bool:
+        return await _gmail_backend(need_write=need_write) == "gmail"
 
     async def email_search(args: dict[str, Any]) -> ToolOutcome:
         query = str(args.get("query") or "").strip()
         folder = str(args.get("folder") or "INBOX").upper()
         limit = max(1, min(20, int(args.get("max_results") or 8)))
+        backend = await _gmail_backend(need_write=False)
 
-        if await _use_real_gmail(need_write=False):
+        if backend == "gmail":
             q_parts = []
             if query:
                 q_parts.append(query)
@@ -139,17 +146,21 @@ def register_email_tools(
             page = resp.json()
             has_more = bool(page.get("nextPageToken"))
             msg_stubs = page.get("messages") or []
-            items: list[dict[str, Any]] = []
-            for stub in msg_stubs[:limit]:
+            sem = asyncio.Semaphore(5)
+
+            async def _fetch_meta(stub: dict[str, Any]) -> dict[str, Any] | None:
                 mid = stub["id"]
-                mresp = await google_oauth.request_google_api(
-                    "GET",
-                    f"{GMAIL_BASE}/messages/{mid}",
-                    params={
-                        "format": "metadata",
-                        "metadataHeaders": ["From", "To", "Subject", "Date", "Message-ID"],
-                    },
-                )
+                async with sem:
+                    mresp = await google_oauth.request_google_api(
+                        "GET",
+                        f"{GMAIL_BASE}/messages/{mid}",
+                        params={
+                            "format": "metadata",
+                            "metadataHeaders": ["From", "To", "Subject", "Date", "Message-ID"],
+                        },
+                    )
+                if mresp.status_code == 404:
+                    return None
                 if mresp.status_code != 200:
                     raise ValueError("部分 Gmail 元数据读取失败，不能确认完整结果")
                 md = mresp.json()
@@ -158,26 +169,28 @@ def register_email_tools(
                     for h in ((md.get("payload") or {}).get("headers") or [])
                 }
                 sender = hdrs.get("from", "")
-                items.append(
-                    {
-                        "id": mid,
-                        "thread_id": md.get("threadId", ""),
-                        "sender": sender,
-                        "trusted_sender": await _is_trusted_contact(sender),
-                        "subject": hdrs.get("subject", "(无主题)"),
-                        "date": hdrs.get("date", ""),
-                        "snippet": md.get("snippet", "")[:220],
-                    }
-                )
+                return {
+                    "id": mid,
+                    "thread_id": md.get("threadId", ""),
+                    "sender": sender,
+                    "trusted_sender": await _is_trusted_contact(sender),
+                    "subject": hdrs.get("subject", "(无主题)"),
+                    "date": hdrs.get("date", ""),
+                    "snippet": md.get("snippet", "")[:220],
+                }
+
+            fetched = await asyncio.gather(*(_fetch_meta(stub) for stub in msg_stubs[:limit]))
+            items: list[dict[str, Any]] = [item for item in fetched if item is not None]
             source = "gmail_api"
-        elif settings.enable_local_mail_cal_sandbox:
+        elif backend == "sandbox":
             ctx = get_tenant_context()
             async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 stmt = select(LocalEmailRecord).where(
                     LocalEmailRecord.tenant_id == ctx.tenant_id,
                     LocalEmailRecord.user_id == ctx.user_id,
-                    LocalEmailRecord.folder == folder,
                 )
+                if folder != "ALL":
+                    stmt = stmt.where(LocalEmailRecord.folder == folder)
                 if query:
                     tokens = [t.strip() for t in re.split(r"[\s,，]+", query) if t.strip() and t.upper() != "OR"]
                     conds = []
@@ -188,6 +201,7 @@ def register_email_tools(
                                 LocalEmailRecord.subject.ilike(like),
                                 LocalEmailRecord.body_text.ilike(like),
                                 LocalEmailRecord.sender.ilike(like),
+                                LocalEmailRecord.recipient.ilike(like),
                             )
                         )
                     if conds:
@@ -343,11 +357,14 @@ def register_email_tools(
         in_reply_to = str(args.get("in_reply_to") or "").strip()
         if not to or not subject:
             return ToolOutcome(content="创建草稿需要提供收件人 (to) 和主题 (subject)。", ok=False)
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", to):
+            return ToolOutcome(content=f"收件人邮箱格式无效：{to}", ok=False)
 
         draft_key = str(args.get("_action_id") or uuid.uuid4().hex)
         msg_id_hdr = f"<draft-{draft_key[:32]}@aegis.local>"
+        backend = await _gmail_backend(need_write=True)
 
-        if await _use_real_gmail(need_write=True):
+        if backend == "gmail":
             raw = _build_rfc2822_raw(
                 to=to, subject=subject, body=body, message_id=msg_id_hdr, in_reply_to=in_reply_to
             )
@@ -358,7 +375,7 @@ def register_email_tools(
             resp.raise_for_status()
             draft_id = str(resp.json().get("id") or "")
             source = "gmail_api"
-        elif settings.enable_local_mail_cal_sandbox:
+        elif backend == "sandbox":
             ctx = get_tenant_context()
             draft_id = f"draft_{draft_key[:32]}"
             async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
@@ -442,23 +459,28 @@ def register_email_tools(
         action_id = str(args.get("_action_id") or uuid.uuid4().hex)
         if not to or not subject:
             return ToolOutcome(content="发送邮件必须提供收件人 (to) 与主题 (subject)。", ok=False)
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", to):
+            return ToolOutcome(content=f"收件人邮箱格式无效：{to}", ok=False)
 
         det_msgid = f"<aegis-{action_id[:32]}@aegis.local>"
+        backend = await _gmail_backend(need_write=True)
 
-        if await _use_real_gmail(need_write=True):
-            # Pre-send dedupe check in Sent folder by deterministic Message-ID
-            check_resp = await google_oauth.request_google_api(
-                "GET",
-                f"{GMAIL_BASE}/messages",
-                params={"q": f"in:sent rfc822msgid:{det_msgid}", "maxResults": 1},
-            )
-            if check_resp.status_code == 200 and (check_resp.json().get("messages") or []):
-                existing_id = check_resp.json()["messages"][0]["id"]
-                return ToolOutcome(
-                    content=f"检测到同 action_id 邮件已在已发送中存在（id={existing_id}），幂等跳过重复发送。",
-                    details={"card_type": "email_sent", "source": "gmail_api", "message_id": existing_id, "deduped": True, "to": to, "subject": subject},
-                    provenance="private_email",
+        if backend == "gmail":
+            # Pre-send dedupe check in Sent folder only when gmail_read is also granted.
+            st_cur = await google_oauth.get_status()
+            if st_cur.capabilities.get("gmail_read"):
+                check_resp = await google_oauth.request_google_api(
+                    "GET",
+                    f"{GMAIL_BASE}/messages",
+                    params={"q": f"in:sent rfc822msgid:{det_msgid}", "maxResults": 1},
                 )
+                if check_resp.status_code == 200 and (check_resp.json().get("messages") or []):
+                    existing_id = check_resp.json()["messages"][0]["id"]
+                    return ToolOutcome(
+                        content=f"检测到同 action_id 邮件已在已发送中存在（id={existing_id}），幂等跳过重复发送。",
+                        details={"card_type": "email_sent", "source": "gmail_api", "message_id": existing_id, "deduped": True, "to": to, "subject": subject},
+                        provenance="private_email",
+                    )
 
             raw = _build_rfc2822_raw(
                 to=to, subject=subject, body=body, message_id=det_msgid, in_reply_to=in_reply_to
@@ -470,7 +492,7 @@ def register_email_tools(
             resp.raise_for_status()
             sent_id = str(resp.json().get("id") or "")
             source = "gmail_api"
-        elif settings.enable_local_mail_cal_sandbox:
+        elif backend == "sandbox":
             ctx = get_tenant_context()
             async with db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
                 dup = (

@@ -41,7 +41,8 @@ def current_constraints(history):
     # 仅互斥的同类预算采用最新值。过敏、禁令等约束累加保留。
     active, stale = {}, set()
     for text in history:
-        for value in re.split(r"[。！？\n;；，,]+", text):
+        normalized = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
+        for value in re.split(r"[。！？\n;；，,]+", normalized):
             value = value.strip()
             if not value or value == "无":
                 continue
@@ -270,9 +271,15 @@ class StructuredCompactor:
         for i, part in enumerate(parts):
             for old in obsolete:
                 part = part.replace(old, "")
-            for amount in stale_values:
-                if amount:
-                    part = re.sub(r"(?<!\d)" + re.escape(amount) + r"(?!\d)", "旧预算已失效", part)
+            # Only scrub obsolete budget numbers in goal/constraints/conclusions (never inside entity anchors/dates).
+            if i != 4:
+                for amount in stale_values:
+                    if amount and (len(amount) >= 3 or re.search(r"[¥$￥元]|CNY|USD", amount, re.I)):
+                        part = re.sub(
+                            r"(?<![A-Za-z0-9\-/])" + re.escape(amount) + r"(?![A-Za-z0-9\-/])",
+                            "旧预算已失效",
+                            part,
+                        )
             parts[i] = part.strip("； ")
         if constraints:
             # 用户明确给出的条件优先，保留摘要中不冲突的其他限制。

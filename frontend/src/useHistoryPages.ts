@@ -43,7 +43,7 @@ export function useHistoryPages(report: (message: string) => void) {
     setTree(prev => mergeLatest(prev, page));
     setSessions(prev => {
       const main = prev.filter(s => s.session_kind === "main");
-      return distinct([...list.sessions, ...main, ...(loadedSessions.current ? prev : []), page.session]);
+      return distinct([...list.sessions, page.session, ...main, ...(loadedSessions.current ? prev : [])]);
     });
     if (!loadedSessions.current) setCursor(list.next_cursor);
   }, []);

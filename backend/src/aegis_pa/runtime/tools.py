@@ -100,6 +100,8 @@ class ToolSpec:
             if key not in args or not isinstance(definition, dict):
                 continue
             kind, value = definition.get("type"), args[key]
+            if value is None and key not in required:
+                continue
             if isinstance(kind, str) and kind in types and type(value) not in types[kind]:
                 errors.append(f"{key} 必须是 {kind}")
             if definition.get("enum") and value not in definition["enum"]:

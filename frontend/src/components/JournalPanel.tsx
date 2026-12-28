@@ -25,6 +25,7 @@ type Page = { items: Item[]; total: number; next_offset: number | null };
 type Source = {
   id: string;
   title: string;
+  category?: string;
   started_at: string;
   status: string;
   summary: string;
@@ -65,7 +66,7 @@ type Answer = {
   answer: string;
   status: string;
   data?: { scenario?: string; branches?: {role:string; count:number; partial:boolean}[] };
-  evidence?: { ref?: number | string; id?: string; title?: string; role?: string; topic?: string; url?: string; text?: string; cited?: boolean }[];
+  evidence?: { ref?: number | string; id?: string; title?: string; quote?: string; role?: string; topic?: string; url?: string; text?: string; cited?: boolean }[];
 };
 type Job = {
   id: string;
@@ -165,7 +166,7 @@ function formatReport(report: Report) {
 }
 const blank: Page = { items: [], total: 0, next_offset: null };
 
-export function JournalPanel() {
+export function JournalPanel({ onChanged }: { onChanged?: () => void } = {}) {
   const [tab, setTab] = useState<(typeof tabs)[number]>("会议回查");
   const [question, setQuestion] = useState("");
   const [reply, setReply] = useState<Answer>();
@@ -321,7 +322,7 @@ export function JournalPanel() {
                   if (x.cited === false) return null;
                   const id = x.id || (typeof x.ref === "string" ? x.ref : undefined);
                   if (id) return <button key={i} className={btn} onClick={() => evidence(id)}>
-                    原文 {i+1} · {x.title ?? x.text?.slice(0,32)}
+                    原文 {i+1} · {x.title ?? x.quote?.slice(0, 32) ?? x.text?.slice(0,32)}
                   </button>;
                   if (x.url && /^https?:\/\//i.test(x.url)) return <a key={i} className="block underline" href={x.url} target="_blank" rel="noreferrer noopener">{x.topic} · {x.text?.slice(0,55)}</a>;
                   return <p key={i} className="text-xs">{labels[x.role ?? ""]} · {x.text}</p>;
@@ -391,7 +392,13 @@ export function JournalPanel() {
                         key={j.id}
                         onClick={() =>
                           void act(() =>
-                            read("jobs/" + j.id + "/retry?extract=true", {}),
+                            read(
+                              "jobs/" +
+                                j.id +
+                                "/retry" +
+                                (s.category === "meeting_copilot" ? "?extract=true" : ""),
+                              {},
+                            ),
                           )
                         }
                       >
@@ -416,16 +423,20 @@ export function JournalPanel() {
               className="flex flex-wrap gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                const values = Object.fromEntries(
-                  new FormData(e.currentTarget),
-                );
-                void act(() => read("preferences", values));
+                const form = e.currentTarget;
+                const values = Object.fromEntries(new FormData(form));
+                void act(async () => {
+                  await read("preferences", values);
+                  form.reset();
+                });
               }}
             >
               <input
                 className={input}
                 name="fact_key"
                 placeholder="travel.hotel_budget"
+                pattern="[a-z][a-z0-9_.-]{1,63}"
+                title="请使用小写字母开头，仅含小写字母、数字、下划线、点或连字符"
                 required
               />
               <input
@@ -656,7 +667,8 @@ export function JournalPanel() {
                     description: f.get("description"),
                     steps: f.getAll("steps"),
                     sections: String(f.get("sections"))
-                      .split("，")
+                      .split(/[,，、]+/)
+                      .map((s) => s.trim())
                       .filter(Boolean),
                   }),
                 );
@@ -819,7 +831,10 @@ export function JournalPanel() {
                 <button
                   className={btn}
                   onClick={() =>
-                    void act(() => read("notices/" + n.id + "/ack", {}))
+                    void act(async () => {
+                      await read("notices/" + n.id + "/ack", {});
+                      onChanged?.();
+                    })
                   }
                 >
                   已读

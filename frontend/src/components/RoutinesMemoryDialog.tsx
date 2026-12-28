@@ -7,9 +7,10 @@ import type { MCPServerStatus, MemoryItem, RoutineItem } from "../types";
 interface RoutinesMemoryDialogProps {
   open: boolean;
   onClose: () => void;
+  onMemoryChanged?: () => void;
 }
 
-export function RoutinesMemoryDialog({ open, onClose }: RoutinesMemoryDialogProps) {
+export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: RoutinesMemoryDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [tab, setTab] = useState<"routines" | "memory" | "journal" | "mcp">("routines");
@@ -74,9 +75,12 @@ export function RoutinesMemoryDialog({ open, onClose }: RoutinesMemoryDialogProp
 
   const handleToggleRoutine = async (r: RoutineItem) => {
     setBusy(true);
+    setStatusMsg("");
     try {
       await api.toggleRoutine(r.id, !r.enabled);
       await loadAll();
+    } catch (err) {
+      setStatusMsg(`切换状态失败：${(err as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -155,7 +159,7 @@ export function RoutinesMemoryDialog({ open, onClose }: RoutinesMemoryDialogProp
       </div>
 
       <div className="max-h-[70vh] space-y-4 overflow-y-auto p-5 text-[13px]">
-        {tab === "journal" && open && <JournalPanel />}
+        {tab === "journal" && open && <JournalPanel onChanged={onMemoryChanged} />}
         {tab === "routines" && (
           <div className="space-y-3">
             <p className="text-xs text-[var(--text-secondary)]">
@@ -170,6 +174,11 @@ export function RoutinesMemoryDialog({ open, onClose }: RoutinesMemoryDialogProp
                   <div className="flex items-center gap-2">
                     <Clock className="h-4 w-4 text-[var(--accent)]" />
                     <span className="font-semibold text-[var(--text-primary)]">{r.name}</span>
+                    {r.status === "PAUSED_FAILURE" && (
+                      <span className="rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-medium text-red-700">
+                        连续失败 {r.consecutive_failures} 次已熔断
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 text-xs">
                     <span className="font-mono text-[var(--text-muted)]">{r.last_verdict}</span>
@@ -259,6 +268,11 @@ export function RoutinesMemoryDialog({ open, onClose }: RoutinesMemoryDialogProp
                   </div>
                 ))
               )}
+              {memories.length > 20 && (
+                <p className="text-right text-[11px] text-[var(--text-muted)]">
+                  仅展示最近 20 条，共 {memories.length} 条记忆条目
+                </p>
+              )}
             </div>
 
             {dreamsMd && (
@@ -307,6 +321,11 @@ export function RoutinesMemoryDialog({ open, onClose }: RoutinesMemoryDialogProp
                   {s.tools_registered.length > 0 && (
                     <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
                       {s.tools_registered.join(", ")}
+                    </div>
+                  )}
+                  {s.drifts && s.drifts.length > 0 && (
+                    <div className="mt-1.5 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-800">
+                      Schema 漂移告警：{s.drifts.join("；")}
                     </div>
                   )}
                 </div>
