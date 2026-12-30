@@ -86,8 +86,19 @@ def _normalize_city(city: str) -> str:
 def _lunar_str(d: date) -> str:
     try:
         ld = LunarDate.fromSolarDate(d.year, d.month, d.day)
+        if ld.toSolarDate() != d:
+            return "农历换算超出范围"
         leap = "闰" if ld.isLeapMonth else ""
-        return f"农历 {ld.year}年{leap}{ld.month}月{ld.day}日"
+        label = f"农历 {ld.year}年{leap}{ld.month}月{ld.day}日"
+        if ld.month == 1 and ld.day == 1 and not ld.isLeapMonth:
+            return label + "，正月初一（春节）"
+        # The last month need not have thirty days. Test the actual lunar boundary.
+        if ld.month == 12 and ld.day >= 29:
+            following = d + timedelta(days=1)
+            nxt = LunarDate.fromSolarDate(following.year, following.month, following.day)
+            if (nxt.year, nxt.month, nxt.day) == (ld.year + 1, 1, 1):
+                return label + "，除夕（次日为正月初一）"
+        return label
     except Exception:
         return "农历换算超出范围"
 

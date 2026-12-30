@@ -654,6 +654,12 @@ class HITLApprovalManager:
         out = self._to_dict(rec)
         out["idempotent_replay"] = replay
         out["tool_result_node"] = await SessionTreeStore.stage_approval_receipt(sess, rec)
+        if auto_resume and out["tool_result_node"] is None:
+            # An intervening question or branch switch can leave an older card detached.
+            # Never rerun the current main-session prompt as that card's continuation.
+            current = await SessionTreeStore.lock_session(sess, rec.session_id)
+            if current and current.session_kind == "main":
+                auto_resume = False
         out["pending_remaining"], resume_id = await stage_approval_followup(
             sess, rec, auto_resume=auto_resume and not replay,
         )

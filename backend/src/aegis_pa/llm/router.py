@@ -6,15 +6,13 @@ import logging
 import math
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Awaitable
+from typing import Any
 
 import httpx
 
-from aegis_pa.runtime.deadline import DeadlineClient
-
 from aegis_pa.config import Settings
-from aegis_pa.runtime.budget import budgeted, current_budget, reservation
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import UsageEntryRecord
 from aegis_pa.harness.observability import (
@@ -26,13 +24,31 @@ from aegis_pa.harness.observability import (
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.gateway import (
     EndpointPool,
+    UpstreamEndpoint,
     enforce_tenant_llm_quota,
     stream_with_ttft_and_hedge,
 )
 from aegis_pa.llm.providers import ProviderRegistry
+from aegis_pa.runtime.budget import budgeted, current_budget, reservation
+from aegis_pa.runtime.deadline import DeadlineClient
 from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
+
+
+def _distinct_tiers(candidates: list[UpstreamEndpoint], tier: str) -> list[UpstreamEndpoint]:
+    """Two role names for the same server and account provide no failover capacity."""
+    if len(candidates) != 2 or {ep.tier for ep in candidates} != {"main", "fast"}:
+        return candidates
+    first, second = candidates
+    if (tier in {"main", "fast"}
+            and first.provider == second.provider
+            and first.base_url == second.base_url
+            and first.api_key == second.api_key
+            and first.model == second.model
+            and first.extra_headers == second.extra_headers):
+        return [first if first.tier == tier else second]
+    return candidates
 
 
 @dataclass
@@ -260,6 +276,12 @@ class LLMRouter:
             candidates.extend(ep for ep in self.endpoint_pool.rank_endpoints(
                 tier="main", sticky_key=sticky_key, cooldowns=cooldowns
             ) if ep.tier == "main" and ep.id not in existing)
+
+        # In single-provider mode a first-token timeout must not cancel a
+        # generation just to resubmit it to the very same queue. Explicit
+        # endpoint pools and model overrides retain their routing policy.
+        if not self.settings.model_main_pool_json and not model_override:
+            candidates = _distinct_tiers(candidates, tier)
 
         raw, chosen_ep, fallback_used = await stream_with_ttft_and_hedge(
             candidates=candidates,

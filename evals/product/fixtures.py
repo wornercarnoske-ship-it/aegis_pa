@@ -1,7 +1,7 @@
 """Synthetic inputs for the assistant scenarios. No user mailbox or external data feeds."""
 
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -84,7 +84,10 @@ async def state(db):
 async def search(*, query, **kwargs):
     def page(name, text, slug, published=""):
         return {
-            "title": name, "snippet": text, "url": "https://example.org/" + slug, "published_date": published
+            "title": name,
+            "snippet": text,
+            "url": "https://example.org/" + slug,
+            "published_date": published,
         }
 
     year = datetime.now(ZONE).year
@@ -93,6 +96,11 @@ async def search(*, query, **kwargs):
         items = [
             page(name, f"2027-05-18 单人每晚 {price} 元", f"hotel-{i}")
             for i, (name, price) in enumerate(PRICES)
+        ]
+    elif "上海" in query and "静安" in query and "酒店" in query:
+        items = [
+            page("枫桥酒店", "静安寺附近，单人每晚 520 元", "jingan-1"),
+            page("晴川酒店", "静安寺附近，单人每晚 680 元", "jingan-2"),
         ]
     elif "海风" in query and "阅读" in query:
         items = [
@@ -138,15 +146,20 @@ def feed(request):
             ]
         }
     elif url.host == "api.open-meteo.com":
-        lo, hi = {24.48: (21, 28), 36.07: (12, 19)}[float(url.params["latitude"])]
+        latitude = float(url.params["latitude"])
+        lo, hi = {
+            24.48: (21, 28), 36.07: (12, 19), 30.2741: (12, 20), 39.9042: (8, 14),
+        }[latitude]
+        tomorrow = (datetime.fromisoformat(day) + timedelta(days=1)).date().isoformat()
+        rain = latitude == 39.9042
         data = {
             "current": {"time": day + "T08:00", "temperature_2m": lo + 1, "weather_code": 2},
             "daily": {
-                "time": [day],
-                "temperature_2m_max": [hi],
-                "temperature_2m_min": [lo],
-                "weather_code": [2],
-                "precipitation_probability_max": [5],
+                "time": [day, tomorrow],
+                "temperature_2m_max": [hi, hi + 1],
+                "temperature_2m_min": [lo, lo + 1],
+                "weather_code": [2, 61 if rain else 2],
+                "precipitation_probability_max": [5, 80 if rain else 5],
             },
         }
     elif url.host == "open.er-api.com":
@@ -180,7 +193,7 @@ def isolated_feeds(model_clients):
     send = httpx.AsyncClient.send
 
     async def only_model(self, request, **kwargs):
-        if self in model_clients:
+        if self in model_clients or isinstance(self._transport, httpx.ASGITransport):
             return await send(self, request, **kwargs)
         return feed(request)
 

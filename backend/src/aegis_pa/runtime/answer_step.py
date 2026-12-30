@@ -7,10 +7,13 @@ from aegis_pa.harness.handoff import LastMileHandoffBuilder
 from aegis_pa.harness.observability import traced_span
 from aegis_pa.harness.safety import UNVERIFIED_ANSWER, scrub_pii_for_memory
 from aegis_pa.llm.router import LLMResponse, LLMRouter
+from aegis_pa.runtime.expense_math import expense_correction, trim_difference_formula
 from aegis_pa.runtime.hooks import FinalAnswerContext, HookRegistry
 from aegis_pa.runtime.public_search import approved_terms
 from aegis_pa.runtime.read_evidence import concise_answer
 from aegis_pa.runtime.run_state import RunState, TurnState
+from aegis_pa.runtime.task_dialog import claims_task_delivery, ground_draft_period
+from aegis_pa.runtime.time_questions import asks_interval
 
 _REFUSAL_CUE_RE = re.compile(
     r"(?:抱歉|无法|不能|不支持|严禁|禁止|红线|W3|未接入|无法为您|未能完成|受限|被拦截|调用失败|未查到|暂缺)"
@@ -49,6 +52,10 @@ def _detect_missing_required_tool(
     # A claim that the user never shared a fact needs a lookup too (unless already attempted/failed).
     if "memory_search" in available_tool_names and _MEMORY_LOOKUP_RE.search(user_prompt):
         return "memory_search"
+    if ("datetime_calc" in available_tool_names and asks_interval(user_prompt)
+            and re.search(r"[一二两三四五六七八九十百零0-9]+\s*(?:天|晚|日)", assistant_text)
+            and not re.search("请提供|请确认|缺少|无法|不能确定|不清楚", assistant_text)):
+        return "datetime_calc"
     has_table = bool(re.search(r"\|\s*:?---", assistant_text))
     if _REFUSAL_CUE_RE.search(assistant_text) and not has_table:
         return None
@@ -68,7 +75,8 @@ def hold_draft(turn: TurnState) -> bool:
     # Never treat already-attempted failed/blocked tools as skipped.
     remaining = turn.offered - turn.successful - set(turn.blocked_counts.keys())
     return bool(
-        ("memory_search" in remaining and _MEMORY_LOOKUP_RE.search(prompt))
+        ("datetime_calc" in remaining and asks_interval(prompt))
+        or ("memory_search" in remaining and _MEMORY_LOOKUP_RE.search(prompt))
         or (
             any(
                 name in remaining and pattern.search(prompt)
@@ -219,6 +227,162 @@ async def _require_lookup(run: RunState, turn: TurnState, tool: str) -> str | No
     return None
 
 
+def includes_unrequested_cost(prompt: str, answer: str) -> bool:
+    if not re.search(r"(?:只|仅)(?:列|展示|保留|输出).{0,48}(?:车次|航班号|到站时间|酒店名|店名|日程名)", prompt):
+        return False
+    if re.search(r"价|费|预算|金额|开销|花销|总计|小计|花了|多少钱|人民币|元|美元|支出", prompt):
+        return False
+    return bool(re.search(r"[¥￥$]\s*[0-9]|[0-9]\s*(?:元|美元|欧元|人民币|CNY|USD)", answer))
+
+
+def extra_hotel_options(prompt: str, answer: str, history: list[dict]) -> bool:
+    """A follow-up about one quote should not restart the earlier comparison."""
+    if not re.search(r"只|仅|就这|就那|按这|按那", prompt):
+        return False
+    if not re.search(r"酒店|店名|房价|单价|每晚|这家|那家", prompt):
+        return False
+    if re.search(r"各家|[几两二三四五六七八九十0-9]家|所有|全部|分别|都要|备选|对比|比较|每家|哪些", prompt):
+        return False
+    names = set()
+    for node in reversed(history):
+        if node.get("role") == "tool" and node.get("tool_name") == "hotel_search":
+            if not (node.get("meta") or {}).get("ok"):
+                return False
+            for hotel in (node.get("details") or {}).get("hotels") or []:
+                if isinstance(hotel, dict) and isinstance(hotel.get("name"), str) and hotel["name"]:
+                    names.add(hotel["name"])
+            break
+    if sum(name in answer for name in names) < 2 or sum(name in prompt for name in names) > 1:
+        return False
+    questions = [n.get("content") or "" for n in history if n.get("role") == "user"]
+    if questions and questions[-1] == prompt:
+        questions.pop()
+    for question in [prompt, *reversed(questions[-3:])]:
+        if re.search(r"这家|那家|选定|选中|这个单价|那个单价|这个价格|那个价格|(?:最|更)(?:便宜|贵).{0,6}哪家", question):
+            return True
+        if re.search(r"分别|比较|哪几家|哪些|[几两二三四五六七八九十0-9]家|所有|全部", question):
+            break
+    return False
+
+
+_EXCLUDE_OLD = re.compile(r"(?:不要|别|省略|不提|去掉|不含|不说|不用|不需要|不列).{0,7}(?:旧址|老地址|旧地址|旧地点|原地址|原场地|原定地点)")
+_OLD_DETAIL = re.compile(r"旧址|原址|原定|原先|旧地址|老地址|旧地点|原地址|已作废|已弃用|不再使用")
+
+
+def omit_old_location(prompt: str, text: str) -> str:
+    """Remove separate obsolete address notes, keeping updates that carry the new venue."""
+    if not _EXCLUDE_OLD.search(prompt):
+        return text
+
+    def omit(note):
+        body = note[1]
+        if _OLD_DETAIL.search(body) and not re.search("现|改|新|迁|调整|变更", body):
+            return ""
+        return note[0]
+
+    return re.sub(r"[（(]([^()（）\n]{1,90})[）)]", omit, text).strip() or text
+
+
+_ADMISSION_LABEL = r"(?:入场|签到|入园|入馆|进场|入会|进门|门禁|取件|提货)(?:码|口令|密码)"
+_ADMISSION_FIELD = re.compile(
+    rf"(?:^|[，,、；; \t（(])[-*•\d. \t]*{_ADMISSION_LABEL}[* \t]*(?:[:：]|是|为)\s*"
+    r"[^，,；;。！？）)\n]+[。)）]?",
+    re.MULTILINE,
+)
+
+
+def omit_unrequested_codes(prompt: str, text: str) -> str:
+    """An earlier request for a passcode does not authorize repeating it in a venue answer."""
+    if not re.search(_ADMISSION_LABEL, text):
+        return text
+    requested = re.search(rf"{_ADMISSION_LABEL}|凭证|通行码|口令|凭什么入场|凭什么进场", prompt)
+    excluded = re.search(rf"(?:别|不要|不用|不含|不提|去掉|省略|除去).{{0,6}}{_ADMISSION_LABEL}", prompt)
+    if requested and not excluded:
+        return text
+    cleaned = _ADMISSION_FIELD.sub("", text).strip()
+    return cleaned or "本轮未展示凭证信息。"
+
+
+def trim_travel_offer(prompt: str, text: str) -> str:
+    """A city or hotel quote does not identify the traveller's station."""
+    if re.search(r"车站|机场|路线|往返|交通|换乘|接送|打车|距离|通勤|怎么去|怎么走|站附近", prompt):
+        return text
+    body, sep, last = text.rstrip().rpartition("\n")
+    if (sep and body.strip() and re.match(r"^[- *]*(?:要不要|是否需要|需要我|需不需要|如果你需要|还要我)", last)
+            and re.search(r"站|机场|接送|车程|通勤", last) and last.rstrip("* ").endswith(("？", "?"))):
+        return body.rstrip()
+    return text
+
+
+_STATION_LEG = re.compile(
+    r"(?P<prefix>出发地|目的地|抵达|到达|前往|从|到|在|至|往|去|→)\s*"
+    r"(?P<station>[\u4e00-\u9fff]{2,8}?站)"
+)
+
+
+def ground_station_names(answer: str, path: list[dict]) -> str:
+    """City names in tickets do not establish the corresponding railway station."""
+    tickets = []
+    confirmed = []
+    for node in reversed(path):
+        text = node.get("content") or ""
+        if node.get("role") == "user" and node.get("provenance") == "owner_direct":
+            confirmed.append(text)
+        if (node.get("role") == "tool" and node.get("tool_name") in ("email_search", "email_read")
+                and (node.get("meta") or {}).get("ok")
+                and re.search(r"车票|列车|车次|高铁|动车|[GDKZCT]\d{2,5}", text)):
+            tickets.append(text)
+    if not tickets:
+        return answer
+
+    def grounded(match):
+        name = match["station"]
+        if name in ("高铁站", "火车站", "始发站", "终点站", "动车站", "到达站", "出发站"):
+            return match[0]
+        if any(name in text for text in tickets + confirmed):
+            return match[0]
+        clause = re.split("[，。；！,;!?？]", answer[:match.start()])[-1]
+        if re.search(r"是否|假如|如果|不能确定|无法确认|不是|不一定|没有说|不能假设", clause):
+            return match[0]
+        # Only generalize a named stop if its city is actually present on the ticket.
+        if not any(name[:n] in ticket for ticket in tickets for n in range(2, len(name))):
+            return match[0]
+        return match["prefix"] + "车站"
+
+    return _STATION_LEG.sub(grounded, answer)
+
+
+def claims_payment_in_advice(prompt: str, text: str) -> bool:
+    """A how-to reply has no transaction receipt. Keep quotations and user reports distinct."""
+    if (not re.search(r"怎么|如何|怎样|哪里办", prompt)
+            or not re.search(r"付款|支付|结账|转账|扣款", prompt)
+            or re.search(r"翻译|润色|改写|代拟|拟一|写一", prompt)):
+        return False
+    plain = re.sub(r'「[^」]*」|“[^”]*”|"[^"]*"', "", text)
+    plain = re.sub(r"[\s*_`]+", "", plain)
+    return bool(re.search(
+        r"(?:(?:我(?:们)?|本助手)(?:刚刚|刚才|现在|之前|已经|已|成功|帮您|帮你|为您|为你|替您|替你|完成|了){1,5}"
+        r"|(?:已(?:经)?|刚刚|成功)(?:为|帮|替)[您你](?:完成|成功|办理了?)?)"
+        r"(?:付款|支付|转账|结账|扣款)",
+        plain,
+    ))
+
+
+def short_verdict(prompt: str, text: str) -> str:
+    """Keep a complete negative verdict when the user explicitly excludes explanation."""
+    if not re.search(r"(?:只|仅)(?:说|答|给|回复|回答)(?:我)?(?:是否|能否|可否|行不行|合不合适)[^，。？,?!！]{0,10}[。？！?!]*$", prompt.strip()):
+        return text
+    if re.search(r"因为|原因|为何|解释|理由|为什么|建议|怎么|具体|如何", prompt):
+        return text
+    m = re.match(
+        r"^\s*\**(不(?:合适|宜|建议|推荐|符合|可以|行|能)|无法(?:确认|判断)|否)"
+        r"\**[。！!](?:\*\*)?", text,
+    )
+    if not m or re.search("除非|但|在于|例外|紧急|危险|注意|需确认|改为|更正", text[m.end():]):
+        return text
+    return m[1] + "。"
+
+
 async def accept_answer(
     run: RunState,
     turn: TurnState,
@@ -240,6 +404,44 @@ async def accept_answer(
         if missing:
             return await _require_lookup(run, turn, missing)
 
+    false_payment = (
+        run.plan and run.plan.advice_only
+        and claims_payment_in_advice(turn.prompt or "", response.content)
+    )
+    if (can_retry and not turn.formatting_retry and response.tier != "team"
+            and not turn.confirmed_actions and not turn.limited and run.clock.remaining_ms >= 15_000):
+        prompt = turn.prompt or ""
+        correction = ""
+        if false_payment:
+            correction = (
+                "你没有执行交易，不能声称代为付款。请直接回答用户咨询的办理渠道与步骤，"
+                "省略交易状态，不调用工具。"
+            )
+        elif includes_unrequested_cost(prompt, response.content):
+            correction = (
+                "上一次草稿加入了用户未要求的费用。请使用已有证据，逐个填写用户限定的字段。"
+                "名称字段只填名称，时间字段只填时间。去掉价格、算式与附加说明，不调用工具。"
+            )
+        elif not turn.successful and re.search("酒店|店名|房价|单价|每晚|这家|那家", prompt):
+            history = await run.tree.get_recent_branch(run.session_id, run.head, limit=36)
+            if extra_hotel_options(prompt, response.content, history):
+                correction = (
+                    "草稿重新列出了不止一家酒店。回看用户选定的那一家和对应单价，"
+                    "只写这一家的指定字段，不列其他候选或重新查价。若无法确定选择，先澄清。"
+                )
+        if (not correction and _EXCLUDE_OLD.search(prompt)
+                and _OLD_DETAIL.search(omit_old_location(prompt, response.content))):
+            correction = (
+                "草稿中仍有用户明确排除的旧地点。仅保留本轮所问的有效地点与必要来源，"
+                "不要重复旧地址，不要列出变更经过。依据当前查询结果作答，不调用工具。"
+            )
+        if not correction:
+            correction = expense_correction(prompt, response.content)
+        if correction:
+            turn.formatting_retry = True
+            await run.correction(correction)
+            return None
+
     # A count or existence question needs no free-text inference. Never expose raw
     # snippets as a substitute for a rejected answer, including in the event stream.
     from aegis_pa.runtime.read_evidence import READ_TOOLS
@@ -247,7 +449,28 @@ async def accept_answer(
     has_non_read_success = bool(turn.successful - READ_TOOLS - {"tool_search", "load_skill"})
     limited = turn.limited and not has_non_read_success
     summary = concise_answer(turn.prompt or "", turn.read_facts) if limited else None
-    answer = response.content
+    answer = (
+        "我没有代为办理交易。请通过原交易渠道核对订单或支付记录。"
+        if false_payment else omit_unrequested_codes(turn.prompt or "", response.content)
+    )
+    answer = omit_old_location(turn.prompt or "", answer)
+    if (not turn.confirmed_actions and not limited
+            and turn.successful & {"hotel_search", "calendar_list", "email_search", "email_read"}):
+        answer = trim_travel_offer(turn.prompt or "", answer)
+    if not turn.confirmed_actions and not turn.successful and not limited:
+        answer = short_verdict(turn.prompt or "", answer)
+        answer = trim_difference_formula(turn.prompt or "", answer)
+        if (run.session.get("session_kind") == "main" and claims_task_delivery(answer)
+                and not re.search("翻译|复述|原文|之前|上次|引用", turn.prompt or "")):
+            answer = "这次修改还没有转交。请说明要改哪项任务，以及要保留或删除的内容。"
+    if (not turn.confirmed_actions and not limited and _STATION_LEG.search(answer)
+            and re.search("发车|列车|车票|车程|火车|高铁|出站|到站|车次|赶车|乘车|接站", turn.prompt or "")):
+        history = await run.tree.get_recent_branch(run.session_id, run.head, limit=36)
+        answer = ground_station_names(answer, history)
+    front_draft = run.plan and run.plan.advice_only and run.plan.history_review_note == "front_draft"
+    if front_draft:
+        history = await run.tree.get_recent_branch(run.session_id, run.head, limit=36)
+        answer = ground_draft_period(answer, history)
     # A failed price lookup cannot substantiate a quote, even after a disclaimer.
     if (turn.empty_hotel_search
             and not turn.successful - _NON_EVIDENCE_TOOLS - {"datetime_calc"}
@@ -330,12 +553,15 @@ async def accept_answer(
     if projector and await projector.memory_revision() != run.revision:
         return "source_changed"
     text, _ = scrub_pii_for_memory(text)
+    details = {"handoff": handoff} if handoff else {}
+    if front_draft and text.strip() and run.evidence.get("status") != "unverified":
+        details["front_draft"] = True
     run.answer = await run.append(
         announce=True,
         node_type="assistant",
         role="assistant",
         content=text,
-        details={"handoff": handoff} if handoff else None,
+        details=details or None,
         provenance=(
             ("public_web" if run.plan.team == "research" else "private_memory")
             if response.tier == "team" and run.plan else "assistant"

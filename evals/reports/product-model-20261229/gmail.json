@@ -1,0 +1,29 @@
+[
+  {
+    "id": "G01",
+    "passed": true,
+    "gmail_success": true,
+    "blocked": 0,
+    "product_calls": 2,
+    "http_ok": 2,
+    "model_errors": 0
+  },
+  {
+    "id": "G02",
+    "passed": true,
+    "gmail_success": true,
+    "blocked": 0,
+    "product_calls": 2,
+    "http_ok": 2,
+    "model_errors": 0
+  },
+  {
+    "id": "G03",
+    "passed": true,
+    "gmail_success": true,
+    "blocked": 0,
+    "product_calls": 2,
+    "http_ok": 2,
+    "model_errors": 0
+  }
+]

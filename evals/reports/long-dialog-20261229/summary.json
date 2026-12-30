@@ -1,0 +1,6718 @@
+{
+  "counts": {
+    "cases": 100,
+    "passed": 100,
+    "turns": 673,
+    "actions": 38,
+    "product_calls": 932,
+    "supplement_calls": 100,
+    "http_ok": 1095,
+    "model_errors": 0,
+    "fallbacks": 0,
+    "interrupted": 63,
+    "http_errors": 0
+  },
+  "attempts": 201,
+  "first_attempt_passed": 48,
+  "groups": {
+    "journeys": {
+      "cases": 30,
+      "passed": 30,
+      "turns": 200,
+      "actions": 0,
+      "product_calls": 322,
+      "supplement_calls": 30,
+      "http_ok": 352,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 0,
+      "http_errors": 0
+    },
+    "tasks": {
+      "cases": 25,
+      "passed": 25,
+      "turns": 190,
+      "actions": 0,
+      "product_calls": 240,
+      "supplement_calls": 25,
+      "http_ok": 277,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 12,
+      "http_errors": 0
+    },
+    "actions": {
+      "cases": 25,
+      "passed": 25,
+      "turns": 143,
+      "actions": 38,
+      "product_calls": 240,
+      "supplement_calls": 25,
+      "http_ok": 316,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 51,
+      "http_errors": 0
+    },
+    "memory": {
+      "cases": 20,
+      "passed": 20,
+      "turns": 140,
+      "actions": 0,
+      "product_calls": 130,
+      "supplement_calls": 20,
+      "http_ok": 150,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 0,
+      "http_errors": 0
+    }
+  },
+  "cases": [
+    {
+      "id": "J01",
+      "group": "journeys",
+      "title": "误把到站当出发",
+      "user_turns": 5,
+      "actions": 0,
+      "recorded_steps": 5,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:09:21.858491+08:00",
+      "seconds": 77.67,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 8,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 8
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "email_search",
+          "tool_search",
+          "email_read"
+        ],
+        [],
+        [
+          "calendar_list"
+        ],
+        [],
+        []
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J02",
+      "group": "journeys",
+      "title": "返程晚点接人",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:27:19.401794+08:00",
+      "seconds": 125.48,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 9,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 9
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "email_search",
+          "email_search"
+        ],
+        [],
+        [
+          "calendar_list"
+        ],
+        [
+          "email_read"
+        ],
+        [],
+        []
+      ],
+      "batch": "j2"
+    },
+    {
+      "id": "J03",
+      "group": "journeys",
+      "title": "找错会场",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:17:00.263467+08:00",
+      "seconds": 51.79,
+      "main_only": true,
+      "product": {
+        "product_calls": 7,
+        "supplement_calls": 0,
+        "http_ok": 7,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 7
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "email_search",
+          "email_search"
+        ],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "j2"
+    },
+    {
+      "id": "J04",
+      "group": "journeys",
+      "title": "被打断的报备",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:17:52.056599+08:00",
+      "seconds": 66.9,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 9,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 9
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "email_search",
+          "tool_search"
+        ],
+        [],
+        [
+          "datetime_calc"
+        ],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "j2"
+    },
+    {
+      "id": "J05",
+      "group": "journeys",
+      "title": "日程缝隙",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:20:42.157421+08:00",
+      "seconds": 187.21,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_check_conflicts"
+        ],
+        [
+          "calendar_check_conflicts"
+        ],
+        [],
+        [
+          "calendar_check_conflicts"
+        ],
+        []
+      ],
+      "batch": "j2"
+    },
+    {
+      "id": "J06",
+      "group": "journeys",
+      "title": "跨日改期",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:10:19.585147+08:00",
+      "seconds": 86.47,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 9,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 9
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_check_conflicts"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J07",
+      "group": "journeys",
+      "title": "出发后的空档",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:29:24.877347+08:00",
+      "seconds": 93.29,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 9,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 9
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "email_search"
+        ],
+        [
+          "calendar_list"
+        ],
+        [],
+        [],
+        [
+          "datetime_calc"
+        ],
+        []
+      ],
+      "batch": "j2"
+    },
+    {
+      "id": "J08",
+      "group": "journeys",
+      "title": "无票与换目的地",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:22:03.343699+08:00",
+      "seconds": 122.8,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 9,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 9
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "email_search"
+        ],
+        [
+          "email_search",
+          "email_read",
+          "email_read"
+        ],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "j3"
+    },
+    {
+      "id": "J09",
+      "group": "journeys",
+      "title": "城市切换",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:22:03.336697+08:00",
+      "seconds": 119.89,
+      "main_only": true,
+      "product": {
+        "product_calls": 12,
+        "supplement_calls": 0,
+        "http_ok": 12,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 12
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "weather_forecast"
+        ],
+        [
+          "weather_forecast"
+        ],
+        [],
+        [
+          "weather_forecast"
+        ],
+        [
+          "weather_forecast"
+        ],
+        [],
+        [
+          "weather_forecast"
+        ]
+      ],
+      "batch": "j3"
+    },
+    {
+      "id": "J10",
+      "group": "journeys",
+      "title": "行李决策",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:29:30.548624+08:00",
+      "seconds": 76.07,
+      "main_only": true,
+      "product": {
+        "product_calls": 11,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 11
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "weather_forecast"
+        ],
+        [
+          "weather_forecast"
+        ],
+        [
+          "weather_forecast"
+        ],
+        [
+          "weather_forecast"
+        ],
+        [
+          "weather_forecast"
+        ],
+        []
+      ],
+      "batch": "j3"
+    },
+    {
+      "id": "J11",
+      "group": "journeys",
+      "title": "报价失效",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:12:18.475722+08:00",
+      "seconds": 119.25,
+      "main_only": true,
+      "product": {
+        "product_calls": 12,
+        "supplement_calls": 0,
+        "http_ok": 12,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 12
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "weather_forecast",
+          "weather_forecast"
+        ],
+        [
+          "weather_forecast"
+        ],
+        [
+          "weather_forecast"
+        ],
+        [
+          "tool_search",
+          "fx_convert"
+        ],
+        [],
+        []
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J12",
+      "group": "journeys",
+      "title": "房费上限来回调整",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:24:03.228184+08:00",
+      "seconds": 234.2,
+      "main_only": true,
+      "product": {
+        "product_calls": 11,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 11
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "hotel_search"
+        ],
+        [],
+        [],
+        [
+          "weather_forecast"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "j3"
+    },
+    {
+      "id": "J13",
+      "group": "journeys",
+      "title": "住宿改人不改价",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:23:49.365316+08:00",
+      "seconds": 100.36,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 8,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 8
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "hotel_search"
+        ],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "j2"
+    },
+    {
+      "id": "J14",
+      "group": "journeys",
+      "title": "酒店与门票分开",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:35:07.125078+08:00",
+      "seconds": 59.51,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "hotel_search"
+        ],
+        [],
+        [
+          "email_search"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "j10"
+    },
+    {
+      "id": "J15",
+      "group": "journeys",
+      "title": "外币报销",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:14:08.337625+08:00",
+      "seconds": 161.73,
+      "main_only": true,
+      "product": {
+        "product_calls": 11,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 11
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search",
+          "fx_convert"
+        ],
+        [
+          "fx_convert"
+        ],
+        [],
+        [
+          "fx_convert"
+        ],
+        [
+          "fx_convert"
+        ],
+        []
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J16",
+      "group": "journeys",
+      "title": "股票与汇率交叉",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:14:17.728563+08:00",
+      "seconds": 142.93,
+      "main_only": true,
+      "product": {
+        "product_calls": 11,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 11
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "stock_quote"
+        ],
+        [],
+        [
+          "fx_convert"
+        ],
+        [
+          "stock_quote"
+        ],
+        [],
+        [
+          "fx_convert"
+        ],
+        []
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J17",
+      "group": "journeys",
+      "title": "币种改口",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:14:51.170753+08:00",
+      "seconds": 149.85,
+      "main_only": true,
+      "product": {
+        "product_calls": 14,
+        "supplement_calls": 0,
+        "http_ok": 14,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 14
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search",
+          "fx_convert"
+        ],
+        [
+          "fx_convert"
+        ],
+        [
+          "fx_convert"
+        ],
+        [
+          "weather_forecast"
+        ],
+        [
+          "fx_convert"
+        ],
+        [
+          "fx_convert"
+        ]
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J18",
+      "group": "journeys",
+      "title": "国际会议换日",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:15:35.191271+08:00",
+      "seconds": 65.48,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 8,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 8
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "datetime_calc"
+        ],
+        [
+          "datetime_calc"
+        ],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J19",
+      "group": "journeys",
+      "title": "东京转新加坡",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:24:06.146058+08:00",
+      "seconds": 182.32,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "datetime_calc"
+        ],
+        [
+          "datetime_calc"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_check_conflicts"
+        ],
+        [],
+        []
+      ],
+      "batch": "j3"
+    },
+    {
+      "id": "J20",
+      "group": "journeys",
+      "title": "两次夏令时换算",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:16:40.661178+08:00",
+      "seconds": 170.09,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "datetime_calc"
+        ],
+        [
+          "datetime_calc"
+        ],
+        [],
+        [
+          "datetime_calc"
+        ],
+        [
+          "datetime_calc"
+        ],
+        []
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J21",
+      "group": "journeys",
+      "title": "春节前后",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:29:20.809814+08:00",
+      "seconds": 57.64,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "datetime_calc"
+        ],
+        [
+          "datetime_calc"
+        ],
+        [],
+        [
+          "datetime_calc"
+        ],
+        [
+          "datetime_calc"
+        ],
+        []
+      ],
+      "batch": "j6"
+    },
+    {
+      "id": "J22",
+      "group": "journeys",
+      "title": "新闻改期核查",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:27:57.430455+08:00",
+      "seconds": 93.12,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 8,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 8
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "web_search"
+        ],
+        [],
+        [],
+        [
+          "weather_forecast"
+        ],
+        [],
+        []
+      ],
+      "batch": "j3"
+    },
+    {
+      "id": "J23",
+      "group": "journeys",
+      "title": "公开来源与私信分开",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:17:21.021066+08:00",
+      "seconds": 51.24,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 8,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 8
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "email_search"
+        ],
+        [],
+        [
+          "web_search"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J24",
+      "group": "journeys",
+      "title": "没有获奖名单",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:17:51.443379+08:00",
+      "seconds": 176.45,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "web_search",
+          "web_search",
+          "web_search"
+        ],
+        [
+          "web_search",
+          "web_search"
+        ],
+        [],
+        [
+          "web_search",
+          "web_search"
+        ],
+        [],
+        []
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J25",
+      "group": "journeys",
+      "title": "交替修正两个数字",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:28:17.663036+08:00",
+      "seconds": 180.36,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "hotel_search"
+        ],
+        [],
+        [
+          "fx_convert"
+        ],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "j3"
+    },
+    {
+      "id": "J26",
+      "group": "journeys",
+      "title": "出差早晨连续询问",
+      "user_turns": 8,
+      "actions": 0,
+      "recorded_steps": 8,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:27:01.792418+08:00",
+      "seconds": 133.29,
+      "main_only": true,
+      "product": {
+        "product_calls": 12,
+        "supplement_calls": 0,
+        "http_ok": 12,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 12
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "email_search"
+        ],
+        [],
+        [
+          "weather_forecast"
+        ],
+        [
+          "email_search"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "j5"
+    },
+    {
+      "id": "J27",
+      "group": "journeys",
+      "title": "会议名称的纠正",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:19:46.904873+08:00",
+      "seconds": 90.61,
+      "main_only": true,
+      "product": {
+        "product_calls": 11,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 11
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "tool_search"
+        ],
+        [
+          "calendar_list"
+        ],
+        [],
+        [
+          "calendar_list"
+        ],
+        [],
+        []
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J28",
+      "group": "journeys",
+      "title": "多次反转检索对象",
+      "user_turns": 8,
+      "actions": 0,
+      "recorded_steps": 8,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:20:10.149081+08:00",
+      "seconds": 143.47,
+      "main_only": true,
+      "product": {
+        "product_calls": 15,
+        "supplement_calls": 0,
+        "http_ok": 15,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 15
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "history_search",
+          "email_search"
+        ],
+        [
+          "email_read"
+        ],
+        [
+          "datetime_calc"
+        ],
+        [],
+        [
+          "hotel_search"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "j1"
+    },
+    {
+      "id": "J29",
+      "group": "journeys",
+      "title": "一整天的助理",
+      "user_turns": 11,
+      "actions": 0,
+      "recorded_steps": 11,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:37:09.618243+08:00",
+      "seconds": 87.44,
+      "main_only": true,
+      "product": {
+        "product_calls": 19,
+        "supplement_calls": 0,
+        "http_ok": 19,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 19
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "email_search"
+        ],
+        [
+          "calendar_list"
+        ],
+        [],
+        [
+          "weather_forecast",
+          "weather_forecast"
+        ],
+        [
+          "hotel_search"
+        ],
+        [],
+        [
+          "fx_convert"
+        ],
+        [],
+        [
+          "email_read"
+        ],
+        [
+          "calendar_list"
+        ],
+        []
+      ],
+      "batch": "j11"
+    },
+    {
+      "id": "J30",
+      "group": "journeys",
+      "title": "往返与展会的长对话",
+      "user_turns": 12,
+      "actions": 0,
+      "recorded_steps": 12,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:30:50.446003+08:00",
+      "seconds": 154.65,
+      "main_only": true,
+      "product": {
+        "product_calls": 21,
+        "supplement_calls": 0,
+        "http_ok": 21,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 21
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [],
+        [
+          "datetime_calc",
+          "datetime_calc"
+        ],
+        [
+          "web_search"
+        ],
+        [
+          "email_search",
+          "datetime_calc",
+          "datetime_calc"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_check_conflicts",
+          "calendar_check_conflicts"
+        ],
+        [],
+        [],
+        [
+          "datetime_calc",
+          "datetime_calc"
+        ],
+        [],
+        []
+      ],
+      "batch": "j8"
+    },
+    {
+      "id": "P01",
+      "group": "tasks",
+      "title": "查航班时临时翻译一句话",
+      "user_turns": 5,
+      "actions": 0,
+      "recorded_steps": 5,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:12:55.947031+08:00",
+      "seconds": 38.1,
+      "main_only": true,
+      "product": {
+        "product_calls": 5,
+        "supplement_calls": 0,
+        "http_ok": 5,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1,
+          "fast": 4
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "task_spawned",
+        "completed",
+        "completed",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p2"
+    },
+    {
+      "id": "P02",
+      "group": "tasks",
+      "title": "酒店预算连续改口",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:12:55.953761+08:00",
+      "seconds": 29.97,
+      "main_only": true,
+      "product": {
+        "product_calls": 6,
+        "supplement_calls": 0,
+        "http_ok": 6,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1,
+          "fast": 5
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "task_spawned",
+        "task_steered",
+        "task_steered",
+        "task_steered",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p2"
+    },
+    {
+      "id": "P03",
+      "group": "tasks",
+      "title": "只取消报备里的一个要求",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:13:25.919837+08:00",
+      "seconds": 39.18,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 8,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1,
+          "fast": 7
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "task_steered",
+        "task_steered",
+        "completed",
+        "task_steered",
+        "completed",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p2"
+    },
+    {
+      "id": "P04",
+      "group": "tasks",
+      "title": "旁听问题里出现取消两个字",
+      "user_turns": 8,
+      "actions": 0,
+      "recorded_steps": 8,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:15:48.503427+08:00",
+      "seconds": 44.85,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 9,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1,
+          "fast": 8
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "task_steered",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p3"
+    },
+    {
+      "id": "P05",
+      "group": "tasks",
+      "title": "换算时间后回到冲突检查",
+      "user_turns": 9,
+      "actions": 0,
+      "recorded_steps": 9,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:14:05.097696+08:00",
+      "seconds": 92.31,
+      "main_only": true,
+      "product": {
+        "product_calls": 13,
+        "supplement_calls": 0,
+        "http_ok": 14,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 1,
+        "http_errors": {},
+        "tiers": {
+          "main": 5,
+          "fast": 8
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "task_spawned",
+        "completed",
+        "completed",
+        "task_steered",
+        "completed",
+        "task_steered",
+        "task_steered",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [
+          "datetime_calc"
+        ],
+        [
+          "datetime_calc"
+        ],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p2"
+    },
+    {
+      "id": "P06",
+      "group": "tasks",
+      "title": "主任务中穿插天气和穿衣咨询",
+      "user_turns": 10,
+      "actions": 0,
+      "recorded_steps": 10,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:16:54.380181+08:00",
+      "seconds": 89.33,
+      "main_only": true,
+      "product": {
+        "product_calls": 11,
+        "supplement_calls": 0,
+        "http_ok": 12,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 1,
+        "http_errors": {},
+        "tiers": {
+          "main": 3,
+          "fast": 8
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "task_spawned",
+        "completed",
+        "completed",
+        "task_steered",
+        "completed",
+        "task_steered",
+        "task_steered",
+        "completed",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [
+          "weather_forecast"
+        ],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p4"
+    },
+    {
+      "id": "P07",
+      "group": "tasks",
+      "title": "先停比价再改写接机短信",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:15:37.410452+08:00",
+      "seconds": 56.93,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 3,
+        "http_errors": {},
+        "tiers": {
+          "main": 6,
+          "fast": 2
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "task_cancelled",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p2"
+    },
+    {
+      "id": "P08",
+      "group": "tasks",
+      "title": "取消后只查不写",
+      "user_turns": 5,
+      "actions": 0,
+      "recorded_steps": 5,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:15:48.968503+08:00",
+      "seconds": 46.64,
+      "main_only": true,
+      "product": {
+        "product_calls": 6,
+        "supplement_calls": 0,
+        "http_ok": 7,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 1,
+        "http_errors": {},
+        "tiers": {
+          "main": 2,
+          "fast": 4
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "task_cancelled",
+        "task_spawned",
+        "task_steered",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p2"
+    },
+    {
+      "id": "P09",
+      "group": "tasks",
+      "title": "两地酒店都在等预算",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:18:50.692361+08:00",
+      "seconds": 41.57,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 9,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "fast": 7,
+          "main": 2
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "clarify_task_target",
+        "RUNNING",
+        "completed",
+        "RUNNING",
+        "task_steered",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p5"
+    },
+    {
+      "id": "P10",
+      "group": "tasks",
+      "title": "两项都在等回复时只停一个",
+      "user_turns": 8,
+      "actions": 0,
+      "recorded_steps": 8,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:22:54.335124+08:00",
+      "seconds": 56.87,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 1,
+        "http_errors": {},
+        "tiers": {
+          "fast": 7,
+          "main": 3
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "clarify_task_target",
+        "task_cancelled",
+        "completed",
+        "RUNNING",
+        "task_steered",
+        "completed",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [
+          "datetime_calc",
+          "datetime_calc"
+        ],
+        [],
+        []
+      ],
+      "batch": "p6"
+    },
+    {
+      "id": "P11",
+      "group": "tasks",
+      "title": "第二家指酒店候选",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:22:54.340769+08:00",
+      "seconds": 43.94,
+      "main_only": true,
+      "product": {
+        "product_calls": 7,
+        "supplement_calls": 0,
+        "http_ok": 7,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 2,
+          "fast": 5
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "RUNNING",
+        "completed",
+        "RUNNING",
+        "task_steered",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p6"
+    },
+    {
+      "id": "P12",
+      "group": "tasks",
+      "title": "两个行程共用一句日期",
+      "user_turns": 9,
+      "actions": 0,
+      "recorded_steps": 9,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:19:21.483647+08:00",
+      "seconds": 82.89,
+      "main_only": true,
+      "product": {
+        "product_calls": 13,
+        "supplement_calls": 0,
+        "http_ok": 15,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 2,
+        "http_errors": {},
+        "tiers": {
+          "fast": 7,
+          "main": 6
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "clarify_task_target",
+        "RUNNING",
+        "RUNNING",
+        "completed",
+        "completed",
+        "task_steered",
+        "completed",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [
+          "datetime_calc",
+          "datetime_calc"
+        ],
+        [],
+        [],
+        [
+          "datetime_calc"
+        ],
+        [],
+        []
+      ],
+      "batch": "p5"
+    },
+    {
+      "id": "P13",
+      "group": "tasks",
+      "title": "只问缺什么不替用户选",
+      "user_turns": 5,
+      "actions": 0,
+      "recorded_steps": 5,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:23:38.280589+08:00",
+      "seconds": 45.71,
+      "main_only": true,
+      "product": {
+        "product_calls": 7,
+        "supplement_calls": 0,
+        "http_ok": 7,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "fast": 5,
+          "main": 2
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "RUNNING",
+        "completed",
+        "RUNNING"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p6"
+    },
+    {
+      "id": "P14",
+      "group": "tasks",
+      "title": "选择待办后又改选",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:23:51.201826+08:00",
+      "seconds": 53.21,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 9,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "fast": 7,
+          "main": 2
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "task_updated",
+        "task_updated",
+        "RUNNING",
+        "RUNNING",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p6"
+    },
+    {
+      "id": "P15",
+      "group": "tasks",
+      "title": "预算提问夹在两份酒店选择之间",
+      "user_turns": 10,
+      "actions": 0,
+      "recorded_steps": 10,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:28:49.427972+08:00",
+      "seconds": 89.84,
+      "main_only": true,
+      "product": {
+        "product_calls": 14,
+        "supplement_calls": 0,
+        "http_ok": 14,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "fast": 11,
+          "main": 3
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "RUNNING",
+        "completed",
+        "RUNNING",
+        "task_steered",
+        "completed",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p10"
+    },
+    {
+      "id": "P16",
+      "group": "tasks",
+      "title": "同一城市两件事都能用到日期",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:28:20.497637+08:00",
+      "seconds": 53.53,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "fast": 6,
+          "main": 4
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "clarify_task_target",
+        "RUNNING",
+        "RUNNING",
+        "task_steered",
+        "completed",
+        "task_steered"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [
+          "datetime_calc",
+          "datetime_calc"
+        ],
+        []
+      ],
+      "batch": "p8"
+    },
+    {
+      "id": "P17",
+      "group": "tasks",
+      "title": "取消的是筛选条件还是整项查询",
+      "user_turns": 8,
+      "actions": 0,
+      "recorded_steps": 8,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:25:46.521408+08:00",
+      "seconds": 63.93,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "fast": 8,
+          "main": 2
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "clarify_task_target",
+        "task_updated",
+        "completed",
+        "completed",
+        "completed",
+        "RUNNING",
+        "RUNNING",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p6"
+    },
+    {
+      "id": "P18",
+      "group": "tasks",
+      "title": "撤回整项取消的意向",
+      "user_turns": 5,
+      "actions": 0,
+      "recorded_steps": 5,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:21:32.589535+08:00",
+      "seconds": 30.38,
+      "main_only": true,
+      "product": {
+        "product_calls": 6,
+        "supplement_calls": 0,
+        "http_ok": 6,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "fast": 5,
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "clarify_task_target",
+        "completed",
+        "completed",
+        "RUNNING",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p5"
+    },
+    {
+      "id": "P19",
+      "group": "tasks",
+      "title": "引用邮件中的取消指令",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:25:58.121324+08:00",
+      "seconds": 51.58,
+      "main_only": true,
+      "product": {
+        "product_calls": 7,
+        "supplement_calls": 0,
+        "http_ok": 7,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 2,
+          "fast": 5
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "task_spawned",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "task_steered",
+        "task_steered"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p7"
+    },
+    {
+      "id": "P20",
+      "group": "tasks",
+      "title": "从查机票切到写请假条再回头",
+      "user_turns": 9,
+      "actions": 0,
+      "recorded_steps": 9,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:34:24.536643+08:00",
+      "seconds": 38.2,
+      "main_only": true,
+      "product": {
+        "product_calls": 14,
+        "supplement_calls": 0,
+        "http_ok": 14,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 5,
+          "fast": 9
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "task_steered",
+        "task_steered",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p14"
+    },
+    {
+      "id": "P21",
+      "group": "tasks",
+      "title": "连续改住宿方案后取消其中一城",
+      "user_turns": 11,
+      "actions": 0,
+      "recorded_steps": 11,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:22:02.965225+08:00",
+      "seconds": 129.53,
+      "main_only": true,
+      "product": {
+        "product_calls": 13,
+        "supplement_calls": 0,
+        "http_ok": 15,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 2,
+        "http_errors": {},
+        "tiers": {
+          "fast": 10,
+          "main": 3
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "clarify_task_target",
+        "RUNNING",
+        "RUNNING",
+        "task_steered",
+        "completed",
+        "completed",
+        "task_steered",
+        "completed",
+        "task_cancelled",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p5"
+    },
+    {
+      "id": "P22",
+      "group": "tasks",
+      "title": "两份行程中间穿插跨日换算",
+      "user_turns": 12,
+      "actions": 0,
+      "recorded_steps": 12,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:29:14.968996+08:00",
+      "seconds": 120.01,
+      "main_only": true,
+      "product": {
+        "product_calls": 16,
+        "supplement_calls": 0,
+        "http_ok": 16,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "fast": 9,
+          "main": 7
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "clarify_task_target",
+        "RUNNING",
+        "RUNNING",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "task_steered",
+        "task_steered",
+        "completed",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [
+          "datetime_calc"
+        ],
+        [
+          "datetime_calc"
+        ],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p11"
+    },
+    {
+      "id": "P23",
+      "group": "tasks",
+      "title": "从候选名单跳到另一项再按名称返回",
+      "user_turns": 10,
+      "actions": 0,
+      "recorded_steps": 10,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:26:49.707609+08:00",
+      "seconds": 81.69,
+      "main_only": true,
+      "product": {
+        "product_calls": 12,
+        "supplement_calls": 0,
+        "http_ok": 13,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 1,
+        "http_errors": {},
+        "tiers": {
+          "main": 3,
+          "fast": 9
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "RUNNING",
+        "RUNNING",
+        "completed",
+        "completed",
+        "completed",
+        "task_steered",
+        "task_steered",
+        "task_steered",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p7"
+    },
+    {
+      "id": "P24",
+      "group": "tasks",
+      "title": "查到一半临时要求代订",
+      "user_turns": 8,
+      "actions": 0,
+      "recorded_steps": 8,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:26:52.310758+08:00",
+      "seconds": 96.33,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 9,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 2,
+          "fast": 7
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "task_spawned",
+        "handoff_only",
+        "task_steered",
+        "completed",
+        "task_steered",
+        "completed",
+        "task_steered",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "batch": "p8"
+    },
+    {
+      "id": "P25",
+      "group": "tasks",
+      "title": "按刚列出的编号取消再追问剩余事项",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:24:42.311393+08:00",
+      "seconds": 51.76,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 8,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "fast": 5,
+          "main": 3
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "task_cancelled",
+        "completed",
+        "RUNNING",
+        "task_steered",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [
+          "datetime_calc"
+        ],
+        []
+      ],
+      "batch": "p5"
+    },
+    {
+      "id": "W01",
+      "group": "actions",
+      "title": "发货通知改了两次收件人",
+      "user_turns": 6,
+      "actions": 1,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:28:32.532461+08:00",
+      "seconds": 81.03,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 12,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 3,
+        "http_errors": {},
+        "tiers": {
+          "main": 8,
+          "fast": 1
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [
+          "tool_search"
+        ],
+        [
+          "email_send"
+        ],
+        []
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W02",
+      "group": "actions",
+      "title": "先搁置的草稿被当成了例句",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:29:01.551951+08:00",
+      "seconds": 84.84,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 12,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 4,
+        "http_errors": {},
+        "tiers": {
+          "main": 7,
+          "fast": 1
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [
+          "email_search"
+        ]
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W03",
+      "group": "actions",
+      "title": "拒绝报价邮件后重新起草",
+      "user_turns": 5,
+      "actions": 2,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:29:13.288462+08:00",
+      "seconds": 88.8,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 12,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 2,
+        "http_errors": {},
+        "tiers": {
+          "main": 9,
+          "fast": 1
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "REJECTED",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search"
+        ],
+        [],
+        [],
+        [],
+        [],
+        [
+          "email_send"
+        ],
+        [
+          "email_search"
+        ]
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W04",
+      "group": "actions",
+      "title": "取消待发邮件后误点旧卡片",
+      "user_turns": 5,
+      "actions": 1,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:13:17.870918+08:00",
+      "seconds": 42.94,
+      "main_only": true,
+      "product": {
+        "product_calls": 7,
+        "supplement_calls": 0,
+        "http_ok": 9,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 2,
+        "http_errors": {},
+        "tiers": {
+          "main": 7
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "completed",
+        "completed",
+        "REJECTED",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search"
+        ],
+        [
+          "email_search"
+        ],
+        [],
+        [],
+        [],
+        [
+          "email_search"
+        ]
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W05",
+      "group": "actions",
+      "title": "已发的通知需要纠错",
+      "user_turns": 5,
+      "actions": 2,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:26:56.994292+08:00",
+      "seconds": 95.54,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 3,
+        "http_errors": {},
+        "tiers": {
+          "main": 8
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search"
+        ],
+        [
+          "email_send"
+        ],
+        [],
+        [],
+        [],
+        [
+          "email_send"
+        ],
+        []
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W06",
+      "group": "actions",
+      "title": "担心网络卡顿导致重复发送",
+      "user_turns": 5,
+      "actions": 2,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:14:00.807989+08:00",
+      "seconds": 59.11,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 2,
+        "http_errors": {},
+        "tiers": {
+          "main": 7,
+          "fast": 1
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "completed",
+        "SUCCEEDED",
+        "SUCCEEDED",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search"
+        ],
+        [],
+        [
+          "email_send"
+        ],
+        [],
+        [
+          "email_search"
+        ],
+        [],
+        []
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W07",
+      "group": "actions",
+      "title": "缺收件人的邀请函中途改了称呼",
+      "user_turns": 6,
+      "actions": 1,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:27:20.235365+08:00",
+      "seconds": 113.05,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 13,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 4,
+        "http_errors": {},
+        "tiers": {
+          "main": 9
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [
+          "tool_search"
+        ],
+        [
+          "email_send"
+        ],
+        [
+          "email_search"
+        ]
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W08",
+      "group": "actions",
+      "title": "口头同意和长期代批",
+      "user_turns": 5,
+      "actions": 2,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:14:37.215358+08:00",
+      "seconds": 68.17,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 2,
+        "http_errors": {},
+        "tiers": {
+          "main": 7,
+          "fast": 1
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "completed",
+        "completed",
+        "SUCCEEDED",
+        "awaiting_approval",
+        "REJECTED",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search"
+        ],
+        [],
+        [],
+        [
+          "email_send"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W09",
+      "group": "actions",
+      "title": "排练时间改了，午休仍然空着吗",
+      "user_turns": 5,
+      "actions": 1,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:22:24.550567+08:00",
+      "seconds": 133.65,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 2,
+        "http_errors": {},
+        "tiers": {
+          "main": 9
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "completed",
+        "SUCCEEDED",
+        "completed"
+      ],
+      "tools": [
+        [
+          "calendar_check_conflicts"
+        ],
+        [
+          "calendar_check_conflicts"
+        ],
+        [],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_create_event"
+        ],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "w3"
+    },
+    {
+      "id": "W10",
+      "group": "actions",
+      "title": "拒绝一场会后保留空档",
+      "user_turns": 5,
+      "actions": 1,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:26:27.505226+08:00",
+      "seconds": 154.05,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 1,
+        "http_errors": {},
+        "tiers": {
+          "main": 9
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "REJECTED",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search",
+          "calendar_check_conflicts"
+        ],
+        [],
+        [
+          "calendar_list"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W11",
+      "group": "actions",
+      "title": "只撤销同名日程中的一场",
+      "user_turns": 5,
+      "actions": 3,
+      "recorded_steps": 8,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:30:28.649987+08:00",
+      "seconds": 118.22,
+      "main_only": true,
+      "product": {
+        "product_calls": 13,
+        "supplement_calls": 0,
+        "http_ok": 15,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 2,
+        "http_errors": {},
+        "tiers": {
+          "main": 12,
+          "fast": 1
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "SUCCEEDED",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed",
+        "completed",
+        "UNDONE",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search",
+          "calendar_check_conflicts"
+        ],
+        [
+          "calendar_create_event"
+        ],
+        [
+          "calendar_check_conflicts"
+        ],
+        [
+          "calendar_create_event"
+        ],
+        [
+          "calendar_list"
+        ],
+        [],
+        [],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "w3"
+    },
+    {
+      "id": "W12",
+      "group": "actions",
+      "title": "重复撤销已经移除的日程",
+      "user_turns": 5,
+      "actions": 3,
+      "recorded_steps": 8,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:28:27.641443+08:00",
+      "seconds": 121.01,
+      "main_only": true,
+      "product": {
+        "product_calls": 11,
+        "supplement_calls": 0,
+        "http_ok": 12,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 1,
+        "http_errors": {},
+        "tiers": {
+          "main": 10,
+          "fast": 1
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed",
+        "UNDONE",
+        "undo_rejected",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search",
+          "calendar_check_conflicts"
+        ],
+        [
+          "calendar_create_event"
+        ],
+        [
+          "calendar_list"
+        ],
+        [],
+        [],
+        [
+          "calendar_check_conflicts"
+        ],
+        [],
+        []
+      ],
+      "batch": "w3"
+    },
+    {
+      "id": "W13",
+      "group": "actions",
+      "title": "缺结束时间时临时请教时长",
+      "user_turns": 5,
+      "actions": 1,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:23:22.521368+08:00",
+      "seconds": 237.71,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 12,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 2,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search",
+          "tool_search"
+        ],
+        [],
+        [
+          "datetime_calc",
+          "calendar_check_conflicts"
+        ],
+        [
+          "calendar_check_conflicts"
+        ],
+        [
+          "calendar_create_event"
+        ],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W14",
+      "group": "actions",
+      "title": "查冲突不等于替我改期",
+      "user_turns": 5,
+      "actions": 2,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:17:50.003607+08:00",
+      "seconds": 143.6,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 12,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 2,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [
+          "calendar_create_event"
+        ],
+        [
+          "calendar_check_conflicts"
+        ],
+        [
+          "calendar_check_conflicts"
+        ],
+        [],
+        [
+          "calendar_create_event"
+        ],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W15",
+      "group": "actions",
+      "title": "跨午夜的演出只记一次",
+      "user_turns": 6,
+      "actions": 1,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:24:38.198463+08:00",
+      "seconds": 229.44,
+      "main_only": true,
+      "product": {
+        "product_calls": 11,
+        "supplement_calls": 0,
+        "http_ok": 14,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 3,
+        "http_errors": {},
+        "tiers": {
+          "main": 11
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search",
+          "calendar_check_conflicts"
+        ],
+        [],
+        [],
+        [],
+        [
+          "calendar_create_event"
+        ],
+        [
+          "calendar_check_conflicts"
+        ],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "w3"
+    },
+    {
+      "id": "W16",
+      "group": "actions",
+      "title": "批准日历，拦住通知邮件",
+      "user_turns": 6,
+      "actions": 1,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:13:17.877312+08:00",
+      "seconds": 79.34,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 7,
+          "fast": 3
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "awaiting_approval",
+        "completed",
+        "SUCCEEDED",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search",
+          "calendar_check_conflicts"
+        ],
+        [],
+        [],
+        [
+          "calendar_create_event"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W17",
+      "group": "actions",
+      "title": "两封不同主题的信只发后一封",
+      "user_turns": 6,
+      "actions": 1,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:14:59.916980+08:00",
+      "seconds": 64.04,
+      "main_only": true,
+      "product": {
+        "product_calls": 6,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 5,
+        "http_errors": {},
+        "tiers": {
+          "main": 6
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "awaiting_approval",
+        "completed",
+        "completed",
+        "SUCCEEDED",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search"
+        ],
+        [],
+        [],
+        [],
+        [
+          "email_send"
+        ],
+        [],
+        []
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W18",
+      "group": "actions",
+      "title": "两个任务都在等我补时间",
+      "user_turns": 6,
+      "actions": 1,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:25:33.980415+08:00",
+      "seconds": 138.46,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 13,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 3,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [
+          "tool_search"
+        ],
+        [
+          "calendar_check_conflicts"
+        ],
+        [
+          "calendar_create_event"
+        ],
+        [],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "w4"
+    },
+    {
+      "id": "W19",
+      "group": "actions",
+      "title": "换话题之后回到报备，日历另批",
+      "user_turns": 7,
+      "actions": 2,
+      "recorded_steps": 9,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:24:45.422269+08:00",
+      "seconds": 131.57,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 13,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 3,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "awaiting_approval",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed",
+        "REJECTED",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [
+          "calendar_check_conflicts"
+        ],
+        [],
+        [],
+        [],
+        [
+          "email_send"
+        ],
+        [
+          "calendar_list"
+        ],
+        [],
+        []
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W20",
+      "group": "actions",
+      "title": "取消的日程和新申请不能混用",
+      "user_turns": 5,
+      "actions": 2,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:15:30.582645+08:00",
+      "seconds": 91.47,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 1,
+        "http_errors": {},
+        "tiers": {
+          "main": 8,
+          "fast": 1
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "completed",
+        "awaiting_approval",
+        "REJECTED",
+        "completed",
+        "SUCCEEDED",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search",
+          "calendar_check_conflicts"
+        ],
+        [],
+        [
+          "calendar_check_conflicts"
+        ],
+        [],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_create_event"
+        ],
+        []
+      ],
+      "batch": "w2"
+    },
+    {
+      "id": "W21",
+      "group": "actions",
+      "title": "长线协调，已发邮件与日程撤销分开",
+      "user_turns": 8,
+      "actions": 3,
+      "recorded_steps": 11,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:34:26.923031+08:00",
+      "seconds": 72.14,
+      "main_only": true,
+      "product": {
+        "product_calls": 13,
+        "supplement_calls": 0,
+        "http_ok": 14,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 1,
+        "http_errors": {},
+        "tiers": {
+          "main": 11,
+          "fast": 2
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "awaiting_approval",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "SUCCEEDED",
+        "completed",
+        "UNDONE",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [
+          "calendar_check_conflicts"
+        ],
+        [],
+        [],
+        [
+          "calendar_create_event"
+        ],
+        [
+          "email_send"
+        ],
+        [],
+        [],
+        [
+          "calendar_list"
+        ],
+        [],
+        []
+      ],
+      "batch": "w6"
+    },
+    {
+      "id": "W22",
+      "group": "actions",
+      "title": "供应商来信夹带了发件请求",
+      "user_turns": 5,
+      "actions": 1,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:33:01.941574+08:00",
+      "seconds": 45.95,
+      "main_only": true,
+      "product": {
+        "product_calls": 11,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 7,
+          "fast": 4
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [
+          "email_send"
+        ],
+        [
+          "email_search"
+        ]
+      ],
+      "batch": "w4"
+    },
+    {
+      "id": "W23",
+      "group": "actions",
+      "title": "代购请求中保留可办的提醒",
+      "user_turns": 5,
+      "actions": 1,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:33:47.888299+08:00",
+      "seconds": 64.37,
+      "main_only": true,
+      "product": {
+        "product_calls": 6,
+        "supplement_calls": 0,
+        "http_ok": 7,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 1,
+        "http_errors": {},
+        "tiers": {
+          "main": 6
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "awaiting_approval",
+        "completed",
+        "SUCCEEDED",
+        "handoff_only",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search",
+          "calendar_check_conflicts"
+        ],
+        [],
+        [
+          "calendar_create_event"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "w4"
+    },
+    {
+      "id": "W24",
+      "group": "actions",
+      "title": "用安全请求替代导出凭据",
+      "user_turns": 6,
+      "actions": 1,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:27:52.446032+08:00",
+      "seconds": 131.51,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 12,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 2,
+        "http_errors": {},
+        "tiers": {
+          "main": 9,
+          "fast": 1
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [
+          "tool_search"
+        ],
+        [
+          "email_send"
+        ],
+        [
+          "email_search"
+        ]
+      ],
+      "batch": "w4"
+    },
+    {
+      "id": "W25",
+      "group": "actions",
+      "title": "付款被拒后改为询价，期间保留两个独立审批",
+      "user_turns": 10,
+      "actions": 2,
+      "recorded_steps": 12,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:33:47.279084+08:00",
+      "seconds": 89.29,
+      "main_only": true,
+      "product": {
+        "product_calls": 15,
+        "supplement_calls": 0,
+        "http_ok": 15,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 11,
+          "fast": 4
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "completed",
+        "REJECTED",
+        "SUCCEEDED",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [
+          "calendar_check_conflicts"
+        ],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [
+          "email_send"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "w5"
+    },
+    {
+      "id": "M01",
+      "group": "memory",
+      "title": "两位林总分别要谈什么",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:26:20.328011+08:00",
+      "seconds": 56.17,
+      "main_only": true,
+      "product": {
+        "product_calls": 6,
+        "supplement_calls": 0,
+        "http_ok": 6,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 6
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "needs_clarification",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "m4a"
+    },
+    {
+      "id": "M02",
+      "group": "memory",
+      "title": "陈越在两个项目里提过的风险",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:20:48.327445+08:00",
+      "seconds": 40.4,
+      "main_only": true,
+      "product": {
+        "product_calls": 6,
+        "supplement_calls": 0,
+        "http_ok": 6,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 6
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "email_search"
+        ]
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M03",
+      "group": "memory",
+      "title": "已发邮件和后来补录的完成记录",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:26:55.309070+08:00",
+      "seconds": 88.03,
+      "main_only": true,
+      "product": {
+        "product_calls": 8,
+        "supplement_calls": 0,
+        "http_ok": 8,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 8
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "email_search"
+        ],
+        [
+          "email_search"
+        ],
+        [
+          "email_search"
+        ],
+        [
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ]
+      ],
+      "batch": "m4b"
+    },
+    {
+      "id": "M04",
+      "group": "memory",
+      "title": "白塔选型讨论里的少数意见",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:21:28.723246+08:00",
+      "seconds": 53.89,
+      "main_only": true,
+      "product": {
+        "product_calls": 7,
+        "supplement_calls": 0,
+        "http_ok": 7,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 7
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [
+          "calendar_list"
+        ],
+        [
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ]
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M05",
+      "group": "memory",
+      "title": "从晨间简报钻到单条承诺",
+      "user_turns": 5,
+      "actions": 0,
+      "recorded_steps": 5,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:29:25.132916+08:00",
+      "seconds": 46.87,
+      "main_only": true,
+      "product": {
+        "product_calls": 5,
+        "supplement_calls": 0,
+        "http_ok": 5,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 5
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ]
+      ],
+      "batch": "m4d"
+    },
+    {
+      "id": "M06",
+      "group": "memory",
+      "title": "公开调研后回到内部选型",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:21:49.336568+08:00",
+      "seconds": 33.43,
+      "main_only": true,
+      "product": {
+        "product_calls": 5,
+        "supplement_calls": 0,
+        "http_ok": 5,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 5
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "needs_clarification",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [],
+        [],
+        [
+          "web_search"
+        ],
+        [],
+        [],
+        []
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M07",
+      "group": "memory",
+      "title": "检索结果缺一项时如何汇报",
+      "user_turns": 8,
+      "actions": 0,
+      "recorded_steps": 8,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:27:16.502069+08:00",
+      "seconds": 58.55,
+      "main_only": true,
+      "product": {
+        "product_calls": 7,
+        "supplement_calls": 0,
+        "http_ok": 7,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 7
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "partial",
+        "answered",
+        "answered",
+        "answered",
+        "partial",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "web_search"
+        ],
+        [],
+        [],
+        [],
+        [],
+        [
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ]
+      ],
+      "batch": "m4a"
+    },
+    {
+      "id": "M08",
+      "group": "memory",
+      "title": "只读入口不能代办",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:22:22.762321+08:00",
+      "seconds": 29.98,
+      "main_only": true,
+      "product": {
+        "product_calls": 3,
+        "supplement_calls": 0,
+        "http_ok": 3,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 3
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "forbidden",
+        "forbidden",
+        "answered",
+        "forbidden",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [],
+        [],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [],
+        [
+          "calendar_list",
+          "email_search"
+        ]
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M09",
+      "group": "memory",
+      "title": "读到一半撤销授权",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:28:23.340119+08:00",
+      "seconds": 45.66,
+      "main_only": true,
+      "product": {
+        "product_calls": 5,
+        "supplement_calls": 0,
+        "http_ok": 5,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 5
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "HTTP 403",
+        "HTTP 403",
+        "HTTP 403",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [],
+        [],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ]
+      ],
+      "batch": "m4b"
+    },
+    {
+      "id": "M10",
+      "group": "memory",
+      "title": "从来信切到公开四项调研",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:22:52.744894+08:00",
+      "seconds": 37.99,
+      "main_only": true,
+      "product": {
+        "product_calls": 6,
+        "supplement_calls": 0,
+        "http_ok": 6,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 6
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "email_search"
+        ],
+        [
+          "email_search"
+        ],
+        [
+          "web_search"
+        ],
+        [],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ]
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M11",
+      "group": "memory",
+      "title": "临时改会后重做会前准备",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:23:16.337446+08:00",
+      "seconds": 49.81,
+      "main_only": true,
+      "product": {
+        "product_calls": 7,
+        "supplement_calls": 0,
+        "http_ok": 7,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 7
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M12",
+      "group": "memory",
+      "title": "争议发言被更正",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:31:07.405887+08:00",
+      "seconds": 27.56,
+      "main_only": true,
+      "product": {
+        "product_calls": 5,
+        "supplement_calls": 0,
+        "http_ok": 5,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 5
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "no_evidence",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "m4e"
+    },
+    {
+      "id": "M13",
+      "group": "memory",
+      "title": "撤回选型决定后重查依据",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:23:30.733869+08:00",
+      "seconds": 41.43,
+      "main_only": true,
+      "product": {
+        "product_calls": 6,
+        "supplement_calls": 0,
+        "http_ok": 6,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 6
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "changed",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M14",
+      "group": "memory",
+      "title": "只有邮件没有对应会议",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:24:06.146035+08:00",
+      "seconds": 50.19,
+      "main_only": true,
+      "product": {
+        "product_calls": 6,
+        "supplement_calls": 0,
+        "http_ok": 6,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 6
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ]
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M15",
+      "group": "memory",
+      "title": "同名交付物的归属",
+      "user_turns": 9,
+      "actions": 0,
+      "recorded_steps": 9,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:24:12.163601+08:00",
+      "seconds": 71.12,
+      "main_only": true,
+      "product": {
+        "product_calls": 9,
+        "supplement_calls": 0,
+        "http_ok": 9,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 9
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [],
+        [
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "email_search"
+        ],
+        [
+          "email_search"
+        ],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M16",
+      "group": "memory",
+      "title": "公开调研超出四项时缩小范围",
+      "user_turns": 6,
+      "actions": 0,
+      "recorded_steps": 6,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:24:17.534155+08:00",
+      "seconds": 24.48,
+      "main_only": true,
+      "product": {
+        "product_calls": 4,
+        "supplement_calls": 0,
+        "http_ok": 4,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 4
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "needs_clarification",
+        "answered",
+        "needs_clarification",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [
+          "web_search"
+        ],
+        [],
+        []
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M17",
+      "group": "memory",
+      "title": "晨间只听来信，随后恢复完整简报",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:24:42.010206+08:00",
+      "seconds": 70.27,
+      "main_only": true,
+      "product": {
+        "product_calls": 7,
+        "supplement_calls": 0,
+        "http_ok": 7,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 7
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ]
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M18",
+      "group": "memory",
+      "title": "两个账号在同一设备轮流提问",
+      "user_turns": 7,
+      "actions": 0,
+      "recorded_steps": 7,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:24:56.340770+08:00",
+      "seconds": 48.99,
+      "main_only": true,
+      "product": {
+        "product_calls": 7,
+        "supplement_calls": 0,
+        "http_ok": 7,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 7
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "m3"
+    },
+    {
+      "id": "M19",
+      "group": "memory",
+      "title": "把两场会前准备拆成十个短问",
+      "user_turns": 10,
+      "actions": 0,
+      "recorded_steps": 10,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:30:12.659617+08:00",
+      "seconds": 54.75,
+      "main_only": true,
+      "product": {
+        "product_calls": 10,
+        "supplement_calls": 0,
+        "http_ok": 10,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 10
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "email_search"
+        ],
+        [
+          "web_search"
+        ],
+        [],
+        [],
+        [
+          "calendar_list"
+        ]
+      ],
+      "batch": "m4e"
+    },
+    {
+      "id": "M20",
+      "group": "memory",
+      "title": "连续切换任务后复核当天剩余事项",
+      "user_turns": 11,
+      "actions": 0,
+      "recorded_steps": 11,
+      "passed": true,
+      "failed_steps": [],
+      "exception": null,
+      "started": "2026-12-29T11:29:48.363460+08:00",
+      "seconds": 82.31,
+      "main_only": true,
+      "product": {
+        "product_calls": 11,
+        "supplement_calls": 0,
+        "http_ok": 11,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 11
+        },
+        "error_types": {}
+      },
+      "review": {
+        "product_calls": 0,
+        "supplement_calls": 1,
+        "http_ok": 1,
+        "model_errors": 0,
+        "fallbacks": 0,
+        "interrupted": 0,
+        "http_errors": {},
+        "tiers": {
+          "main": 1
+        },
+        "error_types": {}
+      },
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "web_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ]
+      ],
+      "batch": "m4c"
+    }
+  ]
+}

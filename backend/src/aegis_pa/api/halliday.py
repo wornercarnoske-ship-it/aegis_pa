@@ -24,6 +24,7 @@ class ReadRequest(Contract):
     mode: Literal[
         "auto",
         "team",
+        "dialog",
         "calendar",
         "email",
         "open",
@@ -92,7 +93,10 @@ async def halliday_read(p: ReadRequest, request: Request, response: Response):
         async with deadline.timeout():
             ctx = await state.redis_cp.cache_get(_key(grant))
             if not ctx or ctx["user_id"] != p.user_id:
-                raise HTTPException(403, "User grant denied")
+                raise HTTPException(
+                    403,
+                    "请重新授权后再查询个人资料。" if p.mode == "dialog" else "User grant denied",
+                )
             with tenant_scope(**ctx):
                 # A separate entry point. No worker reservation, unrestricted tool loop or MCP sync.
                 result = await ask(
@@ -121,6 +125,8 @@ async def halliday_read(p: ReadRequest, request: Request, response: Response):
             504, "Request expired", headers={"X-Halliday-Deadline-Outcome": "caller_exhausted"}
         ) from None
     except PermissionError:
-        raise HTTPException(403, "Account not connected") from None
+        raise HTTPException(
+            403, "个人授权已失效，请重新授权。" if p.mode == "dialog" else "Account not connected"
+        ) from None
     except (ValueError, Conflict, KeyError):
         raise HTTPException(409, "Read unavailable") from None

@@ -1,5 +1,11 @@
 # Aegis-PA 集中评测集与运行手册（8 维度 · 144 题）
 
+[一次运行全部 228 个产品场景](combined.md)会固定代码和数据版本，逐场核对真实模型回执，按单个完整批次验收。
+
+新增 [100 场长对话评测](long_dialog/README.md)，每场有 5 至 12 轮用户输入，覆盖连续使用、插话、改口、切换任务、审批撤销和个人记忆。可以直接[逐轮看题与验收标准](long_dialog/scenarios.md)。该组独立统计。
+
+另有独立的 [128 个产品场景](product/README.md)，包含 70 个单轮和 58 个多轮。运行 `PYTHONPATH=backend/src:. backend/.venv/bin/python -m evals.product --live` 会逐题验证真实模型回执。产品直接调用和独立模型检查分别统计。绑定 Gmail 的只读联调独立运行，两套题库分别报告。详见[全量复测与故障排查记录](reports/product-model-20261229/review.md)。
+
 本目录将所有离线回归、安全红队、能力边界与长任务闭环、企业级多租户压测及真实大模型端到端评测统一收敛到一个目录与一个总入口（[`run_suite.py`](run_suite.py)），支持按档位一键集中执行并输出统一 Markdown/JSON 汇总报告。
 
 ---

@@ -11,7 +11,6 @@ from typing import Literal
 
 import httpx
 
-
 DEADLINE_HEADER = "X-Halliday-Deadline-Ms"
 OUTCOME_HEADER = "X-Halliday-Deadline-Outcome"
 EGRESS_RESERVE_MS = 200
@@ -27,6 +26,10 @@ class DeadlineExceeded(TimeoutError):
         super().__init__(outcome)
         if (state := request_state.get()) is not None:
             state["downstream_outcome"] = outcome
+
+
+class ResponseHeaderTimeout(DeadlineExceeded):
+    """A streaming request exhausted its read cap before receiving a response."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +156,9 @@ class DeadlineClient(httpx.AsyncClient):
         except httpx.TimeoutException as exc:
             stage = type(exc).__name__.removesuffix("Timeout").lower()
             outcome = "hop_cap" if stage in request.extensions.get("hop_caps", set()) else "upstream_slow"
+            if (isinstance(exc, httpx.ReadTimeout) and kwargs.get("stream")
+                    and outcome == "hop_cap" and clock.remaining_ms):
+                raise ResponseHeaderTimeout(outcome) from exc
             raise DeadlineExceeded(clock.outcome if not clock.remaining_ms else outcome) from exc
         outcome = response.headers.get(OUTCOME_HEADER)
         if response.status_code in (408, 504) or outcome in OUTCOMES:

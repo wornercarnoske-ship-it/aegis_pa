@@ -46,7 +46,7 @@ def instrument(spec, trace):
     spec.handler = wrapped
 
 
-async def run_one(row, work, settings, clients):
+async def run_one(row, work, settings, clients, *, meter=None):
     (work / "AGENTS.md").write_bytes((ROOT.parents[1] / "workspace/AGENTS.md").read_bytes())
     async with await AegisHarness.create(
         workspace_dir=work,
@@ -58,7 +58,16 @@ async def run_one(row, work, settings, clients):
         h.settings.enable_local_mail_cal_sandbox = True
         h.settings.amap_api_key = ""
         h.settings.perplexity_api_key = ""
-        clients.add(h.llm_router._client)
+        if meter is not None:
+            from aegis_pa.llm.gateway import EndpointPool
+
+            from evals.product.model_run import configure
+
+            configure(h.settings, settings, work)
+            h.llm_router.endpoint_pool = EndpointPool.from_settings(h.settings)
+            meter.watch(h.llm_router)
+        else:
+            clients.add(h.llm_router._client)
         register_all_connectors(
             h.tool_registry,
             settings=h.settings,

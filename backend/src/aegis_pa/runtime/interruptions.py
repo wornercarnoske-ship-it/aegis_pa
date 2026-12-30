@@ -6,12 +6,17 @@ from typing import Any
 _CANCEL = re.compile(
     r"^(?:请|麻烦|帮我|先|把|算了[，, ]*){0,5}(?:取消|算了|不用查了|别查了|停掉|停止任务|别做了|放弃这个"
     r"|(?:cancel|stop)\b)|(?:任务|行程|task_\w+)(?:给我)?(?:取消|停掉)(?:了|吧)?[。！! ]*$",
-    re.I,
+    re.IGNORECASE,
+)
+_TASK_CANCEL_ONLY = re.compile(
+    r"(?:(?:请|麻烦|帮我|先|把)\s*){0,5}(?:(?:取消|停止|停掉)(?:一下)?(?:刚才的|这个|当前的?|我的)?"
+    r"(?:后台)?任务|(?:后台)?任务(?:取消|停掉)|(?:cancel|stop) (?:the )?(?:current )?task)(?:吧|了)?[。！! ]*",
+    re.IGNORECASE,
 )
 _NOT_CANCEL = re.compile(
     r"(?:不|别|不用|不要|无需|不能|无需再|是否|能否|怎么|如何|可以|如果|要不要)\s*(?:取消|停掉|停止)"
     r"|取消(?:政策|规则|费用|条件|申请|时间)|吗[。！! ]*$",
-    re.I,
+    re.IGNORECASE,
 )
 _SUPPLEMENT = re.compile(
     r"对了|补充|改成|换成|改为|别超过|预算|要能带|加上|不要|排除|顺便把那个|刚才那个任务|换到|改到"
@@ -37,7 +42,7 @@ _NEW_QUESTION = re.compile(
     r"^(?:另外|再帮我|帮我查|查一下|新问题|请问|现在几点|几点了|今天几号|今天星期几)"
     r"|(?:天气|股价|汇率|新闻).{0,12}(?:如何|怎么样|多少|[?？])|[?？]$"
 )
-_TASK_ID = re.compile(r"(?<![a-z0-9_])task_[a-f0-9]{8,}(?![a-z0-9_])", re.I)
+_TASK_ID = re.compile(r"(?<![a-z0-9_])task_[a-f0-9]{8,}(?![a-z0-9_])", re.IGNORECASE)
 _GENERIC = {
     "取消",
     "算了",
@@ -75,6 +80,10 @@ def _target(text: str, tasks: list[dict[str, Any]]) -> dict[str, Any] | None:
 def classify_interruption(user_message: str, active_tasks: list[dict[str, Any]]) -> dict[str, Any]:
     text = user_message.strip()
     new_question = {"kind": "new_question", "target_task": None, "ambiguous": False}
+    task_cancel = _TASK_CANCEL_ONLY.fullmatch(text)
+    if not active_tasks and task_cancel:
+        # The current account's task list is authoritative. No action was taken.
+        return {**new_question, "status_reply": "当前没有可取消的后台任务，未执行取消操作。"}
     if active_tasks and _TASK_STATUS_QUERY.fullmatch(text):
         # A progress check must not consume a task's outstanding clarification.
         if len(active_tasks) > 1:
@@ -94,7 +103,7 @@ def classify_interruption(user_message: str, active_tasks: list[dict[str, Any]])
             return new_question
     waiting = [t for t in active_tasks if t["task_status"] == "WAITING_USER"]
     running = [t for t in active_tasks if t["task_status"] in ("RUNNING", "QUEUED")]
-    if not cancellation_excluded and _CANCEL.search(text):
+    if not cancellation_excluded and (task_cancel or _CANCEL.search(text)):
         kind, choices = "cancel_task", active_tasks
     elif (
         running
@@ -130,6 +139,8 @@ def match_choice(message: str, options: list[str]) -> str | None:
     exact = [o for o in options if o.casefold() == text.casefold()]
     if len(exact) == 1:
         return exact[0]
+    if options and re.fullmatch(r"(?:就选|选|选择)?最后一(?:个|项|家|位)吧?", text):
+        return options[-1]
     ordinal = re.fullmatch(
         r"(?:就选|选|选择)?\s*第?([一二三四五六七八九]|[1-9]\d?)\s*(?:个|项|家|位)?吧?", text
     )

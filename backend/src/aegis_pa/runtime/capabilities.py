@@ -92,7 +92,7 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         required_google_capability="gmail_write",
         supports_sandbox_fallback=True,
         keywords=("发邮件", "回邮件", "写邮件", "起草邮件", "报备邮件", "发送邮件", "邮件草稿", "草稿", "send email"),
-        action_pattern=re.compile(r"(?:发|写|回|寄)(?:一)?封邮件|邮件(?:转)?发(?:送)?给"),
+        action_pattern=re.compile(r"(?:发|写|回|寄)(?:一)?封邮件|邮件(?:转)?发(?:送)?给|(?:起草|草拟)一?封信给"),
     ),
     CapabilityDomain(
         key="calendar_read",
@@ -157,7 +157,10 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
             {"label": "12306 官方购票", "url": "https://www.12306.cn/"},
         ),
         keywords=("付款", "支付", "转账", "扣款", "下单付款", "直接下单", "代下单", "买单", "付钱", "结账", "pay", "checkout", "transfer"),
-        action_pattern=re.compile(r"账(?:单)?(?:给|都|也)?(?:结了|结清|付了|付掉)|替我垫付|帮我垫付|代付"),
+        action_pattern=re.compile(
+            r"账(?:单)?(?:给|都|也)?(?:结了|结清|付了|付掉)|替我垫付|帮我垫付|代付"
+            r"|(?:帮|替|代)我(?:直接|自动)?下单|下单(?:买|购买)|(?:转|付)(?:一笔|一下|这笔)?(?:订金|定金|尾款|预付款|押金)"
+        ),
     ),
     CapabilityDomain(
         key="stock_trading",

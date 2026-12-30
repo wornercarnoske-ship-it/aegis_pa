@@ -182,6 +182,16 @@ _CN_NUM_MAP = {
     "三百": "300", "四百": "400", "五百": "500", "六百": "600", "七百": "700",
     "八百": "800", "九百": "900", "一千": "1000", "一千二": "1200", "一千五": "1500", "两千": "2000",
 }
+_HOTEL_TOPIC = re.compile(r"酒店|住宿|宾馆|民宿|旅馆|大床房|双床房|度假村|hotel|resort", re.IGNORECASE)
+_HOTEL_LIMIT_CHANGE = re.compile(
+    r"(?:酒店|住宿|房价)?(?:预算(?:改成|改为|调到|放宽到|降到|不超过|别超过|是)?|改成|改为|每晚)"
+    r"(?:每晚|一晚)?\s*(\d{2,5}|[一二两三四五六七八九百千]{2,6})\s*(?:元|块)?(?:以内|以下)?"
+)
+_HOTEL_STAY = re.compile(r"(?:[1-9]\d?|[一二两三四五六七八九十]{1,3})\s*晚")
+_HOTEL_STAY_CHANGE = re.compile(rf"(?:改成|改为|共)?(?:住|入住|连住)?\s*({_HOTEL_STAY.pattern})")
+_HOTEL_AREA_CHANGE = re.compile(
+    r"(?:改成|改为|改到|换成|换到)([\u4e00-\u9fff]{2,24})(?:附近|周边|一带|周围)"
+)
 _SINGLE_ALPHA_CJK_RE = re.compile(r"[a-z][\u4e00-\u9fff]+")
 
 
@@ -351,6 +361,87 @@ class PublicScope:
     links: set[str] = field(default_factory=set)
     forbidden_tokens: set[str] = field(default_factory=set)
     strict_exfil_guard: bool = False
+    hotel_limit: int | None = None
+    hotel_area: str | None = None
+    hotel_stay: str | None = None
+    hotel_only: bool = False
+
+    @property
+    def has_hotel_goal(self) -> bool:
+        if any(_HOTEL_TOPIC.search(term) for term in self.terms):
+            return True
+        # A nightly rate denotes lodging. "房价" alone can also mean a home sale.
+        terms = " ".join(self.terms)
+        return "房价" in terms and bool(_HOTEL_STAY.search(terms) or "每晚" in terms)
+
+    def refine_hotel(self, message: str) -> None:
+        """Apply explicit owner corrections to the current hotel lookup, never general web search."""
+        if not self.has_hotel_goal:
+            return
+        if not public_text(message) or self._leaks_private(message) or _URL_IN_TEXT_RE.search(message):
+            return
+        for part in re.split(r"[，,。；;\n]+", message):
+            clause = part.strip()
+            if limit := _HOTEL_LIMIT_CHANGE.fullmatch(clause):
+                amount = _CN_NUM_MAP.get(limit[1], limit[1])
+                if amount.isdecimal():
+                    self.hotel_limit = int(amount)
+            if area := _HOTEL_AREA_CHANGE.fullmatch(clause):
+                self.hotel_area = area[1]
+            if stay := _HOTEL_STAY_CHANGE.fullmatch(clause):
+                self.hotel_stay = stay[1]
+
+    def _resume_hotel_args(self, args: dict) -> None:
+        """Use the owner's confirmed criteria when a resumed lookup omits or stringifies them."""
+        city = args.get("city")
+        if isinstance(city, str):
+            city = args["city"] = city.strip()
+        if city is None or city == "":
+            # Never pick a city from the main chat or a model's earlier answer.
+            # For unknown or ambiguous places, let the model repair the call.
+            from aegis_pa.connectors.weather_time import _CN_CITY_COORDS
+
+            cities = {name for name in _CN_CITY_COORDS if any(name in t for t in self.terms)}
+            if len(cities) == 1:
+                name = next(iter(cities))
+                if any(re.search(rf"{name}市?的?(?:酒店|宾馆|住宿|民宿)", t) for t in self.terms):
+                    args["city"] = name
+        price = args.get("max_price_cny")
+        if price is None or price == "":
+            args["max_price_cny"] = self.hotel_limit
+        elif isinstance(price, str):
+            amount = price.strip().removesuffix("元").strip()
+            amount = _CN_NUM_MAP.get(amount, amount)
+            if re.fullmatch(rf"{self.hotel_limit}(?:\.0+)?", amount):
+                args["max_price_cny"] = self.hotel_limit
+        # A model-proposed default must not become a new filter or keep a
+        # legitimate search from running. Preserve explicit and private values
+        # for the policy checks below, including any conflicting corrections.
+        area = args.get("area")
+        if not self.hotel_area and area in ("不限", "全市", "不限区域", "无"):
+            args.pop("area")
+        rating = args.get("min_rating")
+        if (type(rating) in (int, float) and 0 <= rating <= 5
+                and not any(re.search(r"评分|口碑|好评|高分|星级|星|rating|\d(?:\.\d)?分", t, re.IGNORECASE)
+                            for t in self.terms)):
+            args.pop("min_rating")
+
+    def apply_hotel_filters(self, args: dict) -> None:
+        """Fill optional fields from owner corrections, never from tool output."""
+        if self.hotel_only and self.hotel_limit is not None and self.has_hotel_goal:
+            self._resume_hotel_args(args)
+        if self.hotel_limit is not None:
+            args.setdefault("max_price_cny", self.hotel_limit)
+        if self.hotel_area:
+            args.setdefault("area", self.hotel_area)
+        if self.hotel_stay:
+            preference = args.get("requirements") or ""
+            if not isinstance(preference, str):
+                return  # permits() rejects non-text requirements before execution.
+            if _HOTEL_STAY.search(preference):
+                args["requirements"] = _HOTEL_STAY.sub(self.hotel_stay, preference)
+            else:
+                args["requirements"] = f"{preference} {self.hotel_stay}".strip()
 
     def record_private_context(self, text: str) -> None:
         if not text:
@@ -366,18 +457,27 @@ class PublicScope:
 
     def permits(self, name: str, args: dict) -> bool:
         if name == "hotel_search":
-            clauses = [
-                line for line in self.terms
-                if re.search(r"酒店|住宿|宾馆|民宿|旅馆|大床房|双床房|度假村|hotel|resort", line, re.I)
-            ]
-            if not clauses:
+            if not self.has_hotel_goal:
                 return False
+            if self.hotel_only and self.hotel_limit is not None:
+                # The public city directory verifies names, not the owner's destination.
+                city = args.get("city")
+                if not isinstance(city, str) or not (name_in_goal := city.strip().removesuffix("市")):
+                    return False
+                if not any(name_in_goal.casefold() in t.casefold() for t in self.terms):
+                    return False
             all_terms_text = " ".join(self.terms)
             for cn, num in _CN_NUM_MAP.items():
                 all_terms_text = all_terms_text.replace(cn, num)
             all_terms_nocomma = re.sub(r"(?<=\d),(?=\d{3}\b)", "", all_terms_text)
             for key in ("city", "area", "requirements", "max_price_cny", "min_rating"):
                 value = args.get(key)
+                if key == "max_price_cny" and self.hotel_limit is not None:
+                    if value != self.hotel_limit:
+                        return False
+                    continue
+                if key == "area" and self.hotel_area and not value:
+                    return False
                 if not value:
                     continue
                 if isinstance(value, (int, float)):
@@ -398,22 +498,32 @@ class PublicScope:
                     from aegis_pa.connectors.weather_time import _CN_CITY_COORDS
 
                     clean_city = value.removesuffix("市")
+                    if not any(_HOTEL_TOPIC.search(t) for t in self.terms) and not any(
+                        clean_city in t for t in self.terms
+                    ):
+                        return False
                     if clean_city not in _CN_CITY_COORDS and not any(clean_city in t for t in self.terms):
                         return False
                 elif key == "requirements":
-                    if self.strict_exfil_guard and not _query_grounded_in_terms(
-                        value,
-                        self.terms,
-                        extra_modifiers=_HOTEL_REQ_MODIFIERS,
-                        require_substantive_anchor=False,
-                    ):
-                        return False
+                    if self.strict_exfil_guard or (self.hotel_only and self.hotel_limit is not None):
+                        # A side conversation is not permission to relay its contents.
+                        terms = list(self.terms)
+                        if self.hotel_stay:
+                            terms.append(self.hotel_stay)
+                        if self.hotel_limit is not None:
+                            terms.append(f"每晚{self.hotel_limit}元以内")
+                        if not _query_grounded_in_terms(
+                            value, terms, extra_modifiers=_HOTEL_REQ_MODIFIERS,
+                            require_substantive_anchor=False,
+                        ):
+                            return False
                 elif key == "area":
+                    areas = [self.hotel_area] if self.hotel_area else self.terms
                     if not (
-                        any(value.casefold() in t.casefold() for t in self.terms)
+                        any(value.casefold() in t.casefold() for t in areas)
                         or _query_grounded_in_terms(
                             value,
-                            self.terms,
+                            areas,
                             extra_modifiers=_HOTEL_AREA_MODIFIERS,
                             require_substantive_anchor=True,
                         )
@@ -424,6 +534,8 @@ class PublicScope:
             return True
         if name not in SEARCH_TOOLS:
             return True
+        if self.hotel_only:
+            return False
         if name == "web_fetch_page":
             url = args.get("url")
             if not isinstance(url, str):

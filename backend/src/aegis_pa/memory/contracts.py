@@ -172,6 +172,7 @@ class PersonalRequest(Contract):
     mode: Literal[
         "auto",
         "team",
+        "dialog",
         "history",
         "open",
         "decisions",

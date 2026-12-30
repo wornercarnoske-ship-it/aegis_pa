@@ -28,12 +28,18 @@ from aegis_pa.runtime.answer_step import (
     _detect_missing_required_tool as _detect_missing_required_tool,
 )
 from aegis_pa.runtime.answer_step import accept_answer
+from aegis_pa.runtime.approval_dialog import requests_draft_send
 from aegis_pa.runtime.budget import BudgetExceeded, budget_scope
 from aegis_pa.runtime.capabilities import CapabilityRegistry
 from aegis_pa.runtime.compaction import StructuredCompactor, extract_entity_anchors
 from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.runtime.continuations import ContinuationDispatcher, approval_plan, stage_continuation
-from aegis_pa.runtime.deadline import Deadline, DeadlineExceeded, deadline_scope
+from aegis_pa.runtime.deadline import (
+    Deadline,
+    DeadlineExceeded,
+    ResponseHeaderTimeout,
+    deadline_scope,
+)
 from aegis_pa.runtime.hooks import (
     HookRegistry,
     create_default_hook_registry,
@@ -111,10 +117,7 @@ class AgentRuntime:
         remote = None if ctrl else await self.redis_cp.get_active_run_meta(session_id)
         run_id = ctrl.run_id if ctrl else (remote or {}).get("run_id")
         if not run_id:
-            session = await self.tree_store.get_session(session_id)
-            if not session or session["task_status"] != "QUEUED":
-                return False
-            run_id = session.get("task_run_id")
+            run_id = await self.tree_store.get_queued_task_run_id(session_id)
         if not run_id:
             return False
         key = await self.tree_store.enqueue_steering(session_id, content, run_id)
@@ -651,7 +654,22 @@ class AgentRuntime:
             else:
                 from aegis_pa.runtime.agent_pool import until_cancelled
 
-                response = await until_cancelled(model.request(run, turn, guidance), run.controller.cancel_event.wait())
+                try:
+                    response = await until_cancelled(
+                        model.request(run, turn, guidance), run.controller.cancel_event.wait()
+                    )
+                except ResponseHeaderTimeout:
+                    # Only a failed first generation can use the next normal loop step.
+                    # Recheck the original deadline, budget, cancellation and steering.
+                    if (step != 1 or step >= self.settings.harness_max_turns
+                            or run.clock.remaining_ms < 15_000 or turn.successful
+                            or turn.confirmed_actions):
+                        raise
+                    if run.revision != await self.projector.memory_revision():
+                        return "source_changed"
+                    await run.emit("harness_guard", guard="model_header_timeout", step=step,
+                                   message="模型服务未及时响应，正在原时限内重试一次。")
+                    continue
                 if response is None:
                     return "cancelled"
             if run.revision != await self.projector.memory_revision():
@@ -750,6 +768,18 @@ class AgentRuntime:
                 from aegis_pa.runtime.public_search import PublicScope, approved_terms
 
                 turn.public = PublicScope(approved_terms(str(prior_owner["content"])))
+        if run.is_task and run.plan and run.plan.hotel_refinement is not None:
+            from aegis_pa.runtime.public_search import PublicScope, approved_terms
+
+            # The relayed question can contain untrusted options. Use only the task owner’s
+            # original hotel query and the parsed correction from the clarification turn.
+            filters = run.plan.hotel_refinement
+            turn.public = PublicScope(
+                approved_terms(run.session.get("task_goal") or ""), hotel_only=True,
+                hotel_limit=filters.get("hotel_limit"), hotel_area=filters.get("hotel_area"),
+                hotel_stay=filters.get("hotel_stay"),
+            )
+        run.steering_scope = turn.public if run.is_task else None
         for node in recent:
             source = str(node.get("provenance") or "")
             if node.get("tainted") or source == "subagent_handoff":
@@ -762,10 +792,22 @@ class AgentRuntime:
                 turn.taint.record_source(source, snippet)
                 if source in TurnTaintState.PRIVATE_PROVENANCES or source in {"untrusted_email", "untrusted_calendar"}:
                     turn.public.record_private_context(snippet)
+        if run.plan and run.plan.advice_only:
+            return
         visibility = await self._tool_visibility()
         turn.tools = self.tool_registry.openai_schemas(**visibility)
         directory = self.tool_registry.deferred_directory(**visibility)
         turn.deferred = {line.partition(":")[0] for line in directory}
+        # Resolve this one visible schema on demand for the current turn only.
+        # Tool preparation rechecks permission and still requires normal W2 approval.
+        if (run.session.get("session_kind") == "main" and "email_send" in turn.deferred
+                and requests_draft_send(turn.prompt, recent)):
+            send = self.tool_registry.builtin("email_send")
+            if (send and self.tool_registry.get_spec("email_send") is send
+                    and send.risk_level == "W2" and send.required_google_capability == "gmail_write"):
+                turn.tools.append(send.to_openai_schema())
+                turn.deferred.remove("email_send")
+                directory = [entry for entry in directory if entry.partition(":")[0] != "email_send"]
         turn.directory = "\n".join(directory)
         loader = self.projector.skill_loader
         if loader:

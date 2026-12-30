@@ -32,6 +32,7 @@ class Journal:
     def __init__(
         self, db, vault, encoder, settings, router, registry, redis=None, vector_backend=None
     ):
+        self.clock = now
         self.agent_pool = None
         self._audit_cursor = ""
         self._next_audit = 0.0

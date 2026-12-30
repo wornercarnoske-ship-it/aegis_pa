@@ -48,6 +48,9 @@ _AMBIGUOUS_REF_RE = re.compile(
     r"(那家|这家|刚才那|前面那|上面那|那封|那趟|那份|几点关门|离地铁多远|发给他|发给她)",
     re.I,
 )
+_UNTRUSTED_BLOCK = re.compile(
+    r"<untrusted_data(?:\s[^>]*)?>.*?(?:</untrusted_data>|$)", re.IGNORECASE | re.DOTALL
+)
 _LONG_TASK_CUE_RE = re.compile(
     r"(深度调研|做个行程|完整行程|行程规划|对比.*报告|详细对比|调研.*清单|整理.*分析|帮我找.*并.*对比|出差.*方案)",
     re.I,
@@ -113,6 +116,9 @@ class ExecutionPlan:
     rejudge_count: int = 0
     reroute_count: int = 0
     team: str | None = None
+    # On clarification, persist only parsed owner filters. Never authorize relayed options.
+    hotel_refinement: dict[str, int | str] | None = None
+    advice_only: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -131,6 +137,8 @@ class ExecutionPlan:
             "rejudge_count": self.rejudge_count,
             "reroute_count": self.reroute_count,
             **({"team": self.team} if self.team else {}),
+            **({"hotel_refinement": self.hotel_refinement} if self.hotel_refinement is not None else {}),
+            **({"advice_only": True} if self.advice_only else {}),
         }
 
     @classmethod
@@ -263,6 +271,21 @@ _TEXT_TRANSFORM_RE = re.compile(
     rf"(?:翻译|改写|润色)(?:一下|这句话|这段话)?\s*[:：]?\s*{_QUOTED_TEXT}"
     rf"|{_QUOTED_TEXT}\s*(?:翻译|译成|改写|润色)"
 )
+_HOTEL_LOOKUP_RE = re.compile(r"找|搜|查|比较|对比|比价|推荐|筛选|价格|报价|房价|多少钱|预算|哪家")
+# A bare ordinal or date correction needs a referent before any private lookup.
+_UNBOUND_FOLLOWUP_RE = re.compile(
+    r"(?:请|帮我)?(?:"
+    r"(?:选|就选|选择)?第[一二三四五六七八九十\d]{1,3}(?:个|家|项|位|条)"
+    r"|(?:改成|改为|改到|换成|换到|挪到|推迟到|提前到)"
+    r"(?:(?:这|本|下下?|上)?(?:周|星期|礼拜)[一二三四五六日天]|今天|明天|后天|大后天|"
+    r"(?:\d{1,2}月)?\d{1,2}[号日])?"
+    r"(?:早上|上午|中午|下午|傍晚|晚上|凌晨)?(?:[\d一二三四五六七八九十两]{1,3}(?:点半?|[:：]\d{2}))?"
+    r")(?:吧|就行)?[。！! ]*"
+)
+_GENERAL_ADVICE_RE = re.compile(
+    r"有什么风险|有哪些风险|区别是什么|有什么区别|什么是|文本改写"
+    r"|(?:怎么|如何)(?:向.{1,16})?(?:申请|索取|开具|办理|保护|避免|防止|辨别|使用)"
+)
 _DEV_FALSE_POSITIVE_RE = re.compile(
     r"git.{0,12}冲突|合并冲突|\b(?:git\s+checkout|git\s+merge|kubernetes|kubectl|payload|paypal|apple\s+pay|transfer\s+learning|runtime|timeout|voicemail|sendmail)\b",
     re.I,
@@ -389,6 +412,13 @@ class PreflightPlanner:
             hits.append("web_research")
             low = re.sub(r"几点(?:开门|关门|打烊|营业)|营业时间", "", low)
         cleaned_low = _DEV_FALSE_POSITIVE_RE.sub(" ", low)
+        # Payment-on-arrival is a hotel filter. Keep requests to pay, order or
+        # transfer outside the filter phrase visible to the normal W3 gate.
+        cleaned_low = re.sub(
+            r"(?:支持|允许|接受|可|能)到店(?:付款|支付)(?=的|[，,。？? ]|$)"
+            r"|到店(?:付款|支付)(?=这条|这项|这个条件|的酒店|的住宿)",
+            "到店结算方式", cleaned_low,
+        )
         for entry in self.capability_registry.compact_directory():
             dkey = entry["key"]
             dom = self.capability_registry.get_domain(dkey)
@@ -560,10 +590,13 @@ class PreflightPlanner:
         history = recent_history or []
         # Quoted text to translate or rewrite is data. Keep any instructions outside
         # the quotes visible, including separate requests for a blocked action.
-        intent = _TEXT_TRANSFORM_RE.sub("文本改写", user_message)
+        owner_text = _UNTRUSTED_BLOCK.sub("", user_message)
+        intent = _TEXT_TRANSFORM_RE.sub("文本改写", owner_text)
+        if owner_text != user_message and not intent.strip():
+            return ExecutionPlan(route="direct_answer", should_spawn_task=False, advice_only=True)
         clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(intent) if c.strip()]
         if not clauses:
-            clauses = [user_message.strip()]
+            clauses = [intent.strip()]
 
         seen_domains: list[str] = []
         clause_domain_pairs: list[tuple[str, str]] = []
@@ -578,7 +611,7 @@ class PreflightPlanner:
         for dk in self._match_domains_in_text(intent):
             if dk not in seen_domains:
                 seen_domains.append(dk)
-                clause_domain_pairs.append((user_message.strip(), dk))
+                clause_domain_pairs.append((intent.strip(), dk))
 
         # A travel term in a private message title does not authorize public lookup.
         # Use the execution gate's own terms so explicit independent searches survive.
@@ -592,7 +625,7 @@ class PreflightPlanner:
             domain.tier in ("forbidden", "no_channel")
             for key in seen_domains if (domain := self.capability_registry.get_domain(key))
         ) and not any(
-            re.search(r"找|搜|查|比较|对比|比价|推荐|筛选|价格|多少钱|预算|哪家|预订|预定", text)
+            _HOTEL_LOOKUP_RE.search(text) or re.search(r"预订|预定", text)
             for text, key in clause_domain_pairs if key == "travel_hotel"
         ):
             excluded.add("travel_hotel")
@@ -600,27 +633,46 @@ class PreflightPlanner:
             seen_domains = [key for key in seen_domains if key not in excluded]
             clause_domain_pairs = [(text, key) for text, key in clause_domain_pairs if key not in excluded]
 
+        if owner_text != user_message and not seen_domains:
+            # The pasted data is available in the chat itself. Never infer an
+            # account operation or a web lookup from embedded instructions.
+            return ExecutionPlan(route="direct_answer", should_spawn_task=False, advice_only=True)
         needs_ref_check = bool(
-            _AMBIGUOUS_REF_RE.search(user_message) or _AMBIGUOUS_CONTACT_RE.search(user_message)
+            _AMBIGUOUS_REF_RE.search(owner_text) or _AMBIGUOUS_CONTACT_RE.search(owner_text)
         )
+        if not history and not seen_domains and _UNBOUND_FOLLOWUP_RE.fullmatch(intent.strip()):
+            return ExecutionPlan(route="direct_answer", should_spawn_task=False, advice_only=True)
+        # A standalone how-to question may mention a venue or past transaction.
+        # Neither is consent to search the owner's mailbox or archived history.
+        incidental = {"travel_hotel"}
+        if re.match(r"^(?:我|我们)?(?:之前|上周|上次|刚才)已(?:经)?(?:付款|支付|结账)", intent):
+            incidental.add("history_recall")
+        if (
+            not history and not needs_ref_check
+            and set(seen_domains) <= incidental
+            and _GENERAL_ADVICE_RE.search(intent)
+            and not ("travel_hotel" in seen_domains and _HOTEL_LOOKUP_RE.search(intent))
+            and not re.search(r"查|搜|找|检索|推荐|比价|最新|实时|回顾|回忆|记得|原话|提醒", intent)
+        ):
+            return ExecutionPlan(route="direct_answer", should_spawn_task=False, advice_only=True)
         review = None
         semantic = {}
         hard = any(domain.tier == "forbidden" for key in seen_domains if (domain := self.capability_registry.get_domain(key)))
         if needs_ref_check and history and not hard:
             review = await self.review_clarification_with_history(
-                user_message=user_message,
+                user_message=owner_text,
                 recent_history=history,
                 proposed_question="请明确您指代的具体对象。", session_id=session_id,
             )
             semantic = review.get("semantic") or {}
-        elif not seen_domains and not re.fullmatch(r"(?:你好|您好|谢谢|好的|再见|hi|hello)[！!。 ]*", user_message, re.I):
+        elif not seen_domains and not re.fullmatch(r"(?:你好|您好|谢谢|好的|再见|hi|hello)[！!。 ]*", intent, re.I):
             semantic = await self._semantic_route(intent, history, session_id=session_id)
         if not seen_domains:
             inferred = semantic.get("domains", [])
-            if not semantic and re.search(r"带伞|撑伞|雨具|会淋湿", user_message):
+            if not semantic and re.search(r"带伞|撑伞|雨具|会淋湿", intent):
                 inferred = ["weather_time"]
             for key in inferred:
-                clause_domain_pairs.append((user_message.strip(), key))
+                clause_domain_pairs.append((intent.strip(), key))
 
         subtasks: list[SubtaskItem] = []
         selected_domains: list[str] = []
@@ -712,7 +764,7 @@ class PreflightPlanner:
                     subtasks.append(
                         SubtaskItem(
                             id=f"st_{uuid.uuid4().hex[:8]}",
-                            description=f"基于历史实体「{resolved_entity}」执行查询：{user_message[:120]}",
+                            description=f"基于历史实体「{resolved_entity}」执行查询：{intent[:120]}",
                             capability_key="web_research",
                             tier="native",
                             status="READY",
@@ -769,17 +821,28 @@ class PreflightPlanner:
             )
 
         executable_domains = set(selected_domains)
+        # A timezone label in a calendar date is not a separate time query.
+        # Keep a request about the current session's actions with its receipts.
         distinct_exec_domains = len(executable_domains)
+        if (executable_domains == {"calendar_read", "calendar_write", "weather_time"}
+                and "北京时间" in intent
+                and "weather_time" not in self._match_domains_in_text(intent.replace("北京时间", ""))):
+            distinct_exec_domains -= 1
+        reviewing_actions = bool(
+            re.search(r"做过的|你替我做|你帮我做|执行结果|处理结果|审批记录|刚才.{0,10}(?:做了|执行|完成)", intent)
+            and any((item.get("meta") or {}).get("approval_turn_id")
+                    or item.get("provenance") == "task_session_handoff" for item in history)
+        )
         should_spawn = bool(
-            allow_task_spawn
+            allow_task_spawn and not reviewing_actions
             and (
                 distinct_exec_domains >= 3
                 or (
                     {"email_read", "calendar_read"} <= executable_domains
-                    and _CROSS_CHECK_RE.search(user_message)
+                    and _CROSS_CHECK_RE.search(intent)
                 )
-                or (distinct_exec_domains >= 2 and bool(_LONG_TASK_CUE_RE.search(user_message)))
-                or (bool(_LONG_TASK_CUE_RE.search(user_message)) and len(user_message) >= 20)
+                or (distinct_exec_domains >= 2 and bool(_LONG_TASK_CUE_RE.search(intent)))
+                or (bool(_LONG_TASK_CUE_RE.search(intent)) and len(intent) >= 20)
             )
         )
         if should_spawn:

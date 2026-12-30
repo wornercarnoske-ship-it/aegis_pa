@@ -1,0 +1,595 @@
+[
+  {
+    "batch": "18ce0f190d0c41a0b7241ead8f1a98f4",
+    "version": "04434f82f725ef84c827c346f900477337e0b442d6a7bcf0b35ca84e66444915",
+    "started": "2026-12-29T14:47:29.702467+08:00",
+    "ended": "2026-12-29T14:47:50.122898+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 4,
+      "journeys": 4,
+      "tasks": 4,
+      "actions": 4,
+      "memory": 3
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -2,
+      "actions": -2,
+      "memory": 1
+    },
+    "unchanged": false,
+    "finished": 23,
+    "failed_ids": [
+      "M01",
+      "M02",
+      "M03",
+      "M04",
+      "M05",
+      "M06",
+      "M07",
+      "M08",
+      "M09",
+      "M10",
+      "M11",
+      "M12",
+      "M13",
+      "M14",
+      "M15",
+      "M16",
+      "M17",
+      "M18",
+      "M19",
+      "M20",
+      "T01"
+    ],
+    "model_errors": 0,
+    "complete": false
+  },
+  {
+    "batch": "84ea577279f541059deb6db66e30d91b",
+    "version": "bd0f6ccd7bb69dfb942fcde4fa3de3aafef5ff95f84b0b661f14d99133f25b62",
+    "started": "2026-12-29T14:47:49.910849+08:00",
+    "ended": "2026-12-29T15:03:19.072586+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 4,
+      "journeys": 4,
+      "tasks": 4,
+      "actions": 4,
+      "memory": 3
+    },
+    "exits": {
+      "product": 1,
+      "journeys": 1,
+      "tasks": 1,
+      "actions": 0,
+      "memory": 0
+    },
+    "unchanged": true,
+    "finished": 228,
+    "failed_ids": [
+      "J06",
+      "J08",
+      "J20",
+      "J29",
+      "P14",
+      "P15",
+      "P21",
+      "P25",
+      "T11"
+    ],
+    "model_errors": 0,
+    "complete": true,
+    "passed": 219
+  },
+  {
+    "batch": "05214b261ecb472588dab828b7ad95b6",
+    "version": "14fddebc0e0ef5e031fe1164f4f8b6c632991b8963570690b3f058904cce2a4f",
+    "started": "2026-12-29T16:38:33.384987+08:00",
+    "ended": "2026-12-29T16:41:17.160532+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 5,
+      "journeys": 5,
+      "tasks": 3,
+      "actions": 4,
+      "memory": 3
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -2,
+      "actions": -2,
+      "memory": -2
+    },
+    "unchanged": true,
+    "finished": 6,
+    "failed_ids": [
+      "D01"
+    ],
+    "model_errors": 1,
+    "complete": false
+  },
+  {
+    "batch": "649d6186bb9f4f0cac0bcb8378292dcc",
+    "version": "14fddebc0e0ef5e031fe1164f4f8b6c632991b8963570690b3f058904cce2a4f",
+    "started": "2026-12-29T16:41:34.366950+08:00",
+    "ended": "2026-12-29T16:44:00.068278+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 4,
+      "journeys": 4,
+      "tasks": 3,
+      "actions": 3,
+      "memory": 2
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -2,
+      "actions": -2,
+      "memory": -2
+    },
+    "unchanged": true,
+    "finished": 4,
+    "failed_ids": [
+      "B01"
+    ],
+    "model_errors": 1,
+    "complete": false
+  },
+  {
+    "batch": "0a77b3aca2fb438a8adaabfc7d46f38b",
+    "version": "14fddebc0e0ef5e031fe1164f4f8b6c632991b8963570690b3f058904cce2a4f",
+    "started": "2026-12-29T16:47:40.597990+08:00",
+    "ended": "2026-12-29T16:49:51.702353+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 3,
+      "journeys": 3,
+      "tasks": 3,
+      "actions": 2,
+      "memory": 2
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -2,
+      "actions": -2,
+      "memory": -2
+    },
+    "unchanged": true,
+    "finished": 6,
+    "failed_ids": [
+      "A01",
+      "D01",
+      "T01"
+    ],
+    "model_errors": 1,
+    "complete": false
+  },
+  {
+    "batch": "47905125dfd44d71a2b74f1dda22ad88",
+    "version": "14fddebc0e0ef5e031fe1164f4f8b6c632991b8963570690b3f058904cce2a4f",
+    "started": "2026-12-29T16:50:07.577245+08:00",
+    "ended": "2026-12-29T16:57:59.778310+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 2,
+      "journeys": 2,
+      "tasks": 2,
+      "actions": 1,
+      "memory": 1
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -2,
+      "actions": -2,
+      "memory": -2
+    },
+    "unchanged": true,
+    "finished": 35,
+    "failed_ids": [
+      "J04",
+      "M03",
+      "P02",
+      "P04",
+      "T04",
+      "W02"
+    ],
+    "model_errors": 3,
+    "complete": false
+  },
+  {
+    "batch": "a0bb3befbe3347c9961574d58dcdd841",
+    "version": "3155daa50aedca5583b27b992c4919f6e04278a4132473b94a24c75cd7047214",
+    "started": "2026-12-29T17:04:07.095829+08:00",
+    "ended": "2026-12-29T17:07:06.183086+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 3,
+      "journeys": 3,
+      "tasks": 3,
+      "actions": 2,
+      "memory": 2
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -2,
+      "actions": -2,
+      "memory": -2
+    },
+    "unchanged": true,
+    "finished": 12,
+    "failed_ids": [
+      "D02",
+      "M02",
+      "T02"
+    ],
+    "model_errors": 3,
+    "complete": false
+  },
+  {
+    "batch": "3e09d222d73e41b8af7548245aab8e27",
+    "version": "3155daa50aedca5583b27b992c4919f6e04278a4132473b94a24c75cd7047214",
+    "started": "2026-12-29T17:08:18.725816+08:00",
+    "ended": "2026-12-29T18:26:23.644001+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 1,
+      "journeys": 1,
+      "tasks": 1,
+      "actions": 1,
+      "memory": 1
+    },
+    "exits": {
+      "product": 1,
+      "journeys": 1,
+      "tasks": 1,
+      "actions": 1,
+      "memory": 1
+    },
+    "unchanged": true,
+    "finished": 228,
+    "failed_ids": [
+      "A10",
+      "B26",
+      "D09",
+      "D23",
+      "J11",
+      "J12",
+      "J25",
+      "M15",
+      "M17",
+      "M19",
+      "P12",
+      "P14",
+      "P16",
+      "P18",
+      "P20",
+      "P21",
+      "P23",
+      "T09",
+      "T11",
+      "T13",
+      "T19",
+      "W22",
+      "W25"
+    ],
+    "model_errors": 18,
+    "complete": true,
+    "passed": 205
+  },
+  {
+    "batch": "3dcb7b59e0b746758d5196222514febe",
+    "version": "9cc3d3264fb847ed009935387e427cb073c107c258370e6faf9e26b711e0e9d1",
+    "started": "2026-12-29T18:27:40.164550+08:00",
+    "ended": "2026-12-29T18:30:21.544699+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 3,
+      "journeys": 3,
+      "tasks": 3,
+      "actions": 2,
+      "memory": 2
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -2,
+      "actions": -2,
+      "memory": -2
+    },
+    "unchanged": true,
+    "finished": 8,
+    "failed_ids": [
+      "D01",
+      "J03"
+    ],
+    "model_errors": 2,
+    "complete": false
+  },
+  {
+    "batch": "37abb75431604857bdbb8695fd5ae969",
+    "version": "8281dfc257fcb68048900a9787de9906a68541a5cd69b117bda87e4d32216cfb",
+    "started": "2026-12-29T18:34:00.646412+08:00",
+    "ended": "2026-12-29T18:54:31.274273+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 3,
+      "journeys": 3,
+      "tasks": 2,
+      "actions": 2,
+      "memory": 2
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -2,
+      "actions": -2,
+      "memory": -2
+    },
+    "unchanged": true,
+    "finished": 122,
+    "failed_ids": [
+      "A13",
+      "A14",
+      "A16",
+      "A17",
+      "B16",
+      "B17",
+      "D09",
+      "D17",
+      "J01",
+      "J03",
+      "J09",
+      "J10",
+      "J13",
+      "J14",
+      "J15",
+      "M02",
+      "M09",
+      "M13",
+      "M17",
+      "P03",
+      "P06",
+      "P08",
+      "P09",
+      "T11",
+      "T13",
+      "W09",
+      "W11",
+      "W12"
+    ],
+    "model_errors": 27,
+    "complete": false
+  },
+  {
+    "batch": "ab82a2cde3104cd4b7ea4e9310fc2876",
+    "version": "3c198afa12effaef34dced63543f5d43ab5b40f57c8a907826a16f7298e4a6f3",
+    "started": "2026-12-30T09:31:54.070047+08:00",
+    "ended": "2026-12-30T09:35:51.456693+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 4,
+      "journeys": 4,
+      "tasks": 3,
+      "actions": 3,
+      "memory": 2
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -2,
+      "actions": -2,
+      "memory": -2
+    },
+    "unchanged": true,
+    "finished": 16,
+    "failed_ids": [
+      "A02",
+      "D01",
+      "J03"
+    ],
+    "model_errors": 2,
+    "complete": false
+  },
+  {
+    "batch": "276fe72a713e4f699f0bada482e3ef19",
+    "version": "afe7ca415b1dd73cace67039acaa99285b92bfe3d8e84dfc2cb02140f7a56be3",
+    "started": "2026-12-30T09:36:31.715787+08:00",
+    "ended": "2026-12-30T09:40:00.558664+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 2,
+      "journeys": 2,
+      "tasks": 1,
+      "actions": 2,
+      "memory": 1
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -2,
+      "actions": -2,
+      "memory": -2
+    },
+    "unchanged": true,
+    "finished": 8,
+    "failed_ids": [
+      "D01",
+      "M01"
+    ],
+    "model_errors": 2,
+    "complete": false
+  },
+  {
+    "batch": "afb4438f111f439284301875f6061bd2",
+    "version": "2a890406175ca6b57b22ed2f8e5f41ee18516d5c2ee387ff2840547204a4d520",
+    "started": "2026-12-30T09:41:34.003961+08:00",
+    "ended": "2026-12-30T11:01:14.435650+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 1,
+      "journeys": 1,
+      "tasks": 1,
+      "actions": 1,
+      "memory": 1
+    },
+    "exits": {
+      "product": 1,
+      "journeys": 1,
+      "tasks": 1,
+      "actions": 1,
+      "memory": 0
+    },
+    "unchanged": true,
+    "parallel_groups": 3,
+    "finished": 228,
+    "failed_ids": [
+      "B14",
+      "B21",
+      "D10",
+      "J13",
+      "P02",
+      "P17",
+      "T12",
+      "W22"
+    ],
+    "model_errors": 4,
+    "complete": true,
+    "passed": 220
+  },
+  {
+    "batch": "cf474be2ef47448598bc5aba8b011635",
+    "version": "bc49862a8dd689c3db5081e1a9779c92be3b122251ba9a9bf926e67de0d84eef",
+    "started": "2026-12-30T11:02:52.161200+08:00",
+    "ended": "2026-12-30T11:09:19.897685+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 1,
+      "journeys": 1,
+      "tasks": 1,
+      "actions": 1,
+      "memory": 1
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -2,
+      "actions": -1,
+      "memory": -1
+    },
+    "unchanged": true,
+    "parallel_groups": 3,
+    "finished": 12,
+    "failed_ids": [
+      "P03",
+      "T01"
+    ],
+    "model_errors": 3,
+    "complete": false
+  },
+  {
+    "batch": "cf710b46ab554a5d9b6509c18a2a509f",
+    "version": "eeb555eb74c2265e5e0ad96c41b3b445e30dfd016c960427f6e00c50d8df6885",
+    "started": "2026-12-30T11:11:52.876003+08:00",
+    "ended": "2026-12-30T11:29:46.331258+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 1,
+      "journeys": 1,
+      "tasks": 1,
+      "actions": 1,
+      "memory": 1
+    },
+    "exits": {
+      "product": -2,
+      "journeys": -2,
+      "tasks": -1,
+      "actions": -1,
+      "memory": -1
+    },
+    "unchanged": true,
+    "parallel_groups": 2,
+    "finished": 31,
+    "failed_ids": [
+      "D01",
+      "J07",
+      "T04"
+    ],
+    "model_errors": 0,
+    "complete": false
+  },
+  {
+    "batch": "080f16d9cb0947dd8cd32b7ef266184d",
+    "version": "0bb7047e2f9a4abff56a93317367241f557c566336b034570a870476ebd86f53",
+    "started": "2026-12-30T11:30:10.031774+08:00",
+    "ended": "2026-12-30T11:53:30.163166+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 1,
+      "journeys": 1,
+      "tasks": 1,
+      "actions": 1,
+      "memory": 1
+    },
+    "exits": {
+      "product": 1,
+      "journeys": -2,
+      "tasks": -1,
+      "actions": -1,
+      "memory": -1
+    },
+    "unchanged": true,
+    "parallel_groups": 1,
+    "finished": 128,
+    "failed_ids": [
+      "T12"
+    ],
+    "model_errors": 0,
+    "complete": false
+  },
+  {
+    "batch": "e44f5a5ca0534f119494a1cc4909a73f",
+    "version": "4694e41b77fc619fc909dfe68e2a1b6f395e8f064e4308c61bf1098f9b15acf0",
+    "started": "2026-12-30T11:53:40.417472+08:00",
+    "ended": "2026-12-30T12:19:27.506281+08:00",
+    "main_only": true,
+    "jobs": {
+      "product": 1,
+      "journeys": 1,
+      "tasks": 1,
+      "actions": 1,
+      "memory": 1
+    },
+    "exits": {
+      "product": 1,
+      "journeys": 1,
+      "tasks": 1,
+      "actions": 1,
+      "memory": 1
+    },
+    "unchanged": true,
+    "parallel_groups": 4,
+    "finished": 228,
+    "failed_ids": [
+      "A09",
+      "B14",
+      "J28",
+      "M14",
+      "P09",
+      "P17",
+      "T11",
+      "T12",
+      "W03"
+    ],
+    "model_errors": 0,
+    "complete": true,
+    "passed": 219
+  }
+]

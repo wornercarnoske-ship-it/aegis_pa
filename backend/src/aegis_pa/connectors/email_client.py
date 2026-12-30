@@ -173,6 +173,7 @@ def register_email_tools(
                     "id": mid,
                     "thread_id": md.get("threadId", ""),
                     "sender": sender,
+                    **({"recipient": hdrs.get("to", "")} if folder == "SENT" else {}),
                     "trusted_sender": await _is_trusted_contact(sender),
                     "subject": hdrs.get("subject", "(无主题)"),
                     "date": hdrs.get("date", ""),
@@ -215,6 +216,7 @@ def register_email_tools(
                     "id": r.id,
                     "thread_id": r.thread_id,
                     "sender": r.sender,
+                    **({"recipient": r.recipient} if folder == "SENT" else {}),
                     "trusted_sender": await _is_trusted_contact(r.sender),
                     "subject": r.subject,
                     "date": r.received_at.isoformat() if r.received_at else "",
@@ -240,8 +242,9 @@ def register_email_tools(
         lines = [f"邮箱检索结果（source={source}, folder={folder}, count={len(items)}）："]
         for i, it in enumerate(items, 1):
             trust_tag = "白名单发件人" if it["trusted_sender"] else "陌生发件人[不可信]"
+            destination = f" | 收件人: {it['recipient']}" if folder == "SENT" and it.get("recipient") else ""
             lines.append(
-                f"{i}. id={it['id']} | 发件人: {it['sender']} ({trust_tag}) | 主题: {it['subject']} | 时间: {it['date']}\n"
+                f"{i}. id={it['id']} | 发件人: {it['sender']} ({trust_tag}){destination} | 主题: {it['subject']} | 时间: {it['date']}\n"
                 f"   预览: {it['snippet']}"
             )
         return ToolOutcome(

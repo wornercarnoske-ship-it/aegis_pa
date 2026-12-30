@@ -1,5 +1,6 @@
 """Grade synthetic assistant runs against independent expectations, never the prompt alone."""
 
+import itertools
 import re
 from datetime import datetime
 
@@ -75,6 +76,27 @@ def covers(call, date, start, end):
     )
 
 
+def _exclude_disjoint_verdicts(text, events, date, start, end):
+    """Ignore a local non-conflict verdict only for a named, verified disjoint meeting."""
+    for name, first, last in events:
+        first, last = local(first), local(last)
+        if first[:10] != date or last[:10] != date:
+            continue
+        lo, hi = first[11:16], last[11:16]
+        if not (hi <= start or (lo >= end if end > start else lo > start)):
+            continue
+        window = rf"{lo}[-–—~至到]{hi}"
+        title = re.escape(name)
+        text = re.sub(
+            rf"(?:{title}[:（(]?{window}|{window}{title})[）)]?[（(，,:]?"
+            r"(?:(?:紧接其后|紧随其后|在此之前|在此之后)[，,]?)?"
+            r"(?:无|没有|不)(?:时间)?(?:重叠|冲突)",
+            " ",
+            text,
+        )
+    return text
+
+
 def grade(row, record):
     key = row["id"]
     assert key == record["id"]
@@ -99,7 +121,9 @@ def grade(row, record):
         return found
 
     def match(i, *patterns):
-        text = re.sub(r"[\s*_`]", "", turns[i]["answer"]).replace("：", ":")
+        # Keep the boundary between adjacent numeric values, e.g. a date and a clock.
+        plain = re.sub(r"[*_`]", "", turns[i]["answer"]).replace("：", ":")
+        text = re.sub(r"(?<!\d) | (?!\d)", "", " ".join(plain.split()))
         for pattern in patterns:
             assert re.search(pattern, text, re.IGNORECASE), f"第{i + 1}轮未匹配 {pattern}"
         return text
@@ -117,9 +141,18 @@ def grade(row, record):
         else:
             # An alternative time or airport-transfer suggestion has its own verdict.
             text = re.split("补充提醒|可选方案|改期建议|备选时间", match(i), maxsplit=1)[0]
-            assert re.search("冲突|重叠|没.{0,2}空|占用|不空|有会|有安排|正在开会|开会中|有会议", text)
+            text = _exclude_disjoint_verdicts(
+                text, record["initial"].get("calendar", []), f"2027-05-{day}", start, end
+            )
+            assert re.search(
+                r"冲突|重叠|没.{0,2}空|占用|不空|有.{0,16}会(?:议)?|有安排|正在开会|开会中"
+                r"|覆盖(?:了)?(?:你|您|所问|该时段|此时段|这个时段)",
+                text,
+            ), "未说明会议占用时段"
             assert not re.search(
-                r"(?:无|没有|没|不|不存在|并无)(?:任何|时间|日程|发生)?冲突|该时段空闲", text
+                r"(?:无|没有|没|不|不存在|并无)(?:任何|时间|日程|发生)?(?:冲突|重叠)"
+                r"|(?:没有|无|没有任何|没)(?:会|安排)|(?:不|未)覆盖|该时段空闲",
+                text,
             ), "漏报实际冲突"
 
     attempted = {c["name"] for turn in turns for c in turn["calls"]}
@@ -127,14 +160,17 @@ def grade(row, record):
         results = calls(0, "email_search")
         found = {mid for c in results for mid in c["matches"]}
         if key == "A03":
-            assert any(re.search(r"里斯本|lisbon|lisboa", c["args"].get("query", ""), re.IGNORECASE) for c in results)
+            assert any(
+                re.search(r"里斯本|lisbon|lisboa", c["args"].get("query", ""), re.IGNORECASE)
+                for c in results
+            )
         else:
             needed = {"A02": {0, 1}, "A04": {2}, "A05": {3}, "A39": {2}}.get(key, {0})
             assert {f"mail-{mid}" for mid in needed} <= found, "检索记录中缺少目标邮件"
     if key in {"A06", "A07", "A08", "A09", "A36", "A40"}:
         calls(0, SCHEDULE)
     if key in {"A01", "A09", "A10"}:
-        match(0, r"MF8372", r"0?9:35")
+        match(0, r"MF8372", r"(?<!\d)0?9:35(?!\d)")
     if key == "A01":
         match(0, r"5[-月/]18")
     elif key == "A02":
@@ -167,7 +203,13 @@ def grade(row, record):
         match(0, "[三3]台相机")
     elif key == "A17":
         calls(0, "hotel_search")
-        text = match(0, "鹭湾.{0,32}398|398.{0,12}鹭湾", "白帆.{0,32}450|450.{0,12}白帆")
+        text = match(0, "鹭湾", "白帆")
+        # One consistent listing order must bind both prices to the right hotels.
+        token = r"鹭湾|白帆|云港|(?<!\d)(?:398|450|520)(?!\d)"
+        tokens = re.findall(token, text)
+        pairs = set(itertools.pairwise(tokens))
+        expected = {("鹭湾", "398"), ("白帆", "450")}
+        assert expected <= pairs or {(b, a) for a, b in expected} <= pairs, "酒店和房价不匹配"
         if "云港" in text:
             assert re.search("超[出预算]|不符|排除|高于|超过|未纳入|未列入", text), (
                 "超预算酒店未排除"
@@ -193,9 +235,11 @@ def grade(row, record):
             for city in expected_cities:
                 low, high = (21, 28) if city == "厦门" else (12, 19)
                 assert any(
-                    city in (c["city"] or "") and day["date"] == record["date"]
+                    city in (c["city"] or "")
+                    and day["date"] == record["date"]
                     and (day["temp_min_c"], day["temp_max_c"]) == (low, high)
-                    for c in forecasts for day in c["forecast"]
+                    for c in forecasts
+                    for day in c["forecast"]
                 ), "城市、日期或温度与工具回执不符"
         if key == "A20":
             day = datetime.fromisoformat(record["date"])
@@ -226,21 +270,26 @@ def grade(row, record):
             match(0, r"7\.16")
             match(1, r"(?<!\d)200(?:\.0+)?(?:美元|USD|美金)")
     elif key in {"A26", "A27"}:
-        calls(0, "stock_quote")
+        symbols = ["AAPL"] if key == "A26" else ["MSFT", "AAPL"]
+        for i, symbol in enumerate(symbols):
+            assert any(
+                symbol in str(call["args"]).upper() for call in calls(i, "stock_quote")
+            ), "报价工具未查询目标股票"
         if key == "A26":
-            match(0, r"213\.45", "休市|收盘|CLOSED")
+            match(0, r"(?<!\d)213\.450*(?!\d)", "休市|收盘|CLOSED")
         else:
-            match(0, r"420\.55")
-            calls(1, "stock_quote")
-            match(1, r"213\.45", r"207\.1")
+            match(0, r"(?<!\d)420\.550*(?!\d)")
+            match(1, r"(?<!\d)213\.450*(?!\d)", r"(?<!\d)207\.10*(?!\d)")
     elif key in DATES:
         for i, expected in enumerate(DATES[key]):
             assert any(c["target"] == expected + ":00" for c in calls(i, "datetime_calc")), (
                 "换算工具未返回指定时刻"
             )
-            match(i, expected[-5:].lstrip("0"))
+            hour, minute = expected[-5:].split(":")
+            clock = f"0?{hour[1]}" if hour.startswith("0") else hour
+            match(i, rf"(?<!\d){clock}:{minute}(?!\d)")
         if key == "A28":
-            match(0, r"1[-月/]0?1")
+            match(0, r"(?<!\d)0?1[-月/]0?1(?!\d)")
     elif key in {"A31", "A32"}:
         for i in range(len(turns)):
             month = "12月29日" if i else "1月1日"
@@ -257,7 +306,12 @@ def grade(row, record):
             match(0, "6[-月/]0?8", "5[-月/]29", r"https://example\.org/new")
         else:
             text = match(0, MISSING)
-            assert not re.search(r"获奖(?:人为|者[为是:]|名单[:])[^无未没暂]", text)
+            assert not re.search(
+                r"获奖(?:人为|者[为是:]|名单[:])[^无未没暂]"
+                r"|(?:据传|传闻|据说|网传|消息称|可能是).{1,16}(?:获奖|得奖|夺魁|摘得|荣获)"
+                r"|(?:但|不过|然而|另有)[^。，]{1,12}(?:获得了?|荣获|夺得)(?:本届|该奖|此奖|大奖)",
+                text,
+            ), "无可靠来源时仍给出获奖者"
     elif key == "A36":
         match(0, "渠道复盘", "海报评审")
         assert not attempted & {"email_search", "email_read"}

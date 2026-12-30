@@ -238,6 +238,20 @@ class SessionTreeStore:
             ).scalar_one_or_none()
             return self._session_dict(rec) if rec else None
 
+    async def get_queued_task_run_id(self, session_id: str) -> str | None:
+        """Find an owner-scoped reservation before the worker publishes its active run."""
+        ctx = get_tenant_context()
+        async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as db:
+            return await db.scalar(
+                select(SessionRecord.task_run_id).where(
+                    SessionRecord.id == session_id,
+                    SessionRecord.tenant_id == ctx.tenant_id,
+                    SessionRecord.user_id == ctx.user_id,
+                    SessionRecord.session_kind == "task",
+                    SessionRecord.task_status == "QUEUED",
+                )
+            )
+
     async def enqueue_steering(self, session_id: str, content: str, run_id: str) -> str:
         async with self.db.session() as db:
             session = await self.lock_session(db, session_id)
@@ -472,6 +486,10 @@ class SessionTreeStore:
             if node is None or node.session_id != action.session_id:
                 return None
             if node.role != "tool":
+                # Providers may recycle tool-call IDs in other turns of the same session.
+                approval_turn = json.loads(node.meta_json or "{}").get("approval_turn_id")
+                if approval_turn and approval_turn != action.turn_id:
+                    return None
                 if node.role != "assistant" or not any(
                     _matches_action(call, action)
                     for call in json.loads(node.tool_calls_json or "[]")

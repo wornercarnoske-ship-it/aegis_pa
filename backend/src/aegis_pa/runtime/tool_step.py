@@ -12,12 +12,12 @@ from aegis_pa.harness.observability import traced_span
 from aegis_pa.harness.safety import compute_action_id
 from aegis_pa.infra.queue_backend import require_delivery
 from aegis_pa.llm.router import LLMResponse
+from aegis_pa.runtime.approval_dialog import guard_requests
 from aegis_pa.runtime.hooks import HookRegistry, ToolExecContext
 from aegis_pa.runtime.public_search import SEARCH_TOOLS, public_scope
 from aegis_pa.runtime.read_evidence import READ_TOOLS, limited_request
 from aegis_pa.runtime.run_state import RunState, TurnState
 from aegis_pa.runtime.tools import FinalizedToolResult, PreparedCall, ToolRegistry
-
 
 IDEMPOTENT_READ_TOOLS = READ_TOOLS | frozenset({
     "datetime_calc",
@@ -36,6 +36,22 @@ IDEMPOTENT_READ_TOOLS = READ_TOOLS | frozenset({
     "memory_read_topic",
     "tool_search",
 })
+
+
+def _cover_forecast_date(prompt: str, args: dict[str, Any]) -> None:
+    """Open-Meteo counts today as day one, including for a single-day request."""
+    # Mirror the connector's default and bounds before checking the requested date.
+    try:
+        days = max(1, min(16, int(args.get("days") or 3)))
+    except (TypeError, ValueError, OverflowError):
+        # Let the connector surface bad input as a recoverable tool error.
+        return
+    if "days" in args:
+        args["days"] = days
+    for word, minimum in (("大后天", 4), ("后天", 3), ("明天", 2), ("明日", 2), ("tomorrow", 2)):
+        if days < minimum and word in prompt.lower():
+            args["days"] = minimum
+            return
 
 
 def _read_key(call: PreparedCall) -> tuple[str, str] | None:
@@ -102,8 +118,12 @@ class ToolStep:
             ],
             provenance="assistant",
             turn_index=run.step,
-            meta={"reasoning_content": response.reasoning_content}
-            if response.reasoning_content and not turn.limited else None,
+            meta={
+                **({"reasoning_content": response.reasoning_content}
+                   if response.reasoning_content and not turn.limited else {}),
+                **({"approval_turn_id": turn_id}
+                   if any(call.needs_approval for call in ctx.prepared) else {}),
+            } or None,
         )
         immediate = [call for call in ctx.prepared if not call.needs_approval]
         if immediate:
@@ -256,13 +276,22 @@ class ToolStep:
             session_id=run.session_id,
             turn_id=turn_id,
             taint_state=turn.taint,
-            visible_names={spec.name for spec in await self.registry.visible_specs()},
+            # Enforce the same scope even when a provider emits an unadvertised
+            # or deferred tool call in response to a general advice question.
+            visible_names=set() if run.plan and run.plan.advice_only else {
+                spec.name for spec in await self.registry.visible_specs()
+            },
         )
+        await guard_requests(run, prepared)
         if any(c.tool_call.name in READ_TOOLS for c in prepared):
             turn.limited |= limited_request(turn.prompt or "", reading=True)
         for call in prepared:
             if call.blocked_reason:
                 continue
+            if call.tool_call.name == "weather_forecast":
+                _cover_forecast_date(turn.prompt or "", call.parsed_args)
+            if call.tool_call.name == "hotel_search":
+                turn.public.apply_hotel_filters(call.parsed_args)
             if call.tool_call.name in {"calendar_list", "calendar_check_conflicts"}:
                 if re.search(r"全部日历|所有日历", turn.prompt or ""):
                     call.parsed_args["calendar_scope"] = "all"
@@ -270,6 +299,13 @@ class ToolStep:
                     call.parsed_args["calendar_scope"] = "primary"
             if turn.limited and call.tool_call.name == "email_read":
                 call.blocked_reason = "查询数量或是否匹配时只使用 email_search，不读取邮件正文。"
+                continue
+            if (call.tool_call.name == "email_draft" and turn.prompt is None
+                    and run.session.get("session_kind") == "main"):
+                # A workbench decision resumes the main conversation to report
+                # that decision. It is not a new owner request to write a draft.
+                call.blocked_reason = "审批回执没有授权另存草稿。未写入草稿箱，只说明本次审批结果。"
+                call.needs_approval = False
                 continue
             if call.tool_call.name == "email_draft" and turn.chat_only_draft:
                 call.blocked_reason = "用户要求在对话中拟稿，未保存到邮箱。请直接展示文案。"
@@ -285,6 +321,13 @@ class ToolStep:
                 continue
             if not turn.public.permits(call.tool_call.name, call.parsed_args):
                 call.blocked_reason = "公网查询被防外泄策略拦截：仅允许围绕本轮明确主题检索公开信息，不得包含私密数据或未授权外链。"
+                if call.tool_call.name == "hotel_search" and turn.public.hotel_only:
+                    call.blocked_reason += (
+                        "酒店查询未执行。请仅用原任务中用户给出的城市和本人确认过的条件修正参数，"
+                        "去掉未指定的商圈、评分或其他偏好。城市不明确时先询问。"
+                    )
+                    if turn.public.hotel_limit is not None:
+                        call.blocked_reason += f"每晚最高预算为 {turn.public.hotel_limit} 元。"
                 continue
             if call.tool_call.name == "load_skill":
                 if turn.skill_loads >= 2:
@@ -431,6 +474,14 @@ class ToolStep:
             if turn.turn_tainted and turn.taint.has_private_data:
                 turn.public.strict_exfil_guard = True
             turn.successful.add(result.tool_name)
+            if result.tool_name == "email_search" and not turn.limited:
+                # An empty page, a malformed response or one empty query among hits
+                # does not prove there were zero matches across the search.
+                turn.mail_searches_empty = (
+                    turn.mail_searches_empty is not False
+                    and result.details.get("items") == []
+                    and result.details.get("has_more") is False
+                )
             if result.read_fact is not None:
                 turn.read_facts.append(result.read_fact)
             if (result.tool_name == "weather_forecast" and result.provenance == "trusted_api"

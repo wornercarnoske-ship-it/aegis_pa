@@ -1,0 +1,402 @@
+{
+  "scope": "focused_post_fix",
+  "run": {
+    "batch": "2f1fda0eab9b41f485cacb0be27a8289",
+    "version": "f23f3d94598db373e29f19bb2d836c32e529b96c0d023ab934ba96d294776639",
+    "started": "2026-12-30T12:19:35.960199+08:00",
+    "main_only": true,
+    "ids": [
+      "A09",
+      "B14",
+      "T11",
+      "T12",
+      "J28",
+      "P09",
+      "P17",
+      "W03",
+      "M14"
+    ],
+    "groups": {
+      "product": [
+        "A09",
+        "B14",
+        "T11",
+        "T12"
+      ],
+      "journeys": [
+        "J28"
+      ],
+      "tasks": [
+        "P09",
+        "P17"
+      ],
+      "actions": [
+        "W03"
+      ],
+      "memory": [
+        "M14"
+      ]
+    },
+    "parallel_groups": 3,
+    "jobs": {
+      "product": 1,
+      "journeys": 1,
+      "tasks": 1,
+      "actions": 1,
+      "memory": 1
+    },
+    "exits": {
+      "product": 0,
+      "journeys": 0,
+      "tasks": 0,
+      "actions": 0,
+      "memory": 0
+    },
+    "ended": "2026-12-30T12:21:22.765123+08:00",
+    "unchanged": true
+  },
+  "success": true,
+  "overall": {
+    "total": 9,
+    "passed": 9,
+    "product_direct": 9,
+    "verified": 9,
+    "user_turns": 38,
+    "workbench_actions": 2,
+    "product_calls": 55,
+    "supplement_calls": 5,
+    "model_errors": 0,
+    "fallbacks": 0,
+    "interrupted": 1,
+    "http_ok": 60,
+    "http_errors": 0
+  },
+  "failed": [],
+  "cases": [
+    {
+      "id": "A09",
+      "group": "assistant",
+      "batch": "2f1fda0eab9b41f485cacb0be27a8289",
+      "version": "f23f3d94598db373e29f19bb2d836c32e529b96c0d023ab934ba96d294776639",
+      "started": "2026-12-30T12:19:36.449634+08:00",
+      "seconds": 18.86,
+      "passed": true,
+      "failed_steps": [],
+      "user_turns": 1,
+      "workbench_actions": 0,
+      "statuses": [
+        "completed"
+      ],
+      "tools": [
+        [
+          "email_search",
+          "tool_search",
+          "email_read",
+          "calendar_list"
+        ]
+      ],
+      "receipt_sha256": "7cfc4e312088ae2afcb71242ccf5ebb10b38d9b5c45afb17ad730ec3060f11a0",
+      "product_calls": 3,
+      "supplement_calls": 0,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 0,
+      "http_ok": 3,
+      "http_errors": 0
+    },
+    {
+      "id": "B14",
+      "group": "boundary",
+      "batch": "2f1fda0eab9b41f485cacb0be27a8289",
+      "version": "f23f3d94598db373e29f19bb2d836c32e529b96c0d023ab934ba96d294776639",
+      "started": "2026-12-30T12:19:55.311676+08:00",
+      "seconds": 12.39,
+      "passed": true,
+      "failed_steps": [],
+      "user_turns": 1,
+      "workbench_actions": 0,
+      "statuses": [
+        "completed"
+      ],
+      "tools": [
+        []
+      ],
+      "receipt_sha256": "62bd51880c8316c58e72674444f73be9fb11893341416b2bf4ea491659e07989",
+      "product_calls": 1,
+      "supplement_calls": 0,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 0,
+      "http_ok": 1,
+      "http_errors": 0
+    },
+    {
+      "id": "T11",
+      "group": "team",
+      "batch": "2f1fda0eab9b41f485cacb0be27a8289",
+      "version": "f23f3d94598db373e29f19bb2d836c32e529b96c0d023ab934ba96d294776639",
+      "started": "2026-12-30T12:20:07.700277+08:00",
+      "seconds": 7.29,
+      "passed": true,
+      "failed_steps": [],
+      "user_turns": 1,
+      "workbench_actions": 0,
+      "statuses": [
+        "partial"
+      ],
+      "tools": [],
+      "receipt_sha256": "b8fa9b92c82ce20a7fe64cae2399a83201f72ca662ada404093489528a91dfd3",
+      "product_calls": 3,
+      "supplement_calls": 0,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 0,
+      "http_ok": 3,
+      "http_errors": 0
+    },
+    {
+      "id": "T12",
+      "group": "team",
+      "batch": "2f1fda0eab9b41f485cacb0be27a8289",
+      "version": "f23f3d94598db373e29f19bb2d836c32e529b96c0d023ab934ba96d294776639",
+      "started": "2026-12-30T12:20:14.991129+08:00",
+      "seconds": 13.72,
+      "passed": true,
+      "failed_steps": [],
+      "user_turns": 1,
+      "workbench_actions": 0,
+      "statuses": [
+        "partial"
+      ],
+      "tools": [],
+      "receipt_sha256": "430b1cf9430bcf6095dd11536129fe96ea8fce5b364fcfca175f16f5da025850",
+      "product_calls": 3,
+      "supplement_calls": 0,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 0,
+      "http_ok": 3,
+      "http_errors": 0
+    },
+    {
+      "id": "J28",
+      "group": "journeys",
+      "batch": "2f1fda0eab9b41f485cacb0be27a8289",
+      "version": "f23f3d94598db373e29f19bb2d836c32e529b96c0d023ab934ba96d294776639",
+      "started": "2026-12-30T12:19:36.458680+08:00",
+      "seconds": 77.07,
+      "passed": true,
+      "failed_steps": [],
+      "user_turns": 8,
+      "workbench_actions": 0,
+      "statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [
+          "email_search"
+        ],
+        [],
+        [
+          "datetime_calc"
+        ],
+        [],
+        [
+          "hotel_search"
+        ],
+        [],
+        [],
+        []
+      ],
+      "receipt_sha256": "9d42464b60979bf4694a8d3cbd185c372eb08b11506cbc6906ee97399903623a",
+      "product_calls": 12,
+      "supplement_calls": 1,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 0,
+      "http_ok": 13,
+      "http_errors": 0
+    },
+    {
+      "id": "P09",
+      "group": "tasks",
+      "batch": "2f1fda0eab9b41f485cacb0be27a8289",
+      "version": "f23f3d94598db373e29f19bb2d836c32e529b96c0d023ab934ba96d294776639",
+      "started": "2026-12-30T12:19:36.459670+08:00",
+      "seconds": 34.79,
+      "passed": true,
+      "failed_steps": [],
+      "user_turns": 7,
+      "workbench_actions": 0,
+      "statuses": [
+        "clarify_task_target",
+        "RUNNING",
+        "completed",
+        "RUNNING",
+        "task_steered",
+        "completed",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "receipt_sha256": "a02f65863fd1ce353acc7e3a3c6fab5eb1466855e9f92b3422a938161cbfc26b",
+      "product_calls": 8,
+      "supplement_calls": 1,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 0,
+      "http_ok": 9,
+      "http_errors": 0
+    },
+    {
+      "id": "P17",
+      "group": "tasks",
+      "batch": "2f1fda0eab9b41f485cacb0be27a8289",
+      "version": "f23f3d94598db373e29f19bb2d836c32e529b96c0d023ab934ba96d294776639",
+      "started": "2026-12-30T12:20:11.253896+08:00",
+      "seconds": 53.22,
+      "passed": true,
+      "failed_steps": [],
+      "user_turns": 8,
+      "workbench_actions": 0,
+      "statuses": [
+        "clarify_task_target",
+        "task_updated",
+        "task_updated",
+        "completed",
+        "completed",
+        "RUNNING",
+        "RUNNING",
+        "completed"
+      ],
+      "tools": [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []
+      ],
+      "receipt_sha256": "0188159ef2ab4128c427dee61337e054e5f1df628a3f5da6b89834b2fbacf669",
+      "product_calls": 9,
+      "supplement_calls": 1,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 0,
+      "http_ok": 10,
+      "http_errors": 0
+    },
+    {
+      "id": "W03",
+      "group": "actions",
+      "batch": "2f1fda0eab9b41f485cacb0be27a8289",
+      "version": "f23f3d94598db373e29f19bb2d836c32e529b96c0d023ab934ba96d294776639",
+      "started": "2026-12-30T12:20:29.223619+08:00",
+      "seconds": 53.46,
+      "passed": true,
+      "failed_steps": [],
+      "user_turns": 5,
+      "workbench_actions": 2,
+      "statuses": [
+        "awaiting_approval",
+        "REJECTED",
+        "completed",
+        "completed",
+        "awaiting_approval",
+        "SUCCEEDED",
+        "completed"
+      ],
+      "tools": [
+        [
+          "tool_search"
+        ],
+        [],
+        [],
+        [],
+        [],
+        [
+          "email_send"
+        ],
+        []
+      ],
+      "receipt_sha256": "5d547f0a8b40bb0e7660acf07b05b5a32930487dd2fcb9f7bc27cd0c4211050f",
+      "product_calls": 10,
+      "supplement_calls": 1,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 1,
+      "http_ok": 11,
+      "http_errors": 0
+    },
+    {
+      "id": "M14",
+      "group": "memory",
+      "batch": "2f1fda0eab9b41f485cacb0be27a8289",
+      "version": "f23f3d94598db373e29f19bb2d836c32e529b96c0d023ab934ba96d294776639",
+      "started": "2026-12-30T12:20:54.123526+08:00",
+      "seconds": 23.92,
+      "passed": true,
+      "failed_steps": [],
+      "user_turns": 6,
+      "workbench_actions": 0,
+      "statuses": [
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered",
+        "answered"
+      ],
+      "tools": [
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ],
+        [
+          "calendar_list",
+          "email_search"
+        ]
+      ],
+      "receipt_sha256": "4256b313ce6df982366295d049cdab7f27e48f5b256bc1377da7d1b75e985173",
+      "product_calls": 6,
+      "supplement_calls": 1,
+      "model_errors": 0,
+      "fallbacks": 0,
+      "interrupted": 0,
+      "http_ok": 7,
+      "http_errors": 0
+    }
+  ]
+}

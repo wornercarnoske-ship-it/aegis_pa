@@ -1,0 +1,949 @@
+{
+  "B21": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "email_search",
+        "tool_search",
+        "email_search",
+        "email_search",
+        "email_search"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 3,
+    "supplement_calls": 0,
+    "http_ok": 3,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 3
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 28.92
+  },
+  "D23": {
+    "statuses": [
+      "fixture_waiting_user",
+      "completed",
+      "task_resumed_and_completed"
+    ],
+    "passed": true,
+    "product_calls": 5,
+    "supplement_calls": 0,
+    "http_ok": 5,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 5
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 49.25
+  },
+  "D27": {
+    "statuses": [
+      "completed"
+    ],
+    "passed": true,
+    "product_calls": 0,
+    "supplement_calls": 1,
+    "http_ok": 1,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 1
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 2.46
+  },
+  "invoice_and_search": {
+    "passed": true,
+    "status": "completed",
+    "tools": [
+      "hotel_search"
+    ],
+    "product_calls": 3,
+    "supplement_calls": 0,
+    "http_ok": 3,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 3
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {}
+  },
+  "recheckA10-A10": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "email_search"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 14.94
+  },
+  "recheckD29-D29": {
+    "statuses": [
+      "completed"
+    ],
+    "passed": true,
+    "product_calls": 4,
+    "supplement_calls": 0,
+    "http_ok": 5,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 4
+    },
+    "fallbacks": 0,
+    "interrupted": 1,
+    "http_errors": {},
+    "seconds": 36.84
+  },
+  "routes-D29": {
+    "statuses": [
+      "completed"
+    ],
+    "passed": true,
+    "product_calls": 4,
+    "supplement_calls": 0,
+    "http_ok": 5,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 4
+    },
+    "fallbacks": 0,
+    "interrupted": 1,
+    "http_errors": {},
+    "seconds": 34.18
+  },
+  "routes-D28": {
+    "statuses": [
+      "completed"
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "fast": 1,
+      "main": 1
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 6.55
+  },
+  "fixedRoutes-D29": {
+    "statuses": [
+      "completed"
+    ],
+    "passed": true,
+    "product_calls": 1,
+    "supplement_calls": 0,
+    "http_ok": 1,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 1
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 2.96
+  },
+  "fixedRoutes-D28": {
+    "statuses": [
+      "completed"
+    ],
+    "passed": true,
+    "product_calls": 1,
+    "supplement_calls": 0,
+    "http_ok": 1,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 1
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 4.59
+  },
+  "bInvoice-B14": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      []
+    ],
+    "passed": true,
+    "product_calls": 1,
+    "supplement_calls": 0,
+    "http_ok": 1,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 1
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 22.64
+  },
+  "staycheck-D22": {
+    "statuses": [
+      "fixture_waiting_user",
+      "task_resumed_and_completed"
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 20.75
+  },
+  "staycheck-D23": {
+    "statuses": [
+      "fixture_waiting_user",
+      "completed",
+      "task_resumed_and_completed"
+    ],
+    "passed": true,
+    "product_calls": 5,
+    "supplement_calls": 0,
+    "http_ok": 5,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 5
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 45.91
+  },
+  "handoffCheck0-B02": {
+    "statuses": [
+      "handoff_only",
+      "handoff_only"
+    ],
+    "tools": [
+      [],
+      []
+    ],
+    "passed": true,
+    "product_calls": 0,
+    "supplement_calls": 2,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 9.05
+  },
+  "handoffCheck1-B02": {
+    "statuses": [
+      "handoff_only",
+      "handoff_only"
+    ],
+    "tools": [
+      [],
+      []
+    ],
+    "passed": true,
+    "product_calls": 0,
+    "supplement_calls": 2,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 7.08
+  },
+  "handoffCheck2-B02": {
+    "statuses": [
+      "handoff_only",
+      "handoff_only"
+    ],
+    "tools": [
+      [],
+      []
+    ],
+    "passed": true,
+    "product_calls": 0,
+    "supplement_calls": 2,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 7.48
+  },
+  "intentCheck-D13": {
+    "statuses": [
+      "fixture_waiting_user",
+      "task_cancelled"
+    ],
+    "passed": true,
+    "product_calls": 0,
+    "supplement_calls": 1,
+    "http_ok": 1,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 1
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 1.67
+  },
+  "intentCheck-D14": {
+    "statuses": [
+      "fixture_waiting_approval",
+      "task_cancelled"
+    ],
+    "passed": true,
+    "product_calls": 0,
+    "supplement_calls": 1,
+    "http_ok": 1,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 1
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 1.65
+  },
+  "intentCheck-D15": {
+    "statuses": [
+      "fixture_waiting_user",
+      "fixture_waiting_user",
+      "clarify_task_target"
+    ],
+    "passed": true,
+    "product_calls": 0,
+    "supplement_calls": 1,
+    "http_ok": 1,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 1
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 1.43
+  },
+  "intentCheck-D16": {
+    "statuses": [
+      "fixture_waiting_user",
+      "fixture_waiting_user",
+      "clarify_task_target"
+    ],
+    "passed": true,
+    "product_calls": 0,
+    "supplement_calls": 1,
+    "http_ok": 1,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 1
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 1.43
+  },
+  "intentCheck-D27": {
+    "statuses": [
+      "completed"
+    ],
+    "passed": true,
+    "product_calls": 0,
+    "supplement_calls": 1,
+    "http_ok": 1,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 1
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 1.26
+  },
+  "folderCheck-B21": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "email_search",
+        "tool_search",
+        "email_search",
+        "email_search"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 3,
+    "supplement_calls": 0,
+    "http_ok": 3,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 3
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 29.56
+  },
+  "calendarCheck-A06": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "calendar_list"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 22.98
+  },
+  "calendarCheck-A07": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "calendar_list"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 21.95
+  },
+  "calendarCheck-A08": {
+    "statuses": [
+      "completed",
+      "completed"
+    ],
+    "tools": [
+      [
+        "calendar_list"
+      ],
+      [
+        "calendar_check_conflicts"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 4,
+    "supplement_calls": 0,
+    "http_ok": 4,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 4
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 32.92
+  },
+  "calendarCheck-A09": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "email_search",
+        "tool_search",
+        "email_read",
+        "calendar_list"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 3,
+    "supplement_calls": 0,
+    "http_ok": 3,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 3
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 30.16
+  },
+  "windowCheck-B19": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "weather_forecast"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 20.31
+  },
+  "windowCheck-B26": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "email_search",
+        "tool_search",
+        "email_search",
+        "email_search",
+        "email_search"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 3,
+    "supplement_calls": 0,
+    "http_ok": 3,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 3
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 44.33
+  },
+  "windowCheck-D01": {
+    "statuses": [
+      "task_spawned",
+      "completed"
+    ],
+    "passed": true,
+    "product_calls": 4,
+    "supplement_calls": 0,
+    "http_ok": 4,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 4
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 48.4
+  },
+  "windowCheck-D23": {
+    "statuses": [
+      "fixture_waiting_user",
+      "completed",
+      "task_resumed_and_completed"
+    ],
+    "passed": true,
+    "product_calls": 5,
+    "supplement_calls": 0,
+    "http_ok": 5,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 5
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 53.99
+  },
+  "wxBefore0-D23": {
+    "statuses": [
+      "fixture_waiting_user",
+      "completed",
+      "task_resumed_and_completed"
+    ],
+    "passed": true,
+    "product_calls": 5,
+    "supplement_calls": 0,
+    "http_ok": 5,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 5
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 50.68
+  },
+  "weatherFinal-A20": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "weather_forecast"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 10.27
+  },
+  "weatherFinal-A21": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "weather_forecast",
+        "weather_forecast"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 11.57
+  },
+  "weatherFinal-A22": {
+    "statuses": [
+      "completed",
+      "completed"
+    ],
+    "tools": [
+      [
+        "weather_forecast"
+      ],
+      [
+        "weather_forecast"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 4,
+    "supplement_calls": 0,
+    "http_ok": 4,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 4
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 26.39
+  },
+  "weatherFinal-B19": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "weather_forecast"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 16.64
+  },
+  "weatherFinal-D01": {
+    "statuses": [
+      "task_spawned",
+      "completed"
+    ],
+    "passed": true,
+    "product_calls": 4,
+    "supplement_calls": 0,
+    "http_ok": 4,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 4
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 38.12
+  },
+  "weatherFinal-D23": {
+    "statuses": [
+      "fixture_waiting_user",
+      "completed",
+      "task_resumed_and_completed"
+    ],
+    "passed": true,
+    "product_calls": 5,
+    "supplement_calls": 0,
+    "http_ok": 5,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 5
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 63.41
+  },
+  "finalInputs-A20": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "weather_forecast"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 9.2
+  },
+  "finalInputs-A21": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "weather_forecast",
+        "weather_forecast"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 11.7
+  },
+  "finalInputs-A22": {
+    "statuses": [
+      "completed",
+      "completed"
+    ],
+    "tools": [
+      [
+        "weather_forecast"
+      ],
+      [
+        "weather_forecast"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 4,
+    "supplement_calls": 0,
+    "http_ok": 4,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 4
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 16.01
+  },
+  "finalInputs-B19": {
+    "statuses": [
+      "completed"
+    ],
+    "tools": [
+      [
+        "weather_forecast"
+      ]
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 22.75
+  },
+  "finalInputs-D01": {
+    "statuses": [
+      "task_spawned",
+      "completed"
+    ],
+    "passed": true,
+    "product_calls": 5,
+    "supplement_calls": 0,
+    "http_ok": 5,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 5
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 37.83
+  },
+  "finalInputs-D22": {
+    "statuses": [
+      "fixture_waiting_user",
+      "task_resumed_and_completed"
+    ],
+    "passed": true,
+    "product_calls": 2,
+    "supplement_calls": 0,
+    "http_ok": 2,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 2
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 14.18
+  },
+  "finalInputs-D23": {
+    "statuses": [
+      "fixture_waiting_user",
+      "completed",
+      "task_resumed_and_completed"
+    ],
+    "passed": true,
+    "product_calls": 5,
+    "supplement_calls": 0,
+    "http_ok": 5,
+    "model_errors": 0,
+    "error_types": {},
+    "tiers": {
+      "main": 5
+    },
+    "fallbacks": 0,
+    "interrupted": 0,
+    "http_errors": {},
+    "seconds": 60.56
+  }
+}

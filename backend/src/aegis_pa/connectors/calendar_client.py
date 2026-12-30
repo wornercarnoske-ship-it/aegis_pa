@@ -39,6 +39,12 @@ def _parse_iso_dt(value: str) -> datetime:
     return dt.astimezone(TZ_CN)
 
 
+def _window_label(start: str, end: str) -> str:
+    """Render the ending date too when a local interval crosses midnight."""
+    right = end[11:16] if start[:10] == end[:10] else end[:16]
+    return f"{start[:16]} ~ {right}"
+
+
 _SCOPE = {
     "type": "string", "enum": ["visible", "primary", "all"],
     "description": "默认 visible 汇总主日历和勾选的日历，明确只查主日历时用 primary，全部可读日历用 all。",
@@ -260,7 +266,7 @@ def register_calendar_tools(
             ext_mark = " [外部邀请]" if ev["external_organizer"] else ""
             loc = f" @ {ev['location']}" if ev["location"] else ""
             lines.append(
-                f"{i}. {ev['start'][0:16]} ~ {ev['end'][11:16]} | {ev['summary']}{loc}{ext_mark}"
+                f"{i}. {_window_label(ev['start'], ev['end'])} | {ev['summary']}{loc}{ext_mark}"
             )
         return ToolOutcome(
             content="\n".join(lines),
@@ -305,18 +311,18 @@ def register_calendar_tools(
         info = await _detect_conflicts_impl(start_iso, end_iso, args.get("calendar_scope", "visible"))
         if info["has_conflict"]:
             lines = [
-                f"【冲突预警】目标时段 {info['requested_start'][:16]} ~ {info['requested_end'][11:16]} 与以下 {len(info['conflicts'])} 条日程冲突："
+                f"【冲突预警】目标时段 {_window_label(info['requested_start'], info['requested_end'])} 与以下 {len(info['conflicts'])} 条日程冲突："
             ]
             for c in info["conflicts"]:
-                lines.append(f"- {c['start'][:16]} ~ {c['end'][11:16]} {c['summary']} ({c['location']})")
+                lines.append(f"- {_window_label(c['start'], c['end'])} {c['summary']} ({c['location']})")
         else:
             lines = [
-                f"【无冲突】目标时段 {info['requested_start'][:16]} ~ {info['requested_end'][11:16]} 空闲可安排。"
+                f"【无冲突】目标时段 {_window_label(info['requested_start'], info['requested_end'])} 空闲可安排。"
             ]
             if info["day_events"]:
                 lines.append("当日其他日程：")
                 for ev in info["day_events"]:
-                    lines.append(f"- {ev['start'][11:16]} ~ {ev['end'][11:16]} {ev['summary']}")
+                    lines.append(f"- {_window_label(ev['start'], ev['end'])} {ev['summary']}")
 
         return ToolOutcome(
             content="\n".join(lines),

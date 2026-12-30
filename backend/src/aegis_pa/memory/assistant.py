@@ -327,6 +327,10 @@ async def ask(
         r"原话|说过|提到|为什么|承诺|答应|待办|讨论", p.query
     ):
         return {"status": "forbidden", "answer": "这里只支持查询。我没有执行写入或对外发送。"}
+    if mode == "dialog":
+        from aegis_pa.memory.dialog import answer_dialog
+
+        return await answer_dialog(j, p, synthesize=synthesize, grant_key=grant_key)
     if mode == "team":
         from aegis_pa.memory.team import answer_team
 

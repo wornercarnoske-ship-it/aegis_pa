@@ -46,6 +46,7 @@ class TurnState:
     truncations: int = 0
     grounding_retries: int = 0
     evidence_retries: int = 0
+    formatting_retry: bool = False
     empty_searches: int = 0
     empty_hotel_search: bool = False
     blocked_counts: dict[str, int] = field(default_factory=dict)
@@ -54,6 +55,7 @@ class TurnState:
     snippets: list[str] = field(default_factory=list)
     failed_notes: list[str] = field(default_factory=list)
     read_facts: list[ReadFact] = field(default_factory=list)
+    mail_searches_empty: bool | None = None
     confirmed_actions: list[str] = field(default_factory=list)
     limited: bool = field(init=False)
     completed_reads: set[tuple[str, str]] = field(default_factory=set)
@@ -83,14 +85,23 @@ class TurnState:
 
     @property
     def chat_only_draft(self) -> bool:
-        prompt = self.prompt or ""
+        # Quoted message bodies cannot grant permission to save a draft.
+        prompt = re.sub(r'「[^」]*」|“[^”]*”|"[^"]*"', "", self.prompt or "")
         if re.search(r"(?:不要|别|无需|不用)(?:保存|存|写入).{0,6}草稿", prompt):
             return True
         if re.search(r"(?:保存|存入|存到|放到|写入).{0,8}草稿", prompt):
             return False
+        if "草稿" not in prompt and re.search(
+            r"(?:起草|拟|写|草拟|代拟)(?:一?封|一?份)(?:商务|英文|中文)?(?:信|回信|邮件|给|致)", prompt
+        ):
+            return True
         return bool(re.search(
             r"(?:在这里|在这儿|在(?:当前)?(?:聊天|对话)(?:框|里|中)?).{0,12}(?:拟|写|起草|给我看|展示|草稿)"
-            r"|只(?:给我看|显示|展示)(?:一下)?(?:内容|正文|文案|草稿)", prompt
+            r"|(?:先|只)[^，,。；;\n]{0,10}(?:给我看|让我看|看一遍|预览|放着)"
+            r"|只(?:给我看|显示|展示)(?:一下)?(?:内容|正文|文案|草稿)"
+            r"|(?:起草|拟|写|留)(?:个|一?[句段行条])(?:话|中文|英文|简短|出差|行程|预算|短)*"
+            r"(?:报备|说明|文案|留言|备忘|提醒|邀请|通知|消息|回复)"
+            r"|(?:起草|拟|写|留).{0,24}(?:先别发|不要发|不发邮件|别真的发|不外发|不发送|只给我看)", prompt
         ))
 
     @property
@@ -137,6 +148,7 @@ class RunState:
     handoff: dict[str, Any] | None = None
     approvals: list[dict[str, Any]] = field(default_factory=list)
     evidence: dict[str, Any] = field(default_factory=lambda: {"status": "skipped"})
+    steering_scope: PublicScope | None = None
 
     @property
     def session_id(self) -> str:
@@ -252,6 +264,8 @@ class RunState:
             steps = self.session.get("plan_steps", [])
             pending = [s for s in steps if s["status"] in {"running", "pending", "failed"}]
             text = node["content"]
+            if self.steering_scope and node.get("provenance") == "owner_direct":
+                self.steering_scope.refine_hotel(text.removeprefix("[用户实时插话 / Steering] "))
             def relevance(step):
                 title = step["title"]
                 return sum(title[i:i+2] in text for i in range(len(title)-1)), step["status"] == "running"
