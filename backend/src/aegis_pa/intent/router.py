@@ -8,7 +8,9 @@ from aegis_pa.qa import select_route
 from aegis_pa.qa.language import to_supported_language
 from aegis_pa.qa.orchestrator.decision import AssistantHints, BackgroundWork, PersonalRead
 from aegis_pa.qa.orchestrator.pipeline import direct_route, lookup_route
+from aegis_pa.runtime.capabilities import blocked_reply
 from aegis_pa.runtime.interruptions import _NOT_CANCEL, _target
+from aegis_pa.runtime.preflight import blocked_actions
 from aegis_pa.runtime.public_search import _split_outside_quotes
 
 from .controls import control
@@ -39,9 +41,16 @@ def _history(text, context):
     return _history(context.get("recent_turns")) if is_public_question(text) else []
 
 
+def _unavailable(text, language, domains):
+    question = blocked_reply(domains, language)
+    return _plan(text, "agent", action="clarify", blocked_domains=domains, question=question)
+
+
 def local_decision(text: str, context: dict, language: str = "zh-CN") -> dict | None:
-    """Only exact controls with a live target and explicit clock/weather requests."""
+    """Only exact controls, fully blocked actions and explicit clock/weather requests."""
     text = text.strip()
+    if denials := blocked_actions(text):
+        return _unavailable(text, language, denials)
     if action := control(text, context):
         return _plan(text, "qa" if action.get("missing_task") else "agent", **action)
     if selection := direct_route(text, _history(text, context), to_supported_language(language)[0]):
@@ -94,15 +103,9 @@ def _assistant_plan(text, context, language, decision, hints):
         if capability == "open" and eligible(text) == "audit":
             return _plan(text, "agent", capability="synthesis", background=True)
         return _plan(text, "personal", mode=capability)
-    if capability == "payment":
-        return _plan(
-            text,
-            "agent",
-            action="clarify",
-            question="我可以帮你查询和比价，不能代为下单或付款。"
-            if language.startswith("zh")
-            else "I can compare options, but cannot place an order or pay for you.",
-        )
+    if capability in {"payment", "alarm"}:
+        domain = "device_alarm" if capability == "alarm" else "payment_checkout"
+        return _unavailable(text, language, blocked_actions(text) or (domain,))
     if capability in {"task_control", "task_status", "task_cancel", "task_continue"}:
         tasks = context.get("active_tasks") or []
         if not tasks:
@@ -111,11 +114,20 @@ def _assistant_plan(text, context, language, decision, hints):
         # to resume a waiting job or deliver an answer to its pending question.
         if capability != "task_status" and _NOT_CANCEL.match(text) and not hints.two_clauses:
             return _plan(text, "qa", unchanged=True)
+        if capability == "task_cancel":
+            # Only control() may authorize cancellation. A second semantic guess
+            # cannot supply a missing explicit target or authorization.
+            return _plan(
+                text,
+                "agent",
+                action="clarify",
+                question="未取消任何任务。请明确要取消哪一项后台任务。"
+                if language.startswith("zh")
+                else "No task was cancelled. Which background task do you mean?",
+            )
         target = _target(text, tasks)
         if target and capability == "task_status":
             return _plan(text, "agent", action="status", target_task_id=target["id"])
-        # Only an explicit control bound to a verified target can stop work.
-        # A semantic prediction may request review, never authorize a cancellation.
         if (
             target
             and capability == "task_continue"

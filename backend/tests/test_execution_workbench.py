@@ -168,8 +168,14 @@ async def test_backoff_manual_takeover_and_concurrent_operators(tmp_path: Path) 
             main = (await h.orchestrator.get_or_create_main_session())["id"]
             await h.runtime.dispatch_turn(session_id=main, user_message="查询当前时间")
             dispatcher = h.runtime.continuations
+            # A saturated worker must not block shared inline QA. A durable
+            # memory write still exercises the queue-full and retry path.
+            quick = await client.post("main/message", json={
+                "content": "现在几点？", "main_session_id": main, "model_override": h.settings.model_main_name,
+            })
+            assert quick.json()["route"] == "time" and quick.json()["tokens"] == 0
             request = {
-                "content": "请查今天的天气",
+                "content": "请记住我周末喜欢徒步",
                 "message_id": "queue-full",
                 "main_session_id": main,
             }

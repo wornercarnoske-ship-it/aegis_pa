@@ -186,6 +186,7 @@ class Settings(BaseSettings):
     assistant_meeting_read_secret: str = Field(default="", alias="AEGIS_ASSISTANT_MEETING_READ_SECRET", repr=False)
     assistant_notify_url: str = Field(default="", alias="AEGIS_ASSISTANT_NOTIFY_URL")
     assistant_task_timeout_ms: int = Field(default=180000, ge=1000, le=600000, alias="AEGIS_ASSISTANT_TASK_TIMEOUT_MS")
+    assistant_hotel_timeout_ms: int = Field(default=20000, ge=100, le=60000, alias="AEGIS_ASSISTANT_HOTEL_TIMEOUT_MS")
     memory_delegation_secret: str = Field(default="", alias="AEGIS_MEMORY_DELEGATION_SECRET", repr=False)
     memory_default_ttl_days: int = Field(default=0, alias="AEGIS_MEMORY_DEFAULT_TTL_DAYS")
     memory_scrub_pii: bool = Field(default=True, alias="AEGIS_MEMORY_SCRUB_PII")

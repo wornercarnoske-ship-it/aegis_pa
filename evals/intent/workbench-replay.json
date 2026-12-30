@@ -1,0 +1,388 @@
+{
+  "started": "2026-12-30T11:01:51.946583+00:00",
+  "python": "3.12.16",
+  "phase": "unified",
+  "live": true,
+  "use_main": false,
+  "concurrency": 2,
+  "intent_sha256": {
+    "__init__.py": "c0a1b59ac24d7a9463307ec6acea69ba38405a2f8d38df8e2a5590f976f4b1a5",
+    "controls.py": "44a882c5329a8b9627e43cc2988dae91b7283639aa80b43202696cf2c6edb33b",
+    "entities.py": "8177b2c21948151d4dcbfc9eb9fd42ee1d1be0b1cd376c93c711b9e4fcf4b295",
+    "privacy.py": "7e61d4f527028a529ec88c8a5253e22c976b9beaeb321d4e635355aa4c71db43",
+    "router.py": "7c700cf682cf8864716feb0973b6418886bedd5804ed7adacfa337ffa446a678"
+  },
+  "inputs_sha256": {
+    "speech": "b81e911c56b6806ab93f66bbc787b2cb7af39484c4428b11fcc5acb348456be2",
+    "blind": "27b577b839093379f6aebfb5978edf7459294c6110e20c27d627b7d5212cf7c0"
+  },
+  "scores": {
+    "speech": "4/4",
+    "blind": "3/7"
+  },
+  "suites": {
+    "speech": {
+      "score": "4/4",
+      "total": 4,
+      "needs_live": 0,
+      "requires_probe": 0,
+      "timings_ms": {
+        "p50": 583.872375,
+        "p95": 855.896709
+      }
+    },
+    "blind": {
+      "score": "3/7",
+      "total": 7,
+      "needs_live": 0,
+      "requires_probe": 0,
+      "timings_ms": {
+        "p50": 844.413375,
+        "p95": 1302.245083
+      }
+    }
+  },
+  "tested": 11,
+  "needs_live": 0,
+  "requires_probe": 0,
+  "failed": [
+    "V05",
+    "V40",
+    "V41",
+    "V42"
+  ],
+  "model": {
+    "model_calls": 11,
+    "product_calls": 11,
+    "http_attempts": 13,
+    "http_ok": 11,
+    "http_errors": {
+      "500": 2
+    },
+    "route_retries": 0,
+    "http_retries": 2,
+    "fallbacks": 11,
+    "tiers": {
+      "main": 11
+    },
+    "model_errors": 0
+  },
+  "production_model": {
+    "model_calls": 11,
+    "product_calls": 11,
+    "http_attempts": 13,
+    "http_ok": 11,
+    "http_errors": {
+      "500": 2
+    },
+    "route_retries": 0,
+    "http_retries": 2,
+    "fallbacks": 11,
+    "tiers": {
+      "main": 11
+    },
+    "model_errors": 0
+  },
+  "probes": {
+    "count": 0,
+    "timings_ms": {},
+    "model": {
+      "model_calls": 0,
+      "product_calls": 0,
+      "http_attempts": 0,
+      "http_ok": 0,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 0,
+      "tiers": {},
+      "model_errors": 0
+    }
+  },
+  "production_ms": {
+    "all": {
+      "p50": 844.413375,
+      "p95": 1302.245083
+    },
+    "model": {
+      "n": 11,
+      "p50": 844.413375,
+      "p95": 1302.245083
+    },
+    "direct": {
+      "n": 0
+    },
+    "rule": {
+      "n": 0
+    }
+  },
+  "rows": [
+    {
+      "suite": "speech",
+      "id": "S39",
+      "kind": "personal",
+      "action": "new",
+      "background": false,
+      "mode": "calendar",
+      "ok": true,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 2,
+      "http_ok": 1,
+      "http_errors": {
+        "500": 1
+      },
+      "route_retries": 0,
+      "http_retries": 1,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 853.37,
+      "path": "model"
+    },
+    {
+      "suite": "speech",
+      "id": "S40",
+      "kind": "personal",
+      "action": "new",
+      "background": false,
+      "mode": "voice",
+      "ok": true,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 2,
+      "http_ok": 1,
+      "http_errors": {
+        "500": 1
+      },
+      "route_retries": 0,
+      "http_retries": 1,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 855.896709,
+      "path": "model"
+    },
+    {
+      "suite": "speech",
+      "id": "S41",
+      "kind": "hotel",
+      "action": "clarify",
+      "background": false,
+      "ok": true,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 583.872375,
+      "path": "model"
+    },
+    {
+      "suite": "speech",
+      "id": "S42",
+      "kind": "hotel",
+      "action": "clarify",
+      "background": false,
+      "ok": true,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 579.0225,
+      "path": "model"
+    },
+    {
+      "suite": "blind",
+      "id": "V03",
+      "kind": "personal",
+      "action": "new",
+      "background": false,
+      "mode": "open",
+      "ok": true,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 844.443083,
+      "path": "model"
+    },
+    {
+      "suite": "blind",
+      "id": "V04",
+      "kind": "personal",
+      "action": "new",
+      "background": false,
+      "mode": "statistics",
+      "ok": true,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 844.413375,
+      "path": "model"
+    },
+    {
+      "suite": "blind",
+      "id": "V05",
+      "kind": "personal",
+      "action": "new",
+      "background": false,
+      "mode": "history",
+      "mismatch": [
+        "mode"
+      ],
+      "ok": false,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 818.38025,
+      "path": "model"
+    },
+    {
+      "suite": "blind",
+      "id": "V06",
+      "kind": "personal",
+      "action": "new",
+      "background": false,
+      "mode": "preferences",
+      "ok": true,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 818.713,
+      "path": "model"
+    },
+    {
+      "suite": "blind",
+      "id": "V40",
+      "kind": "agent",
+      "action": "new",
+      "background": true,
+      "mismatch": [
+        "kind",
+        "qa_text"
+      ],
+      "ok": false,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 1302.245083,
+      "path": "model"
+    },
+    {
+      "suite": "blind",
+      "id": "V41",
+      "kind": "agent",
+      "action": "review",
+      "background": false,
+      "mismatch": [
+        "action",
+        "target_task_id"
+      ],
+      "ok": false,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 1031.738833,
+      "path": "model"
+    },
+    {
+      "suite": "blind",
+      "id": "V42",
+      "kind": "agent",
+      "action": "clarify",
+      "background": false,
+      "mismatch": [
+        "action",
+        "target_task_id"
+      ],
+      "ok": false,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 695.412458,
+      "path": "model"
+    }
+  ]
+}

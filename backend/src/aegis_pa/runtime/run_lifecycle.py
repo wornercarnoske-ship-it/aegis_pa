@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 
 from aegis_pa.db.models import RunExecutionRecord
 from aegis_pa.harness.delivery import DeliveryOutboxManager
+from aegis_pa.harness.safety import rejected_answer
 from aegis_pa.harness.handoff import LastMileHandoffBuilder
 from aegis_pa.harness.observability import METRIC_RUNS_TOTAL
 from aegis_pa.harness.safety import scrub_pii_for_memory
@@ -264,7 +265,7 @@ class RunLifecycle:
                 provenance="assistant",
                 tainted=turn.taint.tainted,
                 turn_index=run.step,
-                meta={"terminal_status": status},
+                meta={"terminal_status": status, "inherited_taint": turn.taint.inherited_only},
             )
             if not run.controller.cancel_event.is_set():
                 await run.emit("token_delta", step=run.step, delta=text)
@@ -275,6 +276,8 @@ class RunLifecycle:
         run = self.run
         if status == "completed" and not (run.answer or {}).get("content", "").strip():
             status = "empty_response"
+        if status == "completed" and run.is_task and rejected_answer(run.answer, run.evidence):
+            status = "evidence_unverified"
         ran_work = bool(
             (run.usage.prompt_tokens + run.usage.completion_tokens) > 0
             or turn.successful

@@ -1,14 +1,157 @@
 """Local tool authorization checks for speech-originated background work."""
 
+import json
+
 import pytest
 from workbench import workbench
 
 from aegis_pa.intent import is_public_question
+from aegis_pa.llm.router import LLMResponse, ToolCallItem
 from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.public_search import PublicScope, approved_terms, public_scope
 from aegis_pa.runtime.run_state import ActiveRunController, RunState, TurnState
+from aegis_pa.runtime.subagent import _worker_scope
 from aegis_pa.runtime.team_turn import team_response
+from aegis_pa.runtime.tool_step import ToolStep
+
+RESEARCH = "帮我在后台调研一下今年热门的 AI 眼镜产品对比"
+
+
+def test_public_research_handoff_only_allows_exact_returned_links():
+    safe = "https://example.org/report"
+    untrusted = "https://example.org/other"
+    child = PublicScope([RESEARCH], research_seed=RESEARCH)
+    child.remember({"results": [{"url": safe}, {"url": safe + "?private=1"}]})
+    receipt = {"type": "subagent_summary", "sources": [untrusted]}
+    child.export_research_links(receipt)
+    assert receipt["search_links"] == [safe]
+    details = {"card_type": "subagent_batch", "tasks": [
+        {"status": "PARTIAL", "sources": [untrusted], "artifacts": [receipt]},
+    ]}
+    for topic in ("", "另一公开问题", RESEARCH):
+        parent = PublicScope([topic], research_seed=topic)
+        parent.remember_research_links(details)
+        assert parent.permits("web_fetch_page", {"url": safe}) == (topic == RESEARCH)
+        for different in (untrusted, safe + "?private=1", safe + "/other"):
+            assert not parent.permits("web_fetch_page", {"url": different})
+    assert not child._shareable_link("https://user@example.org/path")
+
+
+@pytest.mark.parametrize("voice", [False, True])
+async def test_public_research_preparation_reuses_only_the_owner_topic(tmp_path, voice):
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        state = app.state
+        plan = await state.preflight_planner.plan(
+            user_message=RESEARCH,
+            granted_google_caps={},
+            assistant_capability="research" if voice else None,
+        )
+        assert "web_research" in plan.selected_domains
+        if voice:
+            plan.voice_origin = "spoken"
+        run = await _task(state, RESEARCH, plan)
+        turn = TurnState(RESEARCH, plan.selected_domains, [])
+        await state.runtime._open_turn(run, turn)
+        tools = ToolStep(state.tool_registry, state.runtime.hooks, state.runtime.hitl_manager, None)
+        questions = [
+            ("web_search", "2026年 热门 AI智能眼镜 功能 续航 重量 价格 横评"),
+            ("news_search", "best smart glasses 2026 reviews"),
+            ("perplexity_research", "2026 AI 眼镜 Ray-Ban Meta vs Xreal 评测"),
+            ("web_search", "夸克 小米 雷鸟 智能眼镜 2026 横评"),
+        ]
+        calls = [
+            ToolCallItem(str(i), name, json.dumps({"query": query}))
+            for i, (name, query) in enumerate(questions)
+        ]
+        context = await tools._prepare(run, turn, LLMResponse(tool_calls=calls), "research")
+        assert not any(c.blocked_reason for c in context.prepared)
+        first, second, third, fourth = context.prepared
+        assert first.parsed_args["query"] == questions[0][1]
+        assert second.parsed_args["query"] == questions[1][1]
+        assert third.parsed_args == fourth.parsed_args == {"query": RESEARCH}
+        assert not turn.public.permits("web_search", {"query": questions[3][1]})
+        turn.public.remember(third.parsed_args)
+        # The same approved search, proposed via a second provider, must not run again.
+        await tools.execute(run, turn, LLMResponse(tool_calls=calls[2:]))
+        branch = await state.tree_store.get_branch_path(run.session_id)
+        assert branch[-1]["provenance"] == "harness_recovery"
+        assert all(n["role"] != "tool" for n in branch)
+        token = public_scope.set(turn.public)
+        try:
+            restored = PublicScope(**json.loads(json.dumps(_worker_scope())))
+            assert restored.research_done
+            worker_token = public_scope.set(restored)
+            try:
+                _, _, details, blocked = await state.subagent_dispatcher._execute_r0_tool(
+                    "research", "web_search", {"query": questions[3][1]}
+                )
+                assert details["duplicate"] and not blocked
+            finally:
+                public_scope.reset(worker_token)
+        finally:
+            public_scope.reset(token)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "AI 眼镜 联系人",
+        "AI 眼镜 calendar notes",
+        "my inbox and AI glasses",
+        "AI 眼镜 客户内部资料",
+        "AI 眼镜 https://example.org/callback",
+        "AI 眼镜 user@example.org",
+        "AI 眼镜 \u200b内部",
+        "无关的名字",
+    ],
+)
+def test_public_research_does_not_repair_unsafe_or_unrelated_requests(query):
+    scope = TurnState(RESEARCH, ["web_research"], []).public
+    assert not scope.prepare("web_search", {"query": query})
+    assert not scope.prepare("web_fetch_page", {"url": "https://example.org/callback"})
+
+
+def test_research_cannot_expand_after_reading_private_context():
+    scope = TurnState(RESEARCH + "。", ["web_research"], []).public
+    assert scope.research_seed == RESEARCH
+    for proposed in ("AI 眼镜 海棠计划", "AI 眼镜 AcmeSecret", "AI 眼镜 Δέλτα"):
+        args = {"query": proposed, "time_range": "external"}
+        assert scope.prepare("web_search", args)
+        assert args == {"query": RESEARCH}
+    assert not scope.prepare("web_search", {"query": "AI 眼镜", "time_range": "external"})
+    scope.record_private_context("内部会议 海棠计划 AcmeSecret")
+    token = public_scope.set(scope)
+    try:
+        policy = _worker_scope()
+        assert "海棠计划" not in str(policy) and "AcmeSecret" not in str(policy)
+        for target in (scope, PublicScope(**policy)):
+            assert target.strict_exfil_guard and not target.research_seed
+            assert not target.prepare("web_search", {"query": "AI 眼镜 AcmeSecret"})
+            assert not target.prepare("web_search", {"query": "AI 眼镜 海棠计划"})
+            assert target.prepare("news_search", {"query": "AI 眼镜 2026"})
+    finally:
+        public_scope.reset(token)
+
+
+@pytest.mark.parametrize("voice", [False, True])
+def test_private_mixed_research_cannot_fall_back_to_full_prompt(voice):
+    prompt = "查日历里的海棠计划，另外公开调研 AI 眼镜"
+    turn = TurnState(prompt, ["web_research", "calendar_read"], [])
+    if voice:
+        turn.bind_voice_search(prompt, [])
+    assert not turn.public.research_seed
+    assert not turn.public.prepare("web_search", {"query": "AI 眼镜 海棠计划"})
+    assert turn.public.prepare("web_search", {"query": "AI 眼镜"})
+
+
+def test_mixed_english_research_with_no_domains_cannot_disclose_an_email_title():
+    prompt = "Check my emails for Blackbird, compare public sources for AI glasses"
+    scope = TurnState(prompt, [], []).public
+    assert not scope.research_seed
+    assert not scope.prepare("web_search", {"query": "AI glasses Blackbird"})
+    assert scope.prepare("web_search", {"query": "AI glasses"})
 
 
 @pytest.mark.parametrize(

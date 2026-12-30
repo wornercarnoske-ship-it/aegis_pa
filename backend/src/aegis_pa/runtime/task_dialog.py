@@ -9,6 +9,8 @@ import re
 import uuid
 from datetime import date, timedelta
 
+import httpx
+
 from aegis_pa.harness.safety import scrub_pii_for_memory, spotlight_untrusted
 from aegis_pa.runtime.interruptions import (
     _ACTIVE_STATUS,
@@ -449,6 +451,7 @@ async def _decide(router, main, tasks, history, text):
                 ],
                 tools=None,
                 tier="fast",
+                allow_main_fallback=True,
                 temperature=0,
                 max_tokens=600,
                 json_mode=True,
@@ -457,9 +460,11 @@ async def _decide(router, main, tasks, history, text):
             return {}
         decision = json.loads(result.content)
         return decision if isinstance(decision, dict) else {}
-    except (TimeoutError, ValueError, RuntimeError, TypeError, OSError) as exc:
+    except (TimeoutError, ValueError, RuntimeError, TypeError, OSError, httpx.HTTPError) as exc:
         logging.getLogger(__name__).info("Task routing fallback: %s", type(exc).__name__)
-        return {}
+        # A failed review is distinct from a disabled reviewer. Replaying the
+        # initial guess could start a second job, cancel one, or answer a prompt.
+        return None
 
 
 def _ambiguous(action, tasks):
@@ -1158,6 +1163,17 @@ async def review_interruption(router, main, tasks, history, text, initial):
                     "task_message": previous["message"],
                 }
     decision = await _decide(router, main, tasks, history, text)
+    if decision is None:
+        if initial.get("ambiguous") and initial["kind"] in {
+            "answer_task_question",
+            "supplement_correction",
+        }:
+            # Asking which prompt a value belongs to performs no work.
+            return initial
+        return {
+            **_CONVERSATION,
+            "status_reply": "暂时无法确认任务指令，未启动或更改任务。请稍后重试。",
+        }
     action = decision.get("route")
     if action == "inspect":
         return _inspect(decision, tasks)

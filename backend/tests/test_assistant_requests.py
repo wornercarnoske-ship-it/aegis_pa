@@ -54,7 +54,9 @@ class ProposedAction:
         return next(self.responses)
 
     async def decide_binary(self, **kwargs):
-        return SimpleNamespace(degraded=True, model="", latency_ms=0, reason="disabled")
+        # Match the explicit opt-out produced by LLMRouter.decide_binary.
+        # A transient judge error may no longer stand in for a disabled judge.
+        return SimpleNamespace(degraded=True, model="", latency_ms=0, reason="decision_model_disabled")
 
 
 class Unconnected:

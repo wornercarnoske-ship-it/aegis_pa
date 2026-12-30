@@ -24,6 +24,7 @@ frontend/.vite/
 *.tsbuildinfo
 
 # Local runtime state & workspace artifacts
+/.local-models/
 workspace/events.jsonl
 workspace/spill/
 workspace/memory/*.md

@@ -53,6 +53,8 @@ class TurnState:
     successful: set[str] = field(default_factory=set)
     lookup_retry: str | None = None
     snippets: list[str] = field(default_factory=list)
+    receipt_lines: list[tuple[str, str]] = field(default_factory=list)
+    search_records: list[str] = field(default_factory=list)
     failed_notes: list[str] = field(default_factory=list)
     read_facts: list[ReadFact] = field(default_factory=list)
     mail_searches_empty: bool | None = None
@@ -82,6 +84,7 @@ class TurnState:
             if public_text(self.resolved_entity.strip()) and self.resolved_entity.strip() not in terms:
                 terms.append(self.resolved_entity.strip())
         self.public = PublicScope(terms)
+        self.public.bind_research(self.prompt or "", self.domains)
 
     def bind_voice_search(self, owner_prompt: str, locations: list[str]) -> None:
         # Discard planner-resolved names and relayed options. Only the owner's
@@ -90,6 +93,7 @@ class TurnState:
         self.public.voice = True
         self.public.strict_exfil_guard = True
         self.public.inherit_locations(locations)
+        self.public.bind_research(owner_prompt, self.domains)
 
     @property
     def chat_only_draft(self) -> bool:

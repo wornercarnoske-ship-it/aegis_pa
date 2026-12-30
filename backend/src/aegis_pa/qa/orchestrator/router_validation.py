@@ -43,7 +43,7 @@ _PA_DEPS = {
     **dict.fromkeys(get_args(PersonalRead), "private_account"),
     "hotel": "public", "hotel_compare": "public", "research": "public",
     "synthesis": "private_account", "compose_mail": "real_world_action",
-    "calendar_write": "real_world_action", "payment": "real_world_action",
+    "calendar_write": "real_world_action", "payment": "real_world_action", "alarm": "real_world_action",
     "task_control": "private_account", "task_status": "private_account",
     "task_cancel": "private_account", "task_continue": "private_account",
 }

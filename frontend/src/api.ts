@@ -1,5 +1,8 @@
 import type {
   ApprovalAction,
+  AssistantAuthConfig,
+  AssistantStreamFrame,
+  AssistantTurnRequest,
   DispatchSnapshot,
   GoogleOAuthStatus,
   HealthData,
@@ -10,8 +13,9 @@ import type {
   SandboxStatus,
   SessionItem,
   SessionTreeData,
-  TaskDelivery,
   SubAgentTask,
+  SuspensionItem,
+  TaskDelivery,
   TrustedContact,
 } from "./types";
 
@@ -73,6 +77,99 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return resp.json() as Promise<T>;
 }
 
+/**
+ * Consume unified assistant SSE stream (`POST /api/assistant/stream`).
+ * Supports short tasks (clock/weather/hotel/personal/QA), background task spawn,
+ * mixed turns, and live task status/cancel/update controls.
+ */
+export async function streamAssistantTurn(
+  payload: AssistantTurnRequest,
+  auth: AssistantAuthConfig | null,
+  onFrame: (frame: AssistantStreamFrame) => void,
+  signal?: AbortSignal
+): Promise<AssistantStreamFrame | null> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "text/event-stream",
+  };
+  if (auth?.token?.trim()) {
+    const raw = auth.token.trim();
+    headers.Authorization = raw.startsWith("Bearer ") ? raw : `Bearer ${raw}`;
+  }
+  if (auth?.token?.trim() && auth.userId?.trim()) {
+    headers["X-Halliday-User-Id"] = auth.userId.trim();
+  }
+  if (auth?.token?.trim() && auth.tenantId?.trim()) {
+    headers["X-Halliday-Tenant-Id"] = auth.tenantId.trim();
+  }
+
+  const resp = await fetch("/api/assistant/stream", {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const body = await resp.json();
+      if (body?.detail !== undefined) detail = formatErrorDetail(body.detail, resp.status);
+    } catch {
+      // ignore
+    }
+    throw new ApiError(detail, resp.status);
+  }
+
+  if (!resp.body) {
+    throw new ApiError("服务端未返回可读事件流", 502);
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let finalFrame: AssistantStreamFrame | null = null;
+
+  const parseChunk = (block: string) => {
+    const dataLines = block
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trimStart());
+    if (!dataLines.length) return;
+    const raw = dataLines.join("\n").trim();
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw) as AssistantStreamFrame;
+      onFrame(parsed);
+      if (parsed.type === "answer" && parsed.is_final) {
+        finalFrame = parsed;
+      }
+    } catch {
+      // ignore malformed keepalive frame
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx = buffer.indexOf("\n\n");
+    while (idx !== -1) {
+      const block = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      if (block.trim() && !block.startsWith(":")) {
+        parseChunk(block);
+      }
+      idx = buffer.indexOf("\n\n");
+    }
+  }
+  if (buffer.trim() && !buffer.startsWith(":")) {
+    parseChunk(buffer);
+  }
+  return finalFrame;
+}
+
 export const api = {
   authStatus: () => apiFetch<{ authenticated: boolean; auth_required: boolean }>("/api/auth/status"),
   login: (passphrase: string) =>
@@ -87,14 +184,44 @@ export const api = {
 
   openMainSession: () =>
     apiFetch<{ session: SessionItem }>("/api/main/session", { method: "POST" }),
-  sendMain: (main_session_id: string, message_id: string, content: string, model_override?: string | null) =>
-    apiFetch<{ status: string; run_id?: string; run_status?: string; idempotent_replay?: boolean; task_session_id?: string; content?: string }>("/api/main/message", {
+  sendMain: (
+    main_session_id: string,
+    message_id: string,
+    content: string,
+    model_override?: string | null
+  ) =>
+    apiFetch<{
+      status: string;
+      run_id?: string;
+      run_status?: string;
+      idempotent_replay?: boolean;
+      task_session_id?: string;
+      interruption_kind?: string;
+      content?: string;
+      options?: string[];
+    }>("/api/main/message", {
       method: "POST",
       body: JSON.stringify({ main_session_id, message_id, content, model_override }),
     }),
-  listTasks: (parent: string) =>
-    apiFetch<{ tasks: SessionItem[] }>(`/api/tasks?main_session_id=${encodeURIComponent(parent)}`),
-  cancelTask: (id: string) => apiFetch<{ cancelled: boolean }>(`/api/tasks/${id}/cancel`, { method: "POST" }),
+  listTasks: (parent?: string) =>
+    apiFetch<{ tasks: SessionItem[] }>(
+      parent ? `/api/tasks?main_session_id=${encodeURIComponent(parent)}&limit=50` : "/api/tasks?limit=50"
+    ),
+  cancelTask: (id: string) =>
+    apiFetch<{ cancelled: boolean; task_session_id?: string }>(`/api/tasks/${id}/cancel`, {
+      method: "POST",
+    }),
+  listSuspensions: (sessionId?: string, status = "SUSPENDED") => {
+    const qs = new URLSearchParams();
+    if (sessionId) qs.set("session_id", sessionId);
+    if (status) qs.set("status", status);
+    return apiFetch<{ suspensions: SuspensionItem[] }>(`/api/suspensions?${qs.toString()}`);
+  },
+  resolveSuspension: (id: string, resolution: Record<string, unknown>, autoResume = true) =>
+    apiFetch<{ suspension: SuspensionItem }>(`/api/suspensions/${id}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ resolution, auto_resume: autoResume }),
+    }),
   replayDeliveries: (id: string) =>
     apiFetch<{ replayed: TaskDelivery[] }>(`/api/deliveries/reconnect/${id}`, { method: "POST" }),
   ackDelivery: (id: string) =>
@@ -107,7 +234,8 @@ export const api = {
   dispatches: (signal?: AbortSignal) => apiFetch<DispatchSnapshot>("/api/dispatches?limit=100", { signal }),
   decideDispatch: (id: string, action: "retry" | "stop", expected_attempts: number) =>
     apiFetch<{ status: string }>(`/api/dispatches/${id}/decision`, {
-      method: "POST", body: JSON.stringify({ action, expected_attempts }),
+      method: "POST",
+      body: JSON.stringify({ action, expected_attempts }),
     }),
   createSession: (title = "新对话", modelOverride?: string | null) =>
     apiFetch<{ session: SessionItem }>("/api/sessions", {
@@ -173,7 +301,7 @@ export const api = {
       body: JSON.stringify({ content }),
     }),
 
-  // M2: HITL Approvals & Undo
+  // HITL Approvals & Undo
   listApprovals: (sessionId?: string, status?: string) => {
     const qs = new URLSearchParams();
     if (sessionId) qs.set("session_id", sessionId);
@@ -197,10 +325,13 @@ export const api = {
   undoApproval: (actionId: string) =>
     apiFetch<{ action: ApprovalAction }>(`/api/approvals/${actionId}/undo`, { method: "POST" }),
 
-  // M2: Google OAuth & Connectors
+  // Google OAuth & Connectors
   googleStatus: (diagnose = false) =>
     apiFetch<GoogleOAuthStatus>(`/api/connectors/google/status?diagnose=${diagnose ? "true" : "false"}`),
-  googleStart: (preset: "read" | "read_write" | "gmail_write" | "calendar_write" | "contacts" = "read_write", incremental = false) =>
+  googleStart: (
+    preset: "read" | "read_write" | "gmail_write" | "calendar_write" | "contacts" = "read_write",
+    incremental = false
+  ) =>
     apiFetch<{ auth_url: string; state: string; scopes: string }>("/api/connectors/google/start", {
       method: "POST",
       body: JSON.stringify({ preset, incremental }),
@@ -210,7 +341,7 @@ export const api = {
       method: "POST",
     }),
 
-  // M2: Trusted Contacts & Local Sandbox
+  // Trusted Contacts & Local Sandbox
   listContacts: () => apiFetch<{ contacts: TrustedContact[] }>("/api/contacts"),
   upsertContact: (payload: TrustedContact) =>
     apiFetch<{ contact: TrustedContact }>("/api/contacts", {
@@ -227,7 +358,7 @@ export const api = {
       body: JSON.stringify({ reset }),
     }),
 
-  // M3: Memory, Dreaming, Routines, MCP, Sub-Agents
+  // Memory, Dreaming, Routines, MCP, Sub-Agents
   listMemoryItems: (status?: string) =>
     apiFetch<{ items: MemoryItem[]; embedding_backend: string }>(
       `/api/memory/items${status ? `?status=${encodeURIComponent(status)}` : ""}`

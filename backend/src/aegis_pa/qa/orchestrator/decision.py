@@ -26,7 +26,7 @@ BackgroundWork = Literal["compose_mail", "calendar_write", "research", "synthesi
 AssistantCapability = (
     PersonalRead
     | BackgroundWork
-    | Literal["hotel", "payment", "task_control", "task_status", "task_cancel", "task_continue"]
+    | Literal["hotel", "payment", "alarm", "task_control", "task_status", "task_cancel", "task_continue"]
 )
 
 

@@ -7,11 +7,13 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from aegis_pa.infra.artifact_store import DatabaseArtifactStore
 from aegis_pa.runtime.context_projector import ContextProjector
+from aegis_pa.tenancy import get_tenant_context
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 USER = "USER.md"
@@ -211,13 +213,19 @@ def time_weight(
     return max(0.35, 0.5 ** (age / 30))
 
 
+@lru_cache(maxsize=256)
+def _warn_legacy_index(_revision: str) -> None:
+    """Deduplicate by owner and file revision without keeping identifiers or memory text."""
+    logging.getLogger(__name__).warning("发现非标准记忆目录，等待 Dreaming 迁移")
+
+
 def prefix_index(text: str) -> str:
     """只投影有效目录行，混排旧文件由 Dreaming 在同一事务中归档。"""
     try:
         parse_index(text)
         return text
     except ValueError:
-        logging.getLogger(__name__).warning("发现非标准记忆目录，等待 Dreaming 迁移")
+        _warn_legacy_index(digest(get_tenant_context().namespace + "\0" + text))
     entries = {}
     for line in text.splitlines():
         try:

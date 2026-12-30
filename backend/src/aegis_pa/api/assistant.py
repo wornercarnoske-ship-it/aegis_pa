@@ -4,16 +4,18 @@ import asyncio
 import hashlib
 import json
 import logging
-import secrets
 import re
+import secrets
+import uuid
+from ipaddress import ip_address
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
-from aegis_pa.api.auth import verify_tenant_token
+from aegis_pa.api.auth import COOKIE_NAME, resolve_authenticated_tenant, verify_tenant_token
 from aegis_pa.assistant.context import WorkingContext
 from aegis_pa.assistant.execution import execute
 from aegis_pa.assistant.meeting import asks_current_meeting
@@ -28,6 +30,7 @@ logger = logging.getLogger(__name__)
 class SpeechTurn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     _meeting_id: str = PrivateAttr(default="")
+    _web_delivery: bool = PrivateAttr(default=False)
     turn_id: str = Field(pattern=r"^[a-zA-Z0-9._:-]{1,110}$")
     text: str = Field(min_length=1, max_length=2000)
     language: str = Field(default="zh-CN", pattern=r"^[a-zA-Z]{2,3}-[a-zA-Z]{2}$")
@@ -53,7 +56,7 @@ class SpeechTurn(BaseModel):
         return self
 
 
-def identity(request: Request) -> TenantContext:
+async def identity(request: Request) -> TenantContext:
     settings = request.app.state.settings
     h = request.headers
     if any(
@@ -67,6 +70,25 @@ def identity(request: Request) -> TenantContext:
     ):
         raise HTTPException(400, "Duplicate identity header")
     auth = h.get("authorization", "")
+    if "authorization" not in h:
+        # A bad service identity must never fall back to the browser's cookie.
+        if any(
+            k in h for k in ("x-halliday-user-id", "x-halliday-tenant-id", "x-halliday-meeting-id")
+        ):
+            raise HTTPException(401, "Missing service authorization")
+        if settings.aegis_enterprise_mode:
+            raise HTTPException(401, "Bearer tenant token required in enterprise mode")
+        if h.get("sec-fetch-site") == "cross-site":
+            raise HTTPException(403, "Cross-site console request")
+        if not settings.aegis_auth_passphrase:
+            try:
+                local = request.client and ip_address(request.client.host).is_loopback
+            except ValueError:
+                local = False
+            if not local:
+                raise HTTPException(401, "Local console only")
+        request.state.web_delivery = True
+        return await resolve_authenticated_tenant(request, request.cookies.get(COOKIE_NAME))
     if not auth.startswith("Bearer "):
         raise HTTPException(401, "Missing authorization")
     token = auth[7:]
@@ -112,7 +134,7 @@ def failure(code, status=502, outcome=""):
     )
 
 
-async def _persist(state, turn, message_id, result, *, interrupted=False):
+async def _finish(turn, result, *, interrupted=False):
     if turn.accepted_task and not result.get("task_id"):
         # Failure of the short half must not hide a durable job or prompt a resubmission.
         result.clear()
@@ -134,6 +156,10 @@ async def _persist(state, turn, message_id, result, *, interrupted=False):
         interrupted=interrupted,
         details=result.pop("details", None),
     )
+
+
+async def _persist(state, turn, message_id, result, *, interrupted=False):
+    await _finish(turn, result, interrupted=interrupted)
     await state.turn_idempotency.complete(
         message_id=message_id,
         run_id=turn.turn_id,
@@ -212,6 +238,44 @@ async def answer(state, ctx, req, budget, emit=None):
         return result
 
 
+async def workbench_reply(state, text, main_sid, active, clock):
+    """The workbench orchestrator already owns the request lease and task/approval state."""
+    req = SpeechTurn(text=text, turn_id=uuid.uuid4().hex, source="app")
+    req._web_delivery = True
+    turn = WorkingContext(state, main_sid, req.turn_id)
+
+    async def no_stream(_):
+        pass
+
+    try:
+        async with clock.timeout():
+            snapshot = await turn.begin(req.text)
+            result = await execute(state, turn, req, snapshot, clock, no_stream, active=active)
+    except (Exception, asyncio.CancelledError) as exc:
+        result = failure("INTERRUPTED")
+        result["text"] = "本次请求未完成，请稍后重试。"
+        await asyncio.shield(_finish(turn, result, interrupted=True))
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+        if not turn.accepted_task:
+            if isinstance(exc, (TimeoutError, BackpressureError)):
+                raise
+            if isinstance(exc, PermissionError):
+                raise HTTPException(403, "Permission denied") from exc
+            logger.warning("Workbench assistant failed: %s", type(exc).__name__)
+            status = 504 if getattr(exc, "status_code", 0) == 504 else 502
+            raise HTTPException(status, "Assistant request failed") from exc
+    else:
+        await _finish(turn, result)
+    return {
+        "route": result["route"],
+        "content": result["text"],
+        "status": "task_spawned" if result.get("task_id") else "completed",
+        "task_session_id": result.get("task_id"),
+        "tokens": result["tokens"],
+    }
+
+
 def _frame(payload):
     return "data: " + json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n\n"
 
@@ -263,6 +327,7 @@ def _budget(request: Request):
 @router.post("/stream")
 async def stream(req: SpeechTurn, request: Request, ctx: TenantContext = Depends(identity)):
     req._meeting_id = getattr(request.state, "meeting_id", "")
+    req._web_delivery = getattr(request.state, "web_delivery", False) or req.source == "app"
     return StreamingResponse(
         events(request.app.state, ctx, req, _budget(request)),
         media_type="text/event-stream",
@@ -273,6 +338,7 @@ async def stream(req: SpeechTurn, request: Request, ctx: TenantContext = Depends
 @router.post("/turn")
 async def turn(req: SpeechTurn, request: Request, ctx: TenantContext = Depends(identity)):
     req._meeting_id = getattr(request.state, "meeting_id", "")
+    req._web_delivery = getattr(request.state, "web_delivery", False) or req.source == "app"
     result = await answer(request.app.state, ctx, req, _budget(request))
     headers = {"Cache-Control": "no-store"}
     if result.get("deadline_outcome"):

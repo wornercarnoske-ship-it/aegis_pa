@@ -8,9 +8,15 @@ _CANCEL = re.compile(
     r"|(?:cancel|stop)\b)|(?:任务|行程|task_\w+)(?:给我)?(?:取消|停掉)(?:了|吧)?[。！! ]*$",
     re.IGNORECASE,
 )
+_TASK_REFERENCE = (
+    r"(?:(?:我)?(?:刚才|刚刚|上次)(?:的|那个|那项)?|那个|这个|那项|这项|我的|当前的?)?"
+    r"(?:后台)?任务"
+)
+_STOP_TASK = r"(?:取消掉?|停止|停掉)"
 _TASK_CANCEL_ONLY = re.compile(
-    r"(?:(?:请|麻烦|帮我|先|把)\s*){0,5}(?:(?:取消|停止|停掉)(?:一下)?(?:刚才的|这个|当前的?|我的)?"
-    r"(?:后台)?任务|(?:后台)?任务(?:取消|停掉)|(?:cancel|stop) (?:the )?(?:current )?task)(?:吧|了)?[。！! ]*",
+    r"(?:(?:请|麻烦|帮我|先|把)\s*){0,5}"
+    rf"(?:{_STOP_TASK}(?:一下)?{_TASK_REFERENCE}|{_TASK_REFERENCE}{_STOP_TASK}"
+    r"|(?:cancel|stop) (?:the )?(?:current )?task)(?:吧|了)?[。！! ]*",
     re.IGNORECASE,
 )
 _NOT_CANCEL = re.compile(
@@ -26,8 +32,8 @@ _KEEP_RUNNING = re.compile(
     r"^(?:请|先)?(?:别|不用|不要|无需)(?:取消|停掉|停止)[^，,。；;]*[，,。；;]\s*"
 )
 _TASK_STATUS_QUERY = re.compile(
-    r"(?:请问|看一下|查一下)?(?:刚才的|刚刚的|那个|这个|我的)?(?:后台)?任务(?:现在|目前)?"
-    r"(?:(?:进度|状态)(?:怎么样|如何|呢)?|(?:做|进行)到哪(?:里|一步)?了?|(?:做得)?怎么样了"
+    rf"(?:请问|看一下|查一下)?{_TASK_REFERENCE}(?:现在|目前)?"
+    r"(?:(?:进度|状态)(?:怎么样了?|如何|呢)?|(?:做|进行|跑)到哪(?:里|一步)?了?|(?:做得)?怎么样了"
     r"|(?:已经|已)?(?:取消|完成|结束)了吗)[。?？]*"
 )
 _ACTIVE_STATUS = {
@@ -84,8 +90,10 @@ def classify_interruption(user_message: str, active_tasks: list[dict[str, Any]])
     if not active_tasks and task_cancel:
         # The current account's task list is authoritative. No action was taken.
         return {**new_question, "status_reply": "当前没有可取消的后台任务，未执行取消操作。"}
-    if active_tasks and _TASK_STATUS_QUERY.fullmatch(text):
+    if (active_tasks or "后台任务" in text) and _TASK_STATUS_QUERY.fullmatch(text):
         # A progress check must not consume a task's outstanding clarification.
+        if not active_tasks:
+            return {**new_question, "status_reply": "当前没有在办的后台任务。"}
         if len(active_tasks) > 1:
             return {**new_question, "status_reply": "当前有多个后台任务，请在任务列表中查看各自进度。"}
         state = _ACTIVE_STATUS.get(active_tasks[0]["task_status"])
@@ -116,7 +124,9 @@ def classify_interruption(user_message: str, active_tasks: list[dict[str, Any]])
     else:
         return new_question
 
-    target = _target(text, choices)
+    # A bare reference to the last task does not identify one of several
+    # active jobs even if an incidental word happens to occur in its title.
+    target = None if task_cancel and len(choices) > 1 else _target(text, choices)
     return {
         "kind": kind,
         "target_task": target,

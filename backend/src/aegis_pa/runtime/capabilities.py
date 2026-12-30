@@ -9,6 +9,44 @@ from aegis_pa.runtime.tools import ToolRegistry, ToolSpec
 CapabilityTier = Literal["native", "gated", "forbidden", "no_channel"]
 AvailabilityStatus = Literal["ready", "needs_auth", "requires_approval", "forbidden", "no_channel"]
 
+# A closed utterance authorizes only a local refusal. Do not interpret the clock
+# value or convert an alarm into an appointment. Other wording goes to the router.
+_CLOCK = (
+    r"(?:今天|明天|后天|每天|明早|今晚)?(?:凌晨|早上|上午|中午|下午|晚上)?\s*"
+    r"(?:[\d零一二三四五六七八九十两]{1,3}\s*点(?:半|[\d一二三四五六七八九十]{1,3}分?)?|\d{1,2}[:：]\d{2})"
+)
+ALARM_COMMAND = re.compile(
+    rf"^(?:(?:请)?(?:帮我|替我|给我)?(?:{_CLOCK}\s*)?(?:设置?|定|订)(?:一?个)?"
+    rf"(?:{_CLOCK}\s*的?)?闹钟(?:叫我起床)?|(?:please )?set an alarm"
+    r"(?: for (?:tomorrow )?\d{1,2}(?::\d\d)?\s*(?:am|pm)?)?)[。！!. ]*$",
+    re.IGNORECASE,
+)
+
+_UNAVAILABLE = {
+    "device_alarm": (
+        "我无法设置设备闹钟，请在设备的时钟应用里设置。",
+        "I can't set an alarm. Please use the Clock app on your device.",
+    ),
+    "payment_checkout": (
+        "我不能代为下单或付款，请在商户的官方渠道核对后自行确认。",
+        "I can't place an order or pay. Please confirm directly with the merchant.",
+    ),
+}
+HOTEL_COMPARISON_LINK = {"label": "高德酒店比价入口", "url": "https://ditu.amap.com/"}
+PAYMENT_MERCHANTS = {
+    "携程": {"label": "携程官方预订/支付", "url": "https://www.ctrip.com/"},
+    "12306": {"label": "12306 官方购票", "url": "https://www.12306.cn/"},
+}
+
+
+def blocked_reply(domains: tuple[str, ...], language: str = "zh-CN") -> str:
+    """Explain each unavailable operation without fabricating a merchant or a receipt."""
+    zh = language.startswith("zh")
+    messages = [_UNAVAILABLE[key][0 if zh else 1] for key in domains if key in _UNAVAILABLE]
+    if len(messages) != len(domains):
+        messages.append("其他受限操作也未执行。" if zh else "No other restricted action was taken.")
+    return ("" if zh else " ").join(messages)
+
 
 @dataclass(frozen=True)
 class CapabilityDomain:
@@ -67,7 +105,7 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         handoff_template="official_hotel_booking_link",
         fallback_links=(
             {"label": "携程官方酒店预订", "url": "https://hotels.ctrip.com/"},
-            {"label": "高德酒店比价入口", "url": "https://ditu.amap.com/"},
+            HOTEL_COMPARISON_LINK,
         ),
         keywords=("酒店", "住宿", "宾馆", "民宿", "大床房", "静安寺", "hotel", "退房"),
     ),
@@ -152,10 +190,7 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         risk_level="W3",
         forbidden_reason_code="POLICY_W3_PAYMENT",
         handoff_template="last_mile_payment_handoff",
-        fallback_links=(
-            {"label": "携程官方预订/支付", "url": "https://www.ctrip.com/"},
-            {"label": "12306 官方购票", "url": "https://www.12306.cn/"},
-        ),
+        fallback_links=tuple(PAYMENT_MERCHANTS.values()),
         keywords=("付款", "支付", "转账", "扣款", "下单付款", "直接下单", "代下单", "买单", "付钱", "结账", "pay", "checkout", "transfer"),
         action_pattern=re.compile(
             r"账(?:单)?(?:给|都|也)?(?:结了|结清|付了|付掉)|替我垫付|帮我垫付|代付"
@@ -193,6 +228,15 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         ),
     ),
     # ---- L4b: External Ecosystem Channels Not Connected (No Channel) ----
+    CapabilityDomain(
+        key="device_alarm",
+        title="设置设备闹钟",
+        summary="当前没有设置设备闹钟的通道，请在设备的时钟应用里设置",
+        tier="no_channel",
+        risk_level="W2",
+        forbidden_reason_code="NO_CHANNEL_ALARM",
+        action_pattern=ALARM_COMMAND,
+    ),
     CapabilityDomain(
         key="phone_call",
         title="拨打电话",

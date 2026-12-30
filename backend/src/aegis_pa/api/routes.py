@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import json
 import logging
+from functools import partial
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -11,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, desc, func, select
 
+from aegis_pa.api.assistant import workbench_reply
 from aegis_pa.api.auth import (
     COOKIE_NAME,
     clear_auth_cookie,
@@ -686,6 +688,7 @@ async def send_main_message(
     try:
         result = await request.app.state.orchestrator.handle_main_turn(
             user_message=body.content,
+            assistant_handler=partial(workbench_reply, request.app.state),
             main_session_id=body.main_session_id,
             parent_node_id=body.parent_node_id,
             message_id=body.message_id,

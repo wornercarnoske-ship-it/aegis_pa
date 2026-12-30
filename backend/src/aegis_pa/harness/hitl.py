@@ -355,6 +355,14 @@ class HITLApprovalManager:
         trace = json.loads(record.taint_trace_json or "{}")
         state = TurnTaintState(tainted=record.tainted, has_private_data=trace.get("has_private_data", False),
                                injection_signals=trace.get("injection_signals", []))
+        # A changed envelope no longer has the original owner's exact field
+        # binding. Re-evaluate both historic exposure and short-code DLP.
+        if trace.get("owner_fields_only") and args != json.loads(record.args_json):
+            for source in trace.get("historical_sources", []):
+                state.record_source(source, historical=True)
+            record.tainted = state.tainted
+            trace.pop("owner_fields_only")
+            trace.update(state.to_dict())
         from aegis_pa.llm.router import ToolCallItem
 
         new_id = compute_action_id(record.session_id, record.turn_id, spec.name, args)

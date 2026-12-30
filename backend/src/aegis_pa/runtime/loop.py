@@ -597,6 +597,7 @@ class AgentRuntime:
                             run.handoff = None
                             run.suspension_ids = []
                             run.answer = None
+                            run.evidence = {"status": "skipped"}
                             guidance = ""
                             turn = TurnState(next_message, run.domains, [])
                 except BudgetExceeded as exc:
@@ -681,6 +682,10 @@ class AgentRuntime:
                 continue
             try:
                 if response.tool_calls:
+                    if turn.evidence_retries:
+                        # Verification permits a rewrite only. Do not run
+                        # additional calls even if a model ignores tools=[].
+                        return "grounding_failed"
                     status = await tools.execute(run, turn, response)
                     if (
                         status is None
@@ -778,6 +783,7 @@ class AgentRuntime:
 
                 owner_prompt = str(prior_owner["content"])
                 turn.public = PublicScope(approved_terms(owner_prompt))
+                turn.public.bind_research(owner_prompt, turn.domains)
         if run.is_task and run.plan and run.plan.hotel_refinement is not None:
             from aegis_pa.runtime.public_search import PublicScope, approved_terms
 
@@ -794,17 +800,28 @@ class AgentRuntime:
                 run.session.get("task_goal") or owner_prompt,
                 run.plan.inherited_public_entities if run.plan and run.plan.voice_origin else [],
             )
+        if turn.prompt is None and turn.public.research_seed:
+            # Only successful searches following this owner's utterance count on resume.
+            history = recent if prior_owner else await run.tree.get_branch_path(run.session_id, run.head)
+            for node in reversed(history):
+                if node.get("role") == "user":
+                    break
+                if (
+                    node.get("role") == "tool" and node.get("provenance") == "public_web"
+                    and (node.get("meta") or {}).get("ok")
+                    and turn.public.is_seed_search(node.get("tool_name"), node.get("details") or {})
+                ):
+                    turn.public.research_done = True
+                    break
         run.steering_scope = turn.public if run.is_task else None
         for node in recent:
             source = str(node.get("provenance") or "")
-            if node.get("tainted") or source == "subagent_handoff":
-                turn.taint.record_source("public_web", str(node.get("content") or "")[:1000])
+            turn.taint.inherit_node(node)
             if (
                 source in TurnTaintState.PRIVATE_PROVENANCES
                 or source in TurnTaintState.UNTRUSTED_PROVENANCES
             ):
                 snippet = str(node.get("content") or "")[:1500]
-                turn.taint.record_source(source, snippet)
                 if source in TurnTaintState.PRIVATE_PROVENANCES or source in {"untrusted_email", "untrusted_calendar"}:
                     turn.public.record_private_context(snippet)
         if run.plan and run.plan.advice_only:

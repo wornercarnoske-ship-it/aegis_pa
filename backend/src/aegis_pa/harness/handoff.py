@@ -12,6 +12,7 @@ from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import CapabilityGapRecord, SessionRecord, TaskSuspensionRecord
 from aegis_pa.runtime.continuations import stage_continuation
 from aegis_pa.harness.safety import scrub_pii_for_memory
+from aegis_pa.runtime.capabilities import HOTEL_COMPARISON_LINK, PAYMENT_MERCHANTS, blocked_reply
 from aegis_pa.runtime.preflight import ExecutionPlan, SubtaskItem
 from aegis_pa.tenancy import TenantContext, get_tenant_context
 
@@ -39,13 +40,19 @@ class LastMileHandoffBuilder:
 
         blocked_items: list[dict[str, Any]] = []
         for st in plan.blocked_subtasks:
-            blocked_items.append(
-                LastMileHandoffBuilder._build_blocked_entry(
-                    st=st,
-                    user_message=user_message,
-                    completed_summary=completed_summary,
-                )
+            item = LastMileHandoffBuilder._build_blocked_entry(
+                st=st,
+                user_message=user_message,
+                completed_summary=completed_summary,
             )
+            if (
+                st.capability_key == "payment_checkout" and not item["action_links"]
+                and completed_summary and "travel_hotel" in plan.selected_domains
+            ):
+                # A completed comparison can link to comparison resources. Do not
+                # guess which merchant the owner chose for a payment.
+                item["action_links"] = [HOTEL_COMPARISON_LINK.copy()]
+            blocked_items.append(item)
 
         auth_items: list[dict[str, Any]] = []
         susp_list = list(suspension_ids or [])
@@ -85,14 +92,17 @@ class LastMileHandoffBuilder:
     ) -> dict[str, Any]:
         code = st.reason_code or "OUT_OF_BOUNDARY"
         links = list(st.fallback_links)
-        if st.capability_key == "payment_checkout":
+        if st.capability_key == "device_alarm":
+            explanation = blocked_reply(("device_alarm",))
+            copyable = ""
+            alternatives = ["请确认闹钟的日期、时间和重复方式"]
+        elif st.capability_key == "payment_checkout":
             explanation = "我没有代你付款或下单。请在商户的官方渠道核对收款方、金额和订单后自行确认。"
             copyable = f"待确认事项：{st.description}"
             alternatives = ["核对原始订单和收款方"]
             links = [
-                link for link in links
-                if ("12306" in link["label"] and re.search(r"车票|火车|高铁|动车|12306", user_message))
-                or ("携程" in link["label"] and re.search(r"携程|酒店|住宿|航班|机票|民宿", user_message))
+                link for merchant, link in PAYMENT_MERCHANTS.items()
+                if merchant in user_message and link in links
             ]
         elif st.capability_key == "stock_trading":
             explanation = (

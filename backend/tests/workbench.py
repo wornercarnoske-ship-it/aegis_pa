@@ -9,6 +9,8 @@ from aegis_pa.config import Settings
 
 
 def workbench(tmp_path: Path, redis_url: str = "", *, vector_backend: str | None = None, **options):
+    options.setdefault("HARNESS_MAX_TOKENS_PER_RUN", 0)
+    options.setdefault("MODEL_DECISION_ENABLED", False)
     cfg = Settings(
         _env_file=None,
         **options,
@@ -21,8 +23,6 @@ def workbench(tmp_path: Path, redis_url: str = "", *, vector_backend: str | None
         AEGIS_ENTERPRISE_MODE=True,
         AEGIS_ENABLE_INLINE_SCHEDULER=False,
         AEGIS_ENABLE_LOCAL_MAIL_CAL_SANDBOX=True,
-        HARNESS_MAX_TOKENS_PER_RUN=0,
-        MODEL_DECISION_ENABLED=False,
     )
     cfg.workspace_dir = tmp_path
     cfg.mcp_lock_path = tmp_path / "mcp-lock.json"

@@ -107,10 +107,14 @@ def control(text: str, context: dict) -> dict | None:
     if previous and (selection := _select_task(text, tasks, previous)):
         return selection
     if not tasks:
+        if _TASK_CANCEL_ONLY.fullmatch(text) or (
+            "后台任务" in text and _TASK_STATUS_QUERY.fullmatch(text)
+        ):
+            return {"missing_task": True}
         return None
     if (subject := _cancel_subject(text)) is not None:
         action = "cancel"
-    elif _PROGRESS.fullmatch(text) or _TASK_STATUS_QUERY.fullmatch(text.removeprefix("上次的")):
+    elif _PROGRESS.fullmatch(text) or _TASK_STATUS_QUERY.fullmatch(text):
         action, subject = "status", ""
     elif m := _NAMED_PROGRESS.fullmatch(text):
         action, subject = "status", m[1]

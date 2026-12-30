@@ -31,6 +31,7 @@ from aegis_pa.memory.markdown_memory import (
     digest,
     parse_index,
     parse_state,
+    prefix_index,
     render_index,
     time_weight,
     validate_topic,
@@ -38,6 +39,23 @@ from aegis_pa.memory.markdown_memory import (
 )
 from aegis_pa.memory.store import MemoryStore
 from aegis_pa.tenancy import tenant_scope
+
+
+def test_legacy_index_warns_once_per_owner_and_revision(caplog):
+    valid = TopicEntry("topics/proj_example.md", "示例", ("测试", "回归", "目录"), "通过").line()
+    legacy = f"旧版说明\n{valid}\n"
+    owner = uuid4().hex
+    with tenant_scope(user_id=owner):
+        for _ in range(3):
+            assert prefix_index(legacy) == valid + "\n"
+        assert prefix_index(valid) == valid
+        assert caplog.messages.count("发现非标准记忆目录，等待 Dreaming 迁移") == 1
+        assert prefix_index(legacy + "修订\n") == valid + "\n"
+        assert caplog.messages.count("发现非标准记忆目录，等待 Dreaming 迁移") == 2
+    with tenant_scope(tenant_id="other", user_id=owner):
+        assert prefix_index(legacy) == valid + "\n"
+        assert caplog.messages.count("发现非标准记忆目录，等待 Dreaming 迁移") == 3
+    assert "旧版说明" not in caplog.text and owner not in caplog.text
 
 
 @pytest.fixture

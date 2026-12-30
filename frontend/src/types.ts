@@ -1,5 +1,59 @@
-export type TaskStatus = "NEEDS_ATTENTION" | "IDLE" | "QUEUED" | "RUNNING" | "WAITING_USER" | "WAITING_AUTH" |
-  "WAITING_APPROVAL" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "TIMED_OUT";
+export type TaskStatus =
+  | "NEEDS_ATTENTION"
+  | "IDLE"
+  | "QUEUED"
+  | "RUNNING"
+  | "WAITING_USER"
+  | "WAITING_AUTH"
+  | "WAITING_APPROVAL"
+  | "SUCCEEDED"
+  | "FAILED"
+  | "CANCELLED"
+  | "TIMED_OUT";
+
+export type EntryMode = "workbench" | "assistant";
+
+export interface AssistantTurnRequest {
+  turn_id: string;
+  text: string;
+  language: "zh-CN" | "en-US";
+  source: "app" | "glasses";
+  timezone?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
+export interface AssistantStreamFrame {
+  type: "status" | "answer";
+  text: string;
+  route?: string;
+  is_final?: boolean;
+  tokens?: number;
+  task_id?: string | null;
+  error_code?: string;
+  error_msg?: string;
+  http_status?: number;
+  deadline_outcome?: string;
+}
+
+export interface AssistantAuthConfig {
+  token: string;
+  userId?: string;
+  tenantId?: string;
+}
+
+export interface SuspensionItem {
+  id: string;
+  session_id: string;
+  task_session_id: string | null;
+  reason: string;
+  required_capability: string | null;
+  prompt_to_user: string;
+  options: string[];
+  status: string;
+  created_at: string;
+  updated_at?: string;
+}
 
 export interface TaskDelivery {
   delivery_id: string;
@@ -208,7 +262,15 @@ export interface ApprovalAction {
   risk_level: string;
   args: Record<string, unknown>;
   preview: Record<string, unknown> | null;
-  status: "PENDING_APPROVAL" | "EXECUTING" | "SUCCEEDED" | "FAILED" | "REJECTED" | "UNDONE" | "FAILED_NEEDS_REVIEW" | "RECOVERABLE_FAILED";
+  status:
+    | "PENDING_APPROVAL"
+    | "EXECUTING"
+    | "SUCCEEDED"
+    | "FAILED"
+    | "REJECTED"
+    | "UNDONE"
+    | "FAILED_NEEDS_REVIEW"
+    | "RECOVERABLE_FAILED";
   result: Record<string, unknown> | null;
   can_undo: boolean;
   tainted: boolean;

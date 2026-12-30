@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Clock, Play, Plug, Sparkles, X } from "lucide-react";
 import { api } from "../api";
+import { useDialogLightDismiss } from "../hooks/useDialogLightDismiss";
 import { JournalPanel } from "./JournalPanel";
 import type { MCPServerStatus, MemoryItem, RoutineItem } from "../types";
 
@@ -21,6 +22,8 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
   const [mcpServers, setMcpServers] = useState<MCPServerStatus[]>([]);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
+
+  useDialogLightDismiss(dialogRef, open);
 
   const loadAll = async () => {
     setBusy(true);
@@ -110,13 +113,14 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
   return (
     <dialog
       ref={dialogRef}
+      {...({ closedby: "any" } as Record<string, string>)}
       aria-labelledby={titleId}
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = "";
         onClose();
       }}
     >
-      <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
+      <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-4">
         <h1 id={titleId} className="text-base font-semibold text-[var(--text-primary)]">
           主动巡检、五层记忆 Dreaming 与 MCP 生态
         </h1>
@@ -124,14 +128,14 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
           type="button"
           onClick={onClose}
           aria-label="关闭窗口"
-          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+          className="pa-icon-btn rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
         >
-          <X className="h-4 w-4" />
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
       <div className="border-b border-[var(--border-hairline)] px-5 pt-2">
-        <div role="tablist" className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+        <div role="tablist" className="flex flex-wrap gap-x-5 gap-y-1 text-[13px]">
           {(
             [
               ["routines", `主动巡检 Routines (${routines.length})`],
@@ -146,7 +150,7 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
               role="tab"
               aria-selected={tab === id}
               onClick={() => setTab(id)}
-              className={`border-b-2 pb-2 font-medium ${
+              className={`border-b-2 pb-2.5 font-medium transition-colors ${
                 tab === id
                   ? "border-[var(--accent)] text-[var(--accent)]"
                   : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -158,7 +162,7 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
         </div>
       </div>
 
-      <div className="max-h-[70vh] space-y-4 overflow-y-auto p-5 text-[13px]">
+      <div className="pa-scroll max-h-[70dvh] space-y-4 p-5 text-[13px]">
         {tab === "journal" && open && <JournalPanel onChanged={onMemoryChanged} />}
         {tab === "routines" && (
           <div className="space-y-3">
@@ -168,14 +172,20 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
             {routines.map((r) => (
               <div
                 key={r.id}
-                className="space-y-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5"
+                className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Clock className="h-4 w-4 text-[var(--accent)]" />
+                    <Clock className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
                     <span className="font-semibold text-[var(--text-primary)]">{r.name}</span>
                     {r.status === "PAUSED_FAILURE" && (
-                      <span className="rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-medium text-red-700">
+                      <span
+                        className="rounded px-1.5 py-0.5 text-[11px] font-medium"
+                        style={{
+                          backgroundColor: "var(--status-danger-bg)",
+                          color: "var(--status-danger)",
+                        }}
+                      >
                         连续失败 {r.consecutive_failures} 次已熔断
                       </span>
                     )}
@@ -186,20 +196,25 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
                       type="button"
                       disabled={busy}
                       onClick={() => void handleRunRoutine(r.id, false)}
-                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-subtle)]"
                     >
-                      <Play className="h-3 w-3" />
+                      <Play className="h-3 w-3" aria-hidden="true" />
                       试跑巡检
                     </button>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleToggleRoutine(r)}
-                      className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                      className="rounded-lg px-2.5 py-1 text-xs font-medium"
+                      style={
                         r.enabled
-                          ? "bg-emerald-700 text-white"
-                          : "border border-[var(--border-strong)] bg-white text-[var(--text-secondary)]"
-                      }`}
+                          ? { backgroundColor: "var(--status-ok)", color: "#ffffff" }
+                          : {
+                              border: "1px solid var(--border-strong)",
+                              backgroundColor: "var(--bg-surface)",
+                              color: "var(--text-secondary)",
+                            }
+                      }
                     >
                       {r.enabled ? "已启用" : "已禁用"}
                     </button>
@@ -207,7 +222,7 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
                 </div>
                 <p className="text-xs text-[var(--text-secondary)]">{r.description}</p>
                 {r.last_output && (
-                  <div className="rounded border border-[var(--border-hairline)] bg-white p-2.5 text-xs whitespace-pre-wrap text-[var(--text-primary)]">
+                  <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 text-xs whitespace-pre-wrap text-[var(--text-primary)]">
                     {r.last_output}
                   </div>
                 )}
@@ -226,23 +241,24 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
                 type="button"
                 disabled={busy}
                 onClick={() => void handleDream()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium disabled:opacity-60"
+                style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                {busy ? "巩固中..." : "立即运行 Dreaming（Light -> REM -> Deep）"}
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                {busy ? "巩固中…" : "立即运行 Dreaming（Light → REM → Deep）"}
               </button>
             </div>
 
             <div className="space-y-1.5">
               {memories.length === 0 ? (
-                <div className="rounded-lg border border-[var(--border-hairline)] p-4 text-center text-xs text-[var(--text-muted)]">
-                  暂无结构化记忆条目；可在对话中说明个人偏好（如“我出差酒店预算封顶 700 元”）后点击上方运行 Dreaming。
+                <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-5 text-center text-xs text-[var(--text-muted)]">
+                  暂无结构化记忆条目；可在对话中说明个人偏好后点击上方运行 Dreaming。
                 </div>
               ) : (
                 memories.slice(0, 20).map((m) => (
                   <div
                     key={m.id}
-                    className="flex items-start justify-between gap-3 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs"
+                    className="flex items-start justify-between gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs"
                   >
                     <div className="space-y-0.5">
                       <div className="font-medium text-[var(--text-primary)]">{m.content}</div>
@@ -251,19 +267,17 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
                       </div>
                     </div>
                     <span
-                      className={`shrink-0 font-medium ${
-                        m.status === "active"
-                          ? "text-emerald-700"
-                          : m.status === "quarantined"
-                          ? "text-red-700"
-                          : "text-[var(--text-muted)] line-through"
-                      }`}
+                      className={`shrink-0 font-medium ${m.status === "superseded" ? "line-through" : ""}`}
+                      style={{
+                        color:
+                          m.status === "active"
+                            ? "var(--status-ok)"
+                            : m.status === "quarantined"
+                            ? "var(--status-danger)"
+                            : "var(--text-muted)",
+                      }}
                     >
-                      {m.status === "active"
-                        ? "活跃"
-                        : m.status === "quarantined"
-                        ? "污点隔离"
-                        : "已被取代"}
+                      {m.status === "active" ? "活跃" : m.status === "quarantined" ? "污点隔离" : "已被取代"}
                     </span>
                   </div>
                 ))
@@ -276,11 +290,11 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
             </div>
 
             {dreamsMd && (
-              <details className="tool-disclosure rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs">
+              <details className="tool-disclosure rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs">
                 <summary className="font-medium text-[var(--text-primary)]">
                   查看 workspace/DREAMS.md 巩固审计日志
                 </summary>
-                <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[var(--text-secondary)]">
+                <pre className="pa-scroll mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[var(--text-secondary)]">
                   {dreamsMd}
                 </pre>
               </details>
@@ -291,29 +305,28 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
         {tab === "mcp" && (
           <div className="space-y-3">
             <p className="text-xs text-[var(--text-secondary)]">
-              所有外部 MCP 工具均受 <code>mcp-lock.json</code> SHA256 哈希钉扎保护，工具描述或 Schema 变动 1 字符即触发 Rug Pull 熔断；已验证工具强制隔离在 <code>mcp__&lt;server&gt;__&lt;tool&gt;</code> 命名空间。
+              所有外部 MCP 工具均受 <code>mcp-lock.json</code> SHA256 哈希钉扎保护，工具描述或 Schema 变动即触发熔断。
             </p>
             {mcpServers.length === 0 ? (
-              <div className="rounded-lg border border-[var(--border-hairline)] p-4 text-center text-xs text-[var(--text-muted)]">
-                当前未挂载外部 MCP Server（可通过 POST /api/mcp/servers/connect 接入 stdio 或 Streamable HTTP 服务）。
+              <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-5 text-center text-xs text-[var(--text-muted)]">
+                当前未挂载外部 MCP Server。
               </div>
             ) : (
               mcpServers.map((s) => (
                 <div
                   key={s.name}
-                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-xs"
+                  className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-xs"
                 >
                   <div className="flex items-center justify-between">
                     <span className="flex items-center gap-1.5 font-mono font-semibold text-[var(--text-primary)]">
-                      <Plug className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <Plug className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
                       {s.name}
                     </span>
                     <span
-                      className={
-                        s.status === "BLOCKED_RUG_PULL"
-                          ? "font-semibold text-red-700"
-                          : "text-emerald-700"
-                      }
+                      className="font-medium"
+                      style={{
+                        color: s.status === "BLOCKED_RUG_PULL" ? "var(--status-danger)" : "var(--status-ok)",
+                      }}
                     >
                       {s.status}
                     </span>
@@ -324,7 +337,14 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
                     </div>
                   )}
                   {s.drifts && s.drifts.length > 0 && (
-                    <div className="mt-1.5 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-800">
+                    <div
+                      className="mt-1.5 rounded-lg border px-2.5 py-1.5 text-[11px]"
+                      style={{
+                        borderColor: "var(--status-danger)",
+                        backgroundColor: "var(--status-danger-bg)",
+                        color: "var(--status-danger)",
+                      }}
+                    >
                       Schema 漂移告警：{s.drifts.join("；")}
                     </div>
                   )}

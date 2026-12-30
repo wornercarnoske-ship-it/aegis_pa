@@ -11,7 +11,7 @@ from typing import Any, Literal
 import httpx
 
 from aegis_pa.harness.safety import scrub_pii_for_memory
-from aegis_pa.runtime.capabilities import CapabilityRegistry
+from aegis_pa.runtime.capabilities import ALARM_COMMAND, CapabilityRegistry
 from aegis_pa.runtime.public_search import approved_terms
 
 RouteKind = Literal[
@@ -61,6 +61,34 @@ _CROSS_CHECK_RE = re.compile(
 _AMBIGUOUS_CONTACT_RE = re.compile(r"(给|发给|联系|转发给)\s*([\u4e00-\u9fff]{1,3}(?:总|经理|老师|哥|姐))")
 _CLAUSE_SPLIT_RE = re.compile(r"[，,。；;！？!\n]+|(?:\s*(?:顺便|并且|同时|然后|再帮我|再把|并把|以及)\s*)")
 _READ_COMPARE_VERB_RE = re.compile(r"(?:查|搜|看|比价|对比|筛选|推荐|行情|分析|了解|列一下|search|find|check|compare)", re.I)
+
+# Unlike domain discovery, a local refusal must account for every word. A
+# payment method, a negation or a quoted instruction is not a payment request.
+_PAY_COMMAND = re.compile(
+    r"(?:请|帮我|替我|直接){0,3}(?:把(?:刚才|上次)?(?:这|那)(?:家|个)?(?:酒店|宾馆|订单))?"
+    r"(?:直接)?(?:付款|支付|下单付款|付钱|直接下单)(?:订了|订下|吧)?"
+)
+
+
+def _blocked_clauses(text: str) -> dict[str, str]:
+    if not text or any(c in text for c in "？?"):
+        return {}
+    blocked = {}
+    for clause in _CLAUSE_SPLIT_RE.split(text):
+        if not (clause := clause.strip()):
+            continue
+        if ALARM_COMMAND.fullmatch(clause):
+            blocked.setdefault("device_alarm", clause)
+        elif _PAY_COMMAND.fullmatch(clause):
+            blocked.setdefault("payment_checkout", clause)
+        else:
+            return {}
+    return blocked
+
+
+def blocked_actions(text: str) -> tuple[str, ...]:
+    """Return only complete, unambiguous requests with no executable part."""
+    return tuple(_blocked_clauses(text))
 
 # Known entity extraction regexes for deterministic recent-history resolution
 _ENTITY_HOTEL_RE = re.compile(
@@ -121,6 +149,7 @@ class ExecutionPlan:
     advice_only: bool = False
     inherited_public_entities: list[str] = field(default_factory=list)
     voice_origin: str | None = None
+    web_delivery: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -141,6 +170,7 @@ class ExecutionPlan:
             **({"team": self.team} if self.team else {}),
             **({"hotel_refinement": self.hotel_refinement} if self.hotel_refinement is not None else {}),
             **({"voice_origin": self.voice_origin} if self.voice_origin else {}),
+            **({"web_delivery": True} if self.web_delivery else {}),
             **({"inherited_public_entities": self.inherited_public_entities}
                if self.inherited_public_entities else {}),
             **({"advice_only": True} if self.advice_only else {}),
@@ -608,19 +638,18 @@ class PreflightPlanner:
 
         seen_domains: list[str] = []
         clause_domain_pairs: list[tuple[str, str]] = []
-        for clause in clauses:
-            hits = self._match_domains_in_text(clause)
-            for dk in hits:
-                if dk not in seen_domains:
-                    seen_domains.append(dk)
-                    clause_domain_pairs.append((clause, dk))
-
-        # Check full text in case a multi-word keyword spanned punctuation
-        for dk in self._match_domains_in_text(intent):
-            if dk not in seen_domains:
-                seen_domains.append(dk)
-                clause_domain_pairs.append((intent.strip(), dk))
-
+        if denials := _blocked_clauses(intent):
+            # "刚才那家酒店" is the object of a denied payment, not a request
+            # to inspect history, search for hotels or open a clarification loop.
+            seen_domains = list(denials)
+            clause_domain_pairs = [(clause, key) for key, clause in denials.items()]
+        else:
+            # Keep the full text for multi-word keywords spanning punctuation.
+            for clause in dict.fromkeys([*clauses, intent.strip()]):
+                for dk in self._match_domains_in_text(clause):
+                    if dk not in seen_domains:
+                        seen_domains.append(dk)
+                        clause_domain_pairs.append((clause, dk))
         # A travel term in a private message title does not authorize public lookup.
         # Use the execution gate's own terms so explicit independent searches survive.
         excluded: set[str] = set()
@@ -666,14 +695,14 @@ class PreflightPlanner:
         review = None
         semantic = {}
         hard = any(domain.tier == "forbidden" for key in seen_domains if (domain := self.capability_registry.get_domain(key)))
-        if needs_ref_check and history and not hard:
+        if needs_ref_check and history and not hard and not denials:
             review = await self.review_clarification_with_history(
                 user_message=owner_text,
                 recent_history=history,
                 proposed_question="请明确您指代的具体对象。", session_id=session_id,
             )
             semantic = review.get("semantic") or {}
-        elif assistant_capability is not None:
+        elif assistant_capability is not None and not denials:
             # Reuse the validated semantic choice. Keep every independent policy
             # match, including blocked operations, and run normal domain checks.
             hint = {

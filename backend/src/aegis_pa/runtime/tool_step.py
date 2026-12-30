@@ -9,13 +9,15 @@ from typing import Any
 
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.observability import traced_span
-from aegis_pa.harness.safety import compute_action_id
+from aegis_pa.harness.safety import compute_action_id, probe_injection_signals
 from aegis_pa.infra.queue_backend import require_delivery
 from aegis_pa.llm.router import LLMResponse
 from aegis_pa.runtime.approval_dialog import guard_requests
 from aegis_pa.runtime.hooks import HookRegistry, ToolExecContext
+from aegis_pa.runtime.public_review import search_records
 from aegis_pa.runtime.public_search import SEARCH_TOOLS, public_scope
 from aegis_pa.runtime.read_evidence import READ_TOOLS, limited_request
+from aegis_pa.runtime.receipt_evidence import receipt_line
 from aegis_pa.runtime.run_state import RunState, TurnState
 from aegis_pa.runtime.tools import FinalizedToolResult, PreparedCall, ToolRegistry
 
@@ -73,6 +75,33 @@ def _read_key(call: PreparedCall) -> tuple[str, str] | None:
     return name, json.dumps(args, sort_keys=True, ensure_ascii=False)
 
 
+def _dictated_email(prompt: str, args: dict) -> bool:
+    """Bind the entire envelope to one explicit owner utterance, not substring hits."""
+    if not {"to", "subject", "body"} <= args.keys() or set(args) - {
+        "to", "subject", "body", "thread_id", "in_reply_to"
+    }:
+        return False
+    if args.get("thread_id") or args.get("in_reply_to") or probe_injection_signals(prompt):
+        return False
+    target, subject, body = (args[key] for key in ("to", "subject", "body"))
+    if not all(isinstance(s, str) and s.strip() and not re.search(r"[\x00-\x1f]", s)
+               for s in (target, subject, body)):
+        return False
+    if not re.fullmatch(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}", target, re.ASCII):
+        return False
+    to = re.escape(target)
+    email = r"发(?:送)?(?:一?封|个)?邮件"
+    send = rf"(?:给\s*{to}\s*{email}|{email}(?:给|至|到|，?收件人(?:是|为|[：:])?)\s*{to})"
+    sep = r"\s*[,，；;。]?\s*"
+    def field(value: str) -> str:
+        literal = re.escape(value)
+        return rf'(?:是|为|[：:])?\s*(?:{literal}|“{literal}”|「{literal}」|"{literal}")'
+    return bool(re.fullmatch(
+        rf"(?:请)?(?:帮我|替我|麻烦)?\s*{send}{sep}(?:主题|标题){field(subject)}"
+        rf"{sep}(?:正文|内容){field(body)}[。]?", prompt.strip()
+    ))
+
+
 @dataclass(slots=True)
 class ToolStep:
     registry: ToolRegistry
@@ -91,11 +120,16 @@ class ToolStep:
         # Keep the existing loop breaker for failures. Suppress only previously
         # successful reads and identical calls in this batch, after policy checks.
         seen = set(turn.completed_reads)
+        seed_seen = turn.public.research_done
         retained = []
         original = []
         for call in ctx.prepared:
             key = _read_key(call)
             if key is not None and self.registry.builtin(key[0]) is call.spec:
+                if turn.public.is_seed_search(key[0], call.parsed_args):
+                    if seed_seen:
+                        continue
+                    seed_seen = True
                 if key in seen:
                     continue
                 seen.add(key)
@@ -283,6 +317,27 @@ class ToolStep:
             },
         )
         await guard_requests(run, prepared)
+        writes = [c for c in prepared if c.needs_approval and not c.blocked_reason]
+        if writes:
+            # Consult the same branch the model could see, even when the source
+            # has moved beyond the eight-node preview used for normal turns.
+            path = await run.tree.get_context_path(run.session_id, run.head)
+            if any(n.get("node_type") == "compaction" for n in path):
+                # A summary may have dropped individual source labels.
+                path = await run.tree.get_branch_path(run.session_id, run.head)
+            for node in path:
+                turn.taint.inherit_node(node)
+            owner = next((n for n in reversed(path) if n.get("role") == "user"), {})
+            for call in writes:
+                call.owner_fields = bool(
+                    not run.is_task and turn.request_id and owner.get("id") == turn.request_id
+                    and owner.get("provenance") == "owner_direct"
+                    and call.tool_call.name == "email_send"
+                    and call.spec is self.registry.builtin("email_send")
+                    and _dictated_email(str(owner.get("content") or ""), call.parsed_args)
+                )
+                risk = turn.taint.outbound(call.owner_fields)
+                call.toxic_flow = risk.is_toxic_flow("W2") or bool(risk.tainted and risk.injection_signals)
         if any(c.tool_call.name in READ_TOOLS for c in prepared):
             turn.limited |= limited_request(turn.prompt or "", reading=True)
         for call in prepared:
@@ -319,7 +374,7 @@ class ToolStep:
                 call.blocked_reason = "超窗降级期间只允许直接核对已有资料，请拆分请求后确认写入。"
                 call.needs_approval = False
                 continue
-            if not turn.public.permits(call.tool_call.name, call.parsed_args):
+            if not turn.public.prepare(call.tool_call.name, call.parsed_args):
                 call.blocked_reason = "公网查询被防外泄策略拦截：仅允许围绕本轮明确主题检索公开信息，不得包含私密数据或未授权外链。"
                 if call.tool_call.name == "hotel_search" and turn.public.hotel_only:
                     call.blocked_reason += (
@@ -474,6 +529,16 @@ class ToolStep:
             if turn.turn_tainted and turn.taint.has_private_data:
                 turn.public.strict_exfil_guard = True
             turn.successful.add(result.tool_name)
+            spec = self.registry.builtin(result.tool_name)
+            if (not turn.limited and result.risk_level == "R0" and spec is not None
+                    and self.registry.get_spec(result.tool_name) is spec):
+                if result.tool_name == "dispatch_subagent" and not turn.taint.has_private_data:
+                    turn.public.remember_research_links(result.details)
+                line = receipt_line(result.tool_name, result.provenance, result.details)
+                if line:
+                    turn.receipt_lines.append((result.tool_name, line))
+                if run.is_task and result.provenance == "public_web" and len(turn.search_records) < 10:
+                    turn.search_records.extend(search_records(result.tool_name, result.details))
             if result.tool_name == "email_search" and not turn.limited:
                 # An empty page, a malformed response or one empty query among hits
                 # does not prove there were zero matches across the search.
@@ -561,7 +626,9 @@ class ToolStep:
             tool_name=tool.name,
             risk_level=call.risk_level,
             args=call.parsed_args,
-            taint_state=turn.taint,
+            taint_state=turn.taint.outbound(
+                call.owner_fields and _dictated_email(turn.prompt or "", call.parsed_args)
+            ),
             toxic_flow=call.toxic_flow,
             dlp_warnings=ctx.dlp_warnings_by_action.get(call.action_id),
         )

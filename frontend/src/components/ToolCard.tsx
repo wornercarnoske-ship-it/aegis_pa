@@ -63,32 +63,64 @@ export function ToolCard({
     : cardType === "web_search" || cardType === "web_page"
     ? Globe
     : Terminal;
-  const statusColor =
-    status === "running"
-      ? "text-blue-700"
-      : status === "error" || blocked
-      ? "text-red-700"
-      : "text-emerald-700";
 
-  const iconColor = status === "error" || blocked ? "text-red-600" : "text-[var(--accent)]";
-  const borderColor =
-    status === "error" || blocked ? "border-red-200 bg-red-50/40" : "border-[var(--border-hairline)] bg-[var(--bg-surface)]";
+  const isErr = status === "error" || blocked;
+  const statusStyle =
+    status === "running"
+      ? { color: "var(--accent)" }
+      : isErr
+      ? { color: "var(--status-danger)" }
+      : { color: "var(--status-ok)" };
 
   return (
-    <details className={`tool-disclosure rounded-lg border px-3 py-2 text-[13px] ${borderColor}`}>
+    <details
+      className="tool-disclosure rounded-xl border px-3.5 py-2.5 text-[13px] transition-colors"
+      style={{
+        borderColor: isErr ? "var(--status-danger)" : "var(--border-hairline)",
+        backgroundColor: isErr ? "var(--status-danger-bg)" : "var(--bg-surface)",
+      }}
+    >
       <summary className="select-none font-medium text-[var(--text-primary)]">
-        <ChevronRight className="chevron-icon h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-        <Icon className={`h-4 w-4 shrink-0 ${iconColor}`} />
-        <span className="font-mono text-[13px]">{toolName}</span>
-        <span className="text-xs text-[var(--text-muted)]">{riskLevel}</span>
-        {cached && <span className="text-xs text-emerald-700">缓存命中</span>}
-        {tainted && <span className="text-xs text-amber-700">外源隔离</span>}
-        {blocked && <span className="text-xs font-medium text-red-700">策略拦截</span>}
-        {status === "error" && !blocked && <span className="text-xs font-medium text-red-700">调用失败</span>}
-        <span className={`ml-auto tabular-nums text-xs ${statusColor}`}>
+        <ChevronRight className="chevron-icon h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+        <Icon
+          className="h-4 w-4 shrink-0"
+          style={{ color: isErr ? "var(--status-danger)" : "var(--accent)" }}
+          aria-hidden="true"
+        />
+        <span className="font-mono text-[12.5px]">{toolName}</span>
+        <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+          {riskLevel}
+        </span>
+        {cached && (
+          <span
+            className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+            style={{ backgroundColor: "var(--status-ok-bg)", color: "var(--status-ok)" }}
+          >
+            缓存命中
+          </span>
+        )}
+        {tainted && (
+          <span
+            className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+            style={{ backgroundColor: "var(--status-warn-bg)", color: "var(--status-warn)" }}
+          >
+            外源隔离
+          </span>
+        )}
+        {blocked && (
+          <span className="text-xs font-medium" style={{ color: "var(--status-danger)" }}>
+            策略拦截
+          </span>
+        )}
+        {status === "error" && !blocked && (
+          <span className="text-xs font-medium" style={{ color: "var(--status-danger)" }}>
+            调用失败
+          </span>
+        )}
+        <span className="ml-auto tabular-nums text-xs" style={statusStyle}>
           {status === "running"
-            ? "执行中..."
-            : status === "error" || blocked
+            ? "执行中…"
+            : isErr
             ? blocked
               ? "已拦截"
               : "失败"
@@ -106,7 +138,7 @@ export function ToolCard({
         {cardType === "hotel_search" && renderHotelDetails(details!)}
         {cardType === "email_read" && renderEmailReadDetails(details!)}
         {!["weather", "stock", "fx", "web_search", "news", "hotel_search", "email_read"].includes(cardType) && (
-          <pre className="max-h-56 overflow-auto rounded bg-[#f8fafc] p-2.5 font-mono text-xs text-[var(--text-primary)] whitespace-pre-wrap">
+          <pre className="pa-scroll max-h-56 whitespace-pre-wrap rounded-lg bg-[var(--bg-canvas)] p-2.5 font-mono text-xs text-[var(--text-primary)]">
             {contentPreview ? cleanPreview(contentPreview) : JSON.stringify(details ?? {}, null, 2)}
           </pre>
         )}
@@ -132,16 +164,15 @@ function renderWeatherDetails(d: Record<string, unknown>) {
         {String(cur.wind_kmh ?? "-")} km/h
       </div>
       {forecast.length > 0 && (
-        <div className="grid grid-cols-1 gap-1 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
           {forecast.map((row, i) => (
             <div
               key={i}
-              className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 tabular-nums text-xs"
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-2 tabular-nums text-xs"
             >
               <div className="font-medium text-[var(--text-primary)]">{String(row.date ?? "")}</div>
               <div>
-                {String(row.condition ?? "")} · {String(row.temp_min_c ?? "-")}°C ~{" "}
-                {String(row.temp_max_c ?? "-")}°C
+                {String(row.condition ?? "")} · {String(row.temp_min_c ?? "-")}°C ~ {String(row.temp_max_c ?? "-")}°C
               </div>
               <div className="text-[var(--text-muted)]">降水概率 {String(row.precip_prob_pct ?? 0)}%</div>
             </div>
@@ -169,7 +200,7 @@ function renderStockDetails(d: Record<string, unknown>) {
         <span className="text-base font-semibold text-[var(--text-primary)]">
           {String(d.price ?? "-")} {String(d.currency ?? "")}
         </span>
-        <span className={up ? "text-emerald-700 font-medium" : "text-red-700 font-medium"}>
+        <span className="font-medium" style={{ color: up ? "var(--status-ok)" : "var(--status-danger)" }}>
           {up ? "+" : ""}
           {String(d.change ?? 0)} ({up ? "+" : ""}
           {String(d.change_pct ?? 0)}%)
@@ -191,8 +222,8 @@ function renderFxDetails(d: Record<string, unknown>) {
         {String(d.to_currency ?? "")}
       </div>
       <div className="text-xs text-[var(--text-muted)]">
-        参考汇率 1 {String(d.from_currency ?? "")} = {Number(d.rate ?? 0).toFixed(4)}{" "}
-        {String(d.to_currency ?? "")} · {String(d.updated_at ?? "")}
+        参考汇率 1 {String(d.from_currency ?? "")} = {Number(d.rate ?? 0).toFixed(4)} {String(d.to_currency ?? "")} ·{" "}
+        {String(d.updated_at ?? "")}
       </div>
     </div>
   );
@@ -243,16 +274,16 @@ function renderHotelDetails(d: Record<string, unknown>) {
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr className="bg-[var(--bg-canvas)] text-[var(--text-muted)]">
-                <th className="border border-[var(--border-hairline)] px-2 py-1 text-left">酒店</th>
-                <th className="border border-[var(--border-hairline)] px-2 py-1 text-left">参考价</th>
-                <th className="border border-[var(--border-hairline)] px-2 py-1 text-left">评分</th>
-                <th className="border border-[var(--border-hairline)] px-2 py-1 text-left">位置与亮点</th>
+                <th scope="col" className="border border-[var(--border-hairline)] px-2 py-1.5 text-left">酒店</th>
+                <th scope="col" className="border border-[var(--border-hairline)] px-2 py-1.5 text-left">参考价</th>
+                <th scope="col" className="border border-[var(--border-hairline)] px-2 py-1.5 text-left">评分</th>
+                <th scope="col" className="border border-[var(--border-hairline)] px-2 py-1.5 text-left">位置与亮点</th>
               </tr>
             </thead>
             <tbody>
               {hotels.map((h, i) => (
                 <tr key={i}>
-                  <td className="border border-[var(--border-hairline)] px-2 py-1 font-medium text-[var(--text-primary)]">
+                  <td className="border border-[var(--border-hairline)] px-2 py-1.5 font-medium text-[var(--text-primary)]">
                     {safeHref(h.url) ? (
                       <a href={safeHref(h.url)} target="_blank" rel="noreferrer noopener" className="text-[var(--accent)] hover:underline">
                         {String(h.name ?? "")}
@@ -261,13 +292,13 @@ function renderHotelDetails(d: Record<string, unknown>) {
                       String(h.name ?? "")
                     )}
                   </td>
-                  <td className="border border-[var(--border-hairline)] px-2 py-1 tabular-nums">
+                  <td className="border border-[var(--border-hairline)] px-2 py-1.5 tabular-nums">
                     {String(h.price_cny_est ?? "-")}
                   </td>
-                  <td className="border border-[var(--border-hairline)] px-2 py-1 tabular-nums">
+                  <td className="border border-[var(--border-hairline)] px-2 py-1.5 tabular-nums">
                     {String(h.rating ?? "-")}
                   </td>
-                  <td className="border border-[var(--border-hairline)] px-2 py-1 text-[var(--text-secondary)]">
+                  <td className="border border-[var(--border-hairline)] px-2 py-1.5 text-[var(--text-secondary)]">
                     {String(h.location ?? "")} {String(h.highlights ?? "")}
                   </td>
                 </tr>
@@ -289,14 +320,17 @@ function renderEmailReadDetails(d: Record<string, unknown>) {
     <div className="space-y-1.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold text-[var(--text-primary)]">{String(d.subject ?? "")}</span>
-        <span className={quarantined ? "font-medium text-amber-700" : "text-emerald-700"}>
+        <span
+          className="font-medium"
+          style={{ color: quarantined ? "var(--status-warn)" : "var(--status-ok)" }}
+        >
           {quarantined ? "陌生发件人 · 已启用 Q-LLM 零工具抽取" : "白名单发件人"}
         </span>
       </div>
       <div className="text-[var(--text-muted)]">
         发件人：{String(d.sender ?? "")} · 已剥离隐藏 HTML 节点：{removed} 个
       </div>
-      <div className="rounded bg-[var(--bg-canvas)] p-2 whitespace-pre-wrap text-[var(--text-secondary)]">
+      <div className="rounded-lg bg-[var(--bg-canvas)] p-2.5 whitespace-pre-wrap text-[var(--text-secondary)]">
         {String(d.body_preview ?? "")}
       </div>
     </div>

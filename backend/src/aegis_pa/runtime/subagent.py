@@ -89,13 +89,15 @@ def _worker_scope() -> dict[str, Any]:
     """Copy approved terms, never private context or links learned by the parent."""
     scope = public_scope.get()
     policy = {"terms": list(scope.terms) if scope else []}
-    if scope and scope.voice:
-        # A voice lookup must keep the same query and location checks across both queues.
+    if scope and (scope.voice or scope.strict_exfil_guard or scope.hotel_only):
+        # Keep strict query and location checks across both queues.
         policy.update(
-            voice=True,
+            voice=scope.voice,
             strict_exfil_guard=scope.strict_exfil_guard,
-            enforce_location=True,
+            enforce_location=scope.enforce_location,
             hotel_only=scope.hotel_only,
+            research_seed=scope.research_seed,
+            research_done=scope.research_done,
         )
     return policy
 
@@ -359,8 +361,13 @@ class SubAgentDispatcher:
                 True,
             )
         scope = public_scope.get()
-        if name in (SEARCH_TOOLS | {"hotel_search"}) and (not scope or not scope.permits(name, raw_args)):
+        if name in (SEARCH_TOOLS | {"hotel_search"}) and (not scope or not scope.prepare(name, raw_args)):
             return False, "公网查询内容未获本轮授权。", {"blocked": True}, True
+        seed = scope and scope.is_seed_search(name, raw_args)
+        if seed:
+            if scope.research_pending or scope.research_done:
+                return False, "原题正在查询或已有结果，请使用已有资料。", {"duplicate": True}, False
+            scope.research_pending = True
         try:
             res = await spec.handler(dict(raw_args))
             if name in SEARCH_TOOLS and res.ok:
@@ -368,6 +375,9 @@ class SubAgentDispatcher:
             return res.ok, res.content[:3500], res.details, False
         except Exception as exc:  # noqa: BLE001 - isolate extension failures and persist a terminal status
             return False, f"Tool '{name}' unavailable", {"error": type(exc).__name__}, False
+        finally:
+            if seed:
+                scope.research_pending = False
 
     async def run_research(self, task_id, data, clock: Deadline, job=None):
         # Updating a running row is only possible after Redis has transferred its lease.
@@ -390,7 +400,12 @@ class SubAgentDispatcher:
         status, text = "FAILED", "子任务未能完成。"
         artifacts = json.loads(rec.artifacts_json or "[]")
         progress = artifacts.pop() if artifacts and artifacts[-1].get("type") == "subagent_summary" else _progress()
+        scope = PublicScope(**data.pop("public_scope"))
+        scope.research_done |= bool(progress.get("research_done"))
         async def checkpoint():
+            if scope.research_done:
+                progress["research_done"] = True
+            scope.export_research_links(progress)
             if job and not await self.pool.broker.renew(job):
                 raise PermissionError("子任务租约已转交")
             async with self.db.session() as db:
@@ -414,7 +429,7 @@ class SubAgentDispatcher:
 
         beat = asyncio.create_task(heartbeat()) if rec.batch_id and not job else None
         progress["started_at"] = stamp.isoformat()
-        scope_token = public_scope.set(PublicScope(**data.pop("public_scope")))
+        scope_token = public_scope.set(scope)
         try:
             if not clock.remaining_ms:
                 raise TimeoutError
@@ -447,6 +462,7 @@ class SubAgentDispatcher:
                 await asyncio.gather(beat, return_exceptions=True)
         if job and not await self.pool.broker.renew(job):
             return {"status": "stale"}
+        scope.export_research_links(progress)
         artifacts.append(progress)
         final = await self._finish(
             task_id, status, text, artifacts, stamp=stamp, auto=data["auto_handoff"]

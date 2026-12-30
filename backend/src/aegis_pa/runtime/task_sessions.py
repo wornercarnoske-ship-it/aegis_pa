@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import Any
 
@@ -33,6 +34,8 @@ from aegis_pa.runtime.task_dialog import is_draft_constraint, review_interruptio
 from aegis_pa.tenancy import TenantContext, get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
+
+AssistantHandler = Callable[[str, str, list[dict], Deadline], Awaitable[dict[str, Any]]]
 
 
 def _extract_run_content(res: dict[str, Any]) -> str:
@@ -345,6 +348,7 @@ class ResidentSessionOrchestrator:
         force_spawn_task: bool = False,
         task_timeout_seconds: float | None = None,
         tenant: TenantContext | None = None,
+        assistant_handler: AssistantHandler | None = None,
     ) -> dict[str, Any]:
         """Unified closed-loop Main Session entry point (idempotency + interruption + preflight + task spawn + handoff)."""
         ctx = tenant or get_tenant_context()
@@ -406,6 +410,7 @@ class ResidentSessionOrchestrator:
                     force_spawn_task=force_spawn_task,
                     task_timeout_seconds=task_timeout_seconds,
                     tenant=ctx,
+                    assistant_handler=assistant_handler if main_sess["session_kind"] == "main" else None,
                 )
                 if message_id:
                     await self.turn_idempotency.complete(
@@ -451,6 +456,7 @@ class ResidentSessionOrchestrator:
         force_spawn_task: bool,
         task_timeout_seconds: float | None,
         tenant: TenantContext,
+        assistant_handler: AssistantHandler | None = None,
     ) -> dict[str, Any]:
         if not clock.remaining_ms:
             raise TimeoutError("main deadline")
@@ -474,6 +480,27 @@ class ResidentSessionOrchestrator:
                 "status": "completed", "main_session_id": main_sid, "message_id": message_id,
                 "content": receipt, "interruption_kind": "cancel_approval",
             }
+        # Resolve existing choices and pending approvals first. Keep explicit
+        # execution options, gated writes and capability handoffs on preflight.
+        if (
+            assistant_handler and parent_node_id is None
+            and allow_task_spawn and not force_spawn_task and task_timeout_seconds is None
+            and 0 < len(user_message.strip()) <= 2000
+        ):
+            domains = set(self.preflight._match_domains_in_text(user_message))
+            guarded = any(
+                d.key in domains and (d.tier in {"forbidden", "no_channel"} or d.risk_level in {"W1", "W2"})
+                for d in DEFAULT_CAPABILITY_DOMAINS
+            )
+            # Pinning a model matters only if the request needs generation.
+            # Local controls and clock/weather lookups must not queue behind it.
+            if model_override:
+                from aegis_pa.intent import local_decision
+
+                guarded |= local_decision(user_message, {"active_tasks": active_tasks}) is None
+            if not guarded and "dynamic_extensions" not in domains:
+                reply = await assistant_handler(user_message, main_sid, active_tasks, clock)
+                return {**reply, "main_session_id": main_sid, "message_id": message_id}
         interruption = self.classify_interruption(user_message, active_tasks)
         if active_tasks and not interruption.get("status_reply") and not force_spawn_task:
             boundaries = {

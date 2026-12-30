@@ -56,6 +56,12 @@ from evals.runner import run_harness_suite, run_live_suite
 
 NON_LIVE_PYTEST_FILES = [
     "tests/test_assistant_voice.py",
+    "tests/test_assistant_control_regressions.py",
+    "tests/test_workbench_assistant.py",
+    "tests/test_receipt_and_action_boundaries.py",
+    "tests/test_public_report_review.py",
+    "tests/test_unavailable_device_actions.py",
+    "tests/test_voice_search_privacy.py",
     *sorted(str(p.relative_to(BACKEND_DIR)) for p in (BACKEND_DIR / "tests").glob("test_unified_intent*.py")),
     *sorted(str(p.relative_to(BACKEND_DIR)) for p in (BACKEND_DIR / "tests/qa").glob("test_*.py")),
     "tests/test_harness_core.py",

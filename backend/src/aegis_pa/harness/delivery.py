@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import RunExecutionRecord, DeliveryOutboxRecord, SessionNodeRecord, SessionRecord, TurnIdempotencyRecord
 from aegis_pa.harness.handoff import LastMileHandoffBuilder
+from aegis_pa.harness.safety import rejected_answer
 from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.run_results import APPROVAL_FAILURES
 from aegis_pa.runtime.task_plan import terminal_steps
@@ -184,7 +185,7 @@ class DeliveryOutboxManager:
         return self.is_primary_online(session_id) or await self.redis_cp.primary_online(session_id)
 
     @staticmethod
-    async def is_voice_task(sess, task_id, ctx):
+    async def is_voice_task(sess, task_id, ctx, *, glasses_only=False):
         if not task_id:
             return False
         # A continuation or recovery may have replaced the active plan.
@@ -194,7 +195,12 @@ class DeliveryOutboxManager:
             RunExecutionRecord.user_id == ctx.user_id,
             RunExecutionRecord.plan_json.contains('"voice_origin"'),
         ))
-        return any(json.loads(plan).get("voice_origin") for plan in plans if plan)
+        # Web turns share the voice privacy policy, but their notifications
+        # must stay in the workbench, including after a worker restart.
+        return any(
+            data.get("voice_origin") and not (glasses_only and data.get("web_delivery"))
+            for data in (json.loads(plan) for plan in plans if plan)
+        )
 
     async def finish_task(
         self,
@@ -211,7 +217,19 @@ class DeliveryOutboxManager:
         status = result["status"]
         pending = result.get("pending_approvals") or []
         content = str((result.get("assistant_node") or {}).get("content") or "").strip()
-        if status == "completed" and content:
+        unverified = status == "evidence_unverified" or (
+            status == "completed" and rejected_answer(result.get("assistant_node"), result.get("evidence"))
+        )
+        if unverified:
+            state = "FAILED"
+            summary = "未能核实完整结论，任务未完成。请在任务记录中核对已取得的资料。"
+            if (result.get("evidence") or {}).get("degraded"):
+                summary = "核验服务暂不可用，任务未完成。请稍后重试。"
+            if status == "evidence_unverified" and (result.get("evidence") or {}).get("fallback") in (
+                "structured_receipts", "confirmed_actions",
+            ):
+                summary = content[:420] or summary
+        elif status == "completed" and content:
             state, summary = "SUCCEEDED", content[:420]
         elif status == "awaiting_approval" and pending:
             state, summary = "WAITING_APPROVAL", f"有 {len(pending)} 项操作需要你确认。"
@@ -233,7 +251,7 @@ class DeliveryOutboxManager:
                 "grounding_failed": "未取得可核实的工具结果，任务未完成。",
             }.get(status, f"任务未完成（{status}）。")
         handoff = None
-        if plan:
+        if plan and not unverified:
             handoff = LastMileHandoffBuilder.build(
                 plan=plan, user_message=task["task_goal"], completed_summary=summary,
             )
@@ -309,7 +327,9 @@ class DeliveryOutboxManager:
                 status="DELIVERED_PRIMARY" if online else "FALLBACK_SECONDARY",
                 delivered_channel="primary" if online else "secondary", attempts=1,
             )
-            if (plan and plan.voice_origin) or await self.is_voice_task(sess, task_id, ctx):
+            if (plan and plan.voice_origin and not plan.web_delivery) or await self.is_voice_task(
+                sess, task_id, ctx, glasses_only=True
+            ):
                 rec.primary_channel, rec.status, rec.attempts = "glasses", "PENDING", 0
                 rec.delivered_channel = ""
             sess.add(rec)
@@ -364,7 +384,7 @@ class DeliveryOutboxManager:
             existing = await sess.get(DeliveryOutboxRecord, did)
             if existing is not None:
                 return self._to_dict(existing)
-            if await self.is_voice_task(sess, source_session_id, ctx):
+            if await self.is_voice_task(sess, source_session_id, ctx, glasses_only=True):
                 rec.primary_channel, rec.status, rec.attempts = "glasses", "PENDING", 0
                 rec.delivered_channel = ""
             sess.add(rec)

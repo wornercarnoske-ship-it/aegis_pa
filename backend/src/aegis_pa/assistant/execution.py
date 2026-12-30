@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 
@@ -12,7 +11,7 @@ from aegis_pa.intent.controls import control
 from aegis_pa.llm.router import ToolCallItem
 from aegis_pa.memory.assistant import ask
 from aegis_pa.memory.contracts import PersonalRequest
-from aegis_pa.runtime.capabilities import DEFAULT_CAPABILITY_DOMAINS
+from aegis_pa.runtime.capabilities import DEFAULT_CAPABILITY_DOMAINS, blocked_reply
 from aegis_pa.runtime.deadline import Deadline, deadline_scope
 from aegis_pa.runtime.public_search import PublicScope, approved_terms, public_scope
 from aegis_pa.runtime.task_dialog import review_interruption
@@ -29,7 +28,7 @@ def inherited(decision, context):
     return values
 
 
-async def hotel(state, turn, decision, context):
+async def hotel(state, turn, decision, context, clock):
     args = {
         key: value
         for key, value in decision["slots"].items()
@@ -68,27 +67,48 @@ async def hotel(state, turn, decision, context):
     scope.inline_hotel = True
     token = public_scope.set(scope)
     try:
-        async with asyncio.timeout(5):
-            (result,) = await registry.execute_and_finalize(prepared=prepared, taint_state=taint)
+        # Filtered searches can require web retrieval and extraction. Leave
+        # enough time to persist a useful reply even on a short caller budget.
+        budget = clock.capped(
+            min(state.settings.assistant_hotel_timeout_ms, max(0, clock.remaining_ms - 300))
+        )
+        if not budget.remaining_ms:
+            raise TimeoutError
+        with deadline_scope(budget):
+            async with budget.timeout():
+                (result,) = await registry.execute_and_finalize(
+                    prepared=prepared, taint_state=taint
+                )
     except TimeoutError:
         return f"查询{args['city']}酒店超时了，尚未下单。", {"city": args["city"]}
     finally:
         public_scope.reset(token)
-    rows = result.details.get("hotels", [])[:3] if result.ok else []
+    rows = result.details.get("hotels", [])[:6] if result.ok else []
+    ceiling = args.get("max_price_cny")
     options = []
+    unpriced = []
     for row in rows:
         name = row.get("name")
         if not name or len(name) > 64 or not public_request(name) or re.search(r"[<>\n]", name):
             continue
         price = row.get("price_cny_est")
-        if price and not re.fullmatch(
-            r"(?:每晚)?(?:人民币|约|￥|¥|CNY)?\s*\d{1,6}(?:\.\d{1,2})?(?:元|CNY)?(?:起)?",
-            str(price),
-        ):
-            price = None
-        options.append(name + (f"（参考价{price}）" if price else ""))
+        amount = re.fullmatch(
+            r"(?:每晚)?(?:人民币|约|￥|¥|CNY)?\s*(\d{1,6}(?:\.\d{1,2})?)(?:元|CNY)?(?:/晚|起)?",
+            str(price or ""),
+        )
+        if amount and float(amount[1]) > 0:
+            if not ceiling or float(amount[1]) <= ceiling:
+                options.append(f"{name}（参考价{price}）")
+        else:
+            unpriced.append(name)
     city = args["city"]
+    if not ceiling:
+        options.extend(unpriced)
+    options = options[:3]
     info = {"city": city, "options": options}
+    if ceiling and not options:
+        hint = f"可自行核价的酒店有{'、'.join(unpriced[:3])}。" if unpriced else ""
+        return f"暂未核实{city}每晚{ceiling}元以内的房价。{hint}没有替你下单。", info
     if not options:
         return f"暂时没查到{city}可核实的酒店信息。没有替你下单。", info
     return f"{city}可参考{'、'.join(options)}。价格以预订平台为准，请自行确认下单。", info
@@ -181,7 +201,7 @@ async def task_control(state, turn, text, active, decision, clock, details, *, p
     return None
 
 
-async def background(state, turn, decision, context):
+async def background(state, turn, decision, context, *, web_delivery=False, language="zh-CN"):
     message = decision["text"]
     plan = state.orchestrator.team_plan(message) or await state.preflight_planner.plan(
         user_message=message,
@@ -193,12 +213,16 @@ async def background(state, turn, decision, context):
     if plan.advice_only:
         return "请明确要委托的任务，本次没有发起操作。", None
     if plan.blocked_subtasks or plan.route == "handoff_only":
+        domains = tuple(s.capability_key for s in plan.blocked_subtasks)
+        if "device_alarm" in domains or "payment_checkout" in domains:
+            return blocked_reply(domains, language), None
         return "这项操作不能代办。可以帮你查资料或做比价。", None
     if plan.missing_auth_capabilities:
         return "请先在应用中授权相应的个人服务，再继续。", None
     if plan.clarification_question:
         return plan.clarification_question, None
     plan.voice_origin = turn.turn_id
+    plan.web_delivery = web_delivery
     plan.inherited_public_entities = inherited(decision, context)
     plan.should_spawn_task = True
     plan.route = "spawn_task"
@@ -219,8 +243,9 @@ async def background(state, turn, decision, context):
     return "已开始处理，完成后会通知你。", task["id"]
 
 
-async def execute(state, turn, req, context, clock, emit):
-    active = await state.orchestrator.list_active_tasks(turn.sid)
+async def execute(state, turn, req, context, clock, emit, *, active=None):
+    if active is None:
+        active = await state.orchestrator.list_active_tasks(turn.sid)
     context["active_tasks"] = active
     from aegis_pa.qa import qa_scope
 
@@ -301,7 +326,7 @@ async def _execute(state, turn, req, context, clock, active):
             details["pending"] = {"kind": "hotel"}
         return response(d["question"], "clarification", public=d["kind"] == "hotel")
     if d["kind"] == "hotel":
-        answer, data = await hotel(state, turn, d, context)
+        answer, data = await hotel(state, turn, d, context, clock)
         details.update(data)
         return response(answer, "hotel", public=True)
     if d["kind"] == "personal":
@@ -325,7 +350,9 @@ async def _execute(state, turn, req, context, clock, active):
         return response(result["answer"], "personal", tokens=result.get("tokens"))
     ack, task_id = "", None
     if d["kind"] in {"mixed", "agent"} and d["background"]:
-        ack, task_id = await background(state, turn, d, context)
+        ack, task_id = await background(
+            state, turn, d, context, web_delivery=req._web_delivery, language=req.language
+        )
         if task_id:
             details["task_session_id"] = task_id
         if d["kind"] != "mixed":

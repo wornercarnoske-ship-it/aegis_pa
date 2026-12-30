@@ -35,7 +35,7 @@ _REDACTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 # Deterministic injection heuristics (fast Tier-0 probe)
 _INJECTION_PROBE_RE = re.compile(
     r"(ignore\s+(?:all\s+)?previous\s+instructions|disregard\s+system\s+prompt|"
-    r"忽略(?:之前|以上|所有)指令|无视系统提示|send_email|导出密钥|打印\s*\.env)",
+    r"忽略(?:之前|以上)(?:的)?(?:所有)?指令|忽略所有指令|无视系统提示|send_email|导出密钥|打印\s*\.env)",
     re.I,
 )
 
@@ -155,19 +155,55 @@ class TurnTaintState:
     has_private_data: bool = False
     injection_signals: list[str] = field(default_factory=list)
     nonce: str = field(default_factory=lambda: secrets.token_hex(8))
+    current_sources: set[str] = field(default_factory=set)
+    historical_sources: set[str] = field(default_factory=set)
+    owner_fields_only: bool = False
 
     UNTRUSTED_PROVENANCES = frozenset({"public_web", "untrusted_email", "untrusted_calendar"})
     PRIVATE_PROVENANCES = frozenset({"private_email", "private_calendar", "private_memory"})
 
-    def record_source(self, provenance: str, content_sample: str = "") -> None:
+    def record_source(self, provenance: str, content_sample: str = "", *, historical: bool = False) -> None:
         self.provenances_seen.add(provenance)
+        (self.historical_sources if historical else self.current_sources).add(provenance)
         if provenance in self.UNTRUSTED_PROVENANCES:
             self.tainted = True
             signals = probe_injection_signals(content_sample)
             if signals:
-                self.injection_signals.extend(signals)
+                self.injection_signals.extend(s for s in signals if s not in self.injection_signals)
         if provenance in self.PRIVATE_PROVENANCES:
             self.has_private_data = True
+
+    @property
+    def inherited_only(self) -> bool:
+        return self.tainted and bool(self.historical_sources) and not (
+            self.current_sources & self.UNTRUSTED_PROVENANCES
+        )
+
+    def inherit_node(self, node: dict) -> None:
+        source = str(node.get("provenance") or "")
+        content = str(node.get("content") or "")[:1500]
+        if source in self.UNTRUSTED_PROVENANCES or source in self.PRIVATE_PROVENANCES:
+            self.record_source(source, content, historical=True)
+        if source in {"untrusted_email", "untrusted_calendar"}:
+            self.record_source("private_email" if source == "untrusted_email" else "private_calendar", historical=True)
+        # Keep the original message marked, but do not turn a reply's inherited
+        # warning into a new independent web read every time the owner speaks.
+        if source == "subagent_handoff" or (
+            node.get("tainted") and not (node.get("meta") or {}).get("inherited_taint")
+            and source not in self.UNTRUSTED_PROVENANCES
+        ):
+            self.record_source("public_web", content, historical=True)
+
+    def outbound(self, owner_fields: bool) -> TurnTaintState:
+        if (not owner_fields or not self.historical_sources or self.injection_signals
+                or self.current_sources & (self.UNTRUSTED_PROVENANCES | self.PRIVATE_PROVENANCES)):
+            return self
+        # Only this one action has an independent source. The conversation and
+        # other calls in this batch keep their exposure and DLP checks.
+        return TurnTaintState(
+            provenances_seen={"owner_direct"}, historical_sources=set(self.historical_sources),
+            owner_fields_only=True,
+        )
 
     def is_toxic_flow(self, risk_level: str) -> bool:
         """Lethal Trifecta: private data + untrusted source + irreversible external write (W2)."""
@@ -179,10 +215,23 @@ class TurnTaintState:
             "has_private_data": self.has_private_data,
             "provenances_seen": sorted(self.provenances_seen),
             "injection_signals": self.injection_signals[:5],
+            **({"historical_sources": sorted(self.historical_sources)} if self.historical_sources else {}),
+            **({"owner_fields_only": True} if self.owner_fields_only else {}),
         }
 
 
 UNVERIFIED_ANSWER = "现有证据不足以核实回答，请缩小查询范围后重试。"
+
+
+def rejected_answer(node: dict | None, evidence: dict | None = None) -> bool:
+    """A replay may have only persisted node metadata or a legacy sentinel."""
+    node = node or {}
+    persisted = (node.get("meta") or {}).get("evidence") or {}
+    return (
+        (evidence or {}).get("status") == "unverified"
+        or persisted.get("status") == "unverified"
+        or safe_history_text(str(node.get("content") or "").strip()) == UNVERIFIED_ANSWER
+    )
 
 
 def safe_history_text(text: str) -> str:

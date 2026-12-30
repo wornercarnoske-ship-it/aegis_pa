@@ -168,6 +168,7 @@ _SEARCH_MODIFIERS = frozenset({
 # Bidirectional public domain synonyms; a group activates ONLY when one of its words is already in approved terms.
 _SYNONYM_GROUPS: tuple[frozenset[str], ...] = (
     frozenset({"ai", "人工智能", "artificial", "intelligence", "大模型", "llm", "aigc", "生成式ai"}),
+    frozenset({"眼镜", "智能眼镜", "glasses", "eyewear", "smartglasses"}),
     frozenset({"gpt", "gpt-4", "gpt-4o", "openai", "chatgpt"}),
     frozenset({"k8s", "kubernetes", "kubectl"}),
     frozenset({"科技", "技术", "tech", "technology"}),
@@ -179,6 +180,13 @@ _SYNONYM_GROUPS: tuple[frozenset[str], ...] = (
     frozenset({"财经", "金融", "经济", "finance", "financial", "economy"}),
     frozenset({"价格", "定价", "收费", "费用", "price", "prices", "pricing", "cost"}),
 )
+
+_RESEARCH_MODIFIERS = frozenset({
+    "热门", "主流", "产品", "型号", "功能", "规格", "品牌", "排名", "排行", "横评", "测评",
+    "续航", "重量", "优缺点", "性能", "口碑", "销量", "参数", "区别", "体验",
+    "popular", "best", "vs", "reviews", "features", "specs", "battery", "life", "weight",
+    "models", "products", "brands", "smart", "ranking", "performance", "ratings", "sales",
+})
 
 _HOTEL_REQ_MODIFIERS = frozenset({
     "入住", "退房", "一晚", "两晚", "晚", "近地铁", "地铁", "地铁口", "交通方便", "交通便利", "交通",
@@ -261,7 +269,8 @@ def _query_grounded_in_terms(
         return True
     terms_norm = " ".join(terms_list)
     tokens = _TOKEN_RE.findall(subject)
-    if not tokens:
+    # Unsupported scripts must not become an unchecked suffix of an otherwise valid query.
+    if not tokens or any(ch.isalnum() for ch in _TOKEN_RE.sub("", subject)):
         return False
     synonyms = _active_synonyms(terms_norm)
     modifiers = _SEARCH_MODIFIERS | extra_modifiers
@@ -385,6 +394,38 @@ class PublicScope:
     enforce_location: bool = False
     inline_hotel: bool = False
     voice: bool = False
+    research_seed: str = ""
+    research_done: bool = False
+    research_pending: bool = False
+
+    def bind_research(self, owner_text: str, domains: list[str] | None) -> None:
+        """Only an independently public, single-topic owner request can seed a lookup."""
+        self.research_seed = ""
+        selected = set(domains or ())
+        if not self.terms or self.hotel_only:
+            return
+        from aegis_pa.intent.privacy import is_public_question
+
+        text = owner_text.strip().rstrip("。！？，；").rstrip()
+        if not is_public_question(text):
+            # Preserve explicit lodging filters on a travel task, never reuse them for
+            # a general search. A planner can also omit domains on an unclassified turn.
+            if "web_research" not in selected and self.has_hotel_goal and not self.voice:
+                self.hotel_only = True
+            else:
+                self.terms = approved_terms(owner_text, voice=True)
+                self.strict_exfil_guard = True
+            return
+        if "web_research" not in selected or selected - {"web_research", "public_kb"}:
+            return
+        if (
+            len(text) > 256 or self.terms != [text]
+            or _URL_IN_TEXT_RE.search(text) or _BACKREF_RE.search(text)
+            or len(_split_outside_quotes(text, _MIXED_CLAUSE_SEP_RE)) != 1
+        ):
+            return
+        self.research_seed = text
+        self.strict_exfil_guard = True
 
     def inherit_locations(self, locations: list[str]) -> None:
         """Only the caller can bind an owner-sourced snapshot, never a tool response."""
@@ -475,6 +516,9 @@ class PublicScope:
     def record_private_context(self, text: str) -> None:
         if not text:
             return
+        # After an account read, do not repair a model proposal using other context.
+        self.research_seed = ""
+        self.strict_exfil_guard = True
         allowed_norm = " ".join(t.casefold() for t in self.terms)
         self.forbidden_tokens.update(_extract_private_tokens(text, allowed_norm=allowed_norm))
 
@@ -483,6 +527,38 @@ class PublicScope:
             return False
         low = value.casefold()
         return any(tok in low for tok in self.forbidden_tokens)
+
+    def is_seed_search(self, name: str, args: dict) -> bool:
+        return bool(
+            self.research_seed and name in SEARCH_TOOLS and name != "web_fetch_page"
+            and args.get("query") == self.research_seed
+        )
+
+    def prepare(self, name: str, args: dict) -> bool:
+        """Validate or replace a search proposal before deduplication and execution."""
+        if not self.research_seed or name not in SEARCH_TOOLS or name == "web_fetch_page":
+            return self.permits(name, args)
+        from aegis_pa.intent.privacy import is_public_question
+
+        query = args.get("query")
+        if (
+            not isinstance(query, str) or len(query) > 256 or not is_public_question(query)
+            or self._leaks_private(query) or _URL_IN_TEXT_RE.search(query)
+        ):
+            return False
+        if self.permits(name, args):
+            # Only validated time filters can reach a provider, including from subagents.
+            return "time_range" not in args or args["time_range"] in ("day", "week", "month", "year")
+        # Never forward guessed names, arbitrary modifiers, or extra tool arguments.
+        # The search provider can discover brands from the user's approved topic.
+        if not _has_topic_anchor(query, self.terms):
+            return False
+        safe = {"query": self.research_seed}
+        if not self.permits(name, safe):
+            return False
+        args.clear()
+        args.update(safe)
+        return True
 
     def permits(self, name: str, args: dict) -> bool:
         if name == "hotel_search":
@@ -586,16 +662,46 @@ class PublicScope:
             if any(u not in self.links and u not in explicit_urls for u in embedded_urls):
                 return False
         if self.strict_exfil_guard:
-            return _query_grounded_in_terms(query, self.terms)
+            return _query_grounded_in_terms(
+                query, self.terms, _RESEARCH_MODIFIERS if self.research_seed else frozenset()
+            )
         return _has_topic_anchor(query, self.terms)
 
     def remember(self, details: dict) -> None:
+        if self.research_seed and details.get("query") == self.research_seed:
+            self.research_done = True
         for list_key in ("results", "hotels", "sources"):
             for item in details.get(list_key) or []:
                 if isinstance(item, dict) and isinstance(item.get("url"), str):
                     self.links.add(item["url"])
                 elif isinstance(item, str) and item.startswith(("http://", "https://")):
                     self.links.add(item)
+
+    @staticmethod
+    def _shareable_link(link: str) -> bool:
+        return (
+            isinstance(link, str) and link.startswith("https://") and len(link) <= 512
+            and bool(_URL_IN_TEXT_RE.fullmatch(link)) and not any(c in link for c in "?#@\\")
+            and not scrub_pii_for_memory(link)[1] and public_text(link)
+        )
+
+    def export_research_links(self, progress: dict) -> None:
+        # Only links from structured search hits may cross from child to
+        # parent. The subagent's free text and "sources" list are untrusted.
+        if self.research_seed and self.links:
+            progress["research_topic"] = self.research_seed
+            progress["search_links"] = sorted(filter(self._shareable_link, self.links))[:20]
+
+    def remember_research_links(self, details: dict) -> None:
+        if not self.research_seed or details.get("card_type") != "subagent_batch":
+            return
+        for task in details.get("tasks", []):
+            records = task.get("artifacts") or []
+            if not records or task.get("status") not in {"SUCCEEDED", "PARTIAL", "COMPLETED"}:
+                continue
+            record = records[-1]
+            if record.get("type") == "subagent_summary" and record.get("research_topic") == self.research_seed:
+                self.links.update(filter(self._shareable_link, record.get("search_links", [])))
 
 
 public_scope: ContextVar[PublicScope | None] = ContextVar("public_scope", default=None)

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Activity, Cpu, Database, History, Layers, RotateCcw, Shield, Wrench } from "lucide-react";
+import { Activity, Cpu, Database, History, Layers, RotateCcw, Shield, Wrench, X } from "lucide-react";
 import type {
   ApprovalAction,
   EvidenceState,
@@ -20,6 +20,7 @@ interface HarnessInspectorProps {
   health: HealthData | null;
   activeModel: string;
   onUndoAction: (actionId: string) => Promise<void>;
+  onClose?: () => void;
 }
 
 export function HarnessInspector({
@@ -32,6 +33,7 @@ export function HarnessInspector({
   health,
   activeModel,
   onUndoAction,
+  onClose,
 }: HarnessInspectorProps) {
   const totals = snapshot?.totals ?? {
     prompt_tokens: 0,
@@ -46,20 +48,35 @@ export function HarnessInspector({
   const utilPct = projection ? Math.min(100, Math.round(projection.utilization_ratio * 100)) : 0;
 
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-      <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3">
-        <h2 className="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--text-primary)]">
-          <Activity className="h-4 w-4 text-[var(--accent)]" />
-          Harness 实时透视
-        </h2>
-        <span className="font-mono text-xs text-[var(--text-muted)]">{activeModel}</span>
+    <aside
+      aria-label="运行时透视面板"
+      className="flex h-full w-80 shrink-0 flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+    >
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-4">
+        <div className="min-w-0">
+          <h2 className="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--text-primary)]">
+            <Activity className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+            运行透视
+          </h2>
+          <div className="truncate font-mono text-[11px] text-[var(--text-muted)]">{activeModel}</div>
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="收起透视面板"
+            className="pa-icon-btn rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto p-4 text-[13px]">
+      <div className="pa-scroll flex-1 space-y-4 p-4 text-[13px]">
         {/* Prefix Cache & 5-Segment Projection */}
         <section className="space-y-2 border-b border-[var(--border-hairline)] pb-3.5">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-            <Layers className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <Layers className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
             前缀缓存与上下文投影
           </h3>
           <dl className="grid grid-cols-2 gap-y-1.5 text-xs tabular-nums">
@@ -69,13 +86,15 @@ export function HarnessInspector({
             </dd>
             <dt className="text-[var(--text-muted)]">本轮稳定态</dt>
             <dd
-              className={`text-right font-medium ${
-                projection?.prefix_cache_status === "hit"
-                  ? "text-emerald-700"
-                  : projection?.prefix_cache_status === "miss"
-                  ? "text-amber-700"
-                  : "text-[var(--text-secondary)]"
-              }`}
+              className="text-right font-medium"
+              style={{
+                color:
+                  projection?.prefix_cache_status === "hit"
+                    ? "var(--status-ok)"
+                    : projection?.prefix_cache_status === "miss"
+                    ? "var(--status-warn)"
+                    : "var(--text-secondary)",
+              }}
             >
               {projection?.prefix_cache_status === "hit"
                 ? "稳定命中"
@@ -103,10 +122,11 @@ export function HarnessInspector({
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
               <div
-                className={`h-full rounded-full transition-[width] duration-200 ${
-                  utilPct > 75 ? "bg-amber-600" : "bg-[var(--accent)]"
-                }`}
-                style={{ width: `${utilPct}%` }}
+                className="h-full rounded-full transition-[width] duration-200"
+                style={{
+                  width: `${utilPct}%`,
+                  backgroundColor: utilPct > 75 ? "var(--status-warn)" : "var(--accent)",
+                }}
               />
             </div>
           </div>
@@ -115,27 +135,28 @@ export function HarnessInspector({
         {/* Taint & 0.6B Evidence Judge */}
         <section className="space-y-2 border-b border-[var(--border-hairline)] pb-3.5">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-            <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <Shield className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
             安全污点与 0.6B 证据门控
           </h3>
           <dl className="grid grid-cols-2 gap-y-1.5 text-xs">
             <dt className="text-[var(--text-muted)]">轮内污点状态</dt>
             <dd
-              className={`text-right font-medium ${
-                taint?.tainted ? "text-amber-700" : "text-emerald-700"
-              }`}
+              className="text-right font-medium"
+              style={{ color: taint?.tainted ? "var(--status-warn)" : "var(--status-ok)" }}
             >
               {taint?.tainted ? "已接触不可信外源" : "纯净受控"}
             </dd>
             <dt className="text-[var(--text-muted)]">Evidence Judge</dt>
             <dd
-              className={`text-right font-medium ${
-                evidence?.status === "supported"
-                  ? "text-emerald-700"
-                  : evidence?.status === "unverified"
-                  ? "text-red-700"
-                  : "text-[var(--text-secondary)]"
-              }`}
+              className="text-right font-medium"
+              style={{
+                color:
+                  evidence?.status === "supported"
+                    ? "var(--status-ok)"
+                    : evidence?.status === "unverified"
+                    ? "var(--status-danger)"
+                    : "var(--text-secondary)",
+              }}
             >
               {evidence?.status === "supported"
                 ? `证据充分 (${evidence.latency_ms?.toFixed(0) ?? 0}ms)`
@@ -156,7 +177,8 @@ export function HarnessInspector({
               {guards.slice(0, 4).map((g) => (
                 <li
                   key={g.id}
-                  className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-900"
+                  className="rounded-lg border border-[var(--border-hairline)] px-2.5 py-1.5 text-[11px]"
+                  style={{ backgroundColor: "var(--status-warn-bg)", color: "var(--status-warn)" }}
                 >
                   {g.message}
                 </li>
@@ -168,7 +190,7 @@ export function HarnessInspector({
         {/* Token & Cost Ledger */}
         <section className="space-y-2 border-b border-[var(--border-hairline)] pb-3.5">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-            <Cpu className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <Cpu className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
             会话用量与成本账本
           </h3>
           <dl className="grid grid-cols-2 gap-y-1.5 text-xs tabular-nums">
@@ -177,7 +199,9 @@ export function HarnessInspector({
               {totals.prompt_tokens.toLocaleString()} / {totals.completion_tokens.toLocaleString()}
             </dd>
             <dt className="text-[var(--text-muted)]">服务端缓存 Token</dt>
-            <dd className="text-right text-emerald-700">{totals.cached_tokens.toLocaleString()}</dd>
+            <dd className="text-right font-medium" style={{ color: "var(--status-ok)" }}>
+              {totals.cached_tokens.toLocaleString()}
+            </dd>
             <dt className="text-[var(--text-muted)]">估算费用（影子账）</dt>
             <dd className="text-right text-[var(--text-primary)]">${totals.cost_usd.toFixed(5)}</dd>
             <dt className="text-[var(--text-muted)]">累计模型调用</dt>
@@ -185,13 +209,13 @@ export function HarnessInspector({
           </dl>
 
           {snapshot && snapshot.usage_entries.length > 0 && (
-            <div className="mt-2 max-h-36 overflow-auto rounded border border-[var(--border-hairline)]">
+            <div className="pa-scroll mt-2 max-h-36 overflow-auto rounded-lg border border-[var(--border-hairline)]">
               <table className="w-full border-collapse text-[11px] tabular-nums">
                 <thead>
                   <tr className="bg-[var(--bg-canvas)] text-[var(--text-muted)]">
-                    <th className="px-2 py-1 text-left font-medium">层级</th>
-                    <th className="px-2 py-1 text-right font-medium">Tokens</th>
-                    <th className="px-2 py-1 text-right font-medium">耗时</th>
+                    <th scope="col" className="px-2 py-1 text-left font-medium">层级</th>
+                    <th scope="col" className="px-2 py-1 text-right font-medium">Tokens</th>
+                    <th scope="col" className="px-2 py-1 text-right font-medium">耗时</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -215,7 +239,7 @@ export function HarnessInspector({
         {/* Action history & one-click undo (W1/W2) */}
         <section className="space-y-2 border-b border-[var(--border-hairline)] pb-3.5">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-            <History className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <History className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
             写操作历史与撤销 ({actions.length})
           </h3>
           {actions.length === 0 ? (
@@ -225,7 +249,7 @@ export function HarnessInspector({
               {actions.slice(0, 8).map((act) => (
                 <li
                   key={act.action_id}
-                  className="flex items-center justify-between gap-2 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-2"
                 >
                   <div className="min-w-0">
                     <div className="truncate font-mono text-[var(--text-primary)]">
@@ -251,9 +275,9 @@ export function HarnessInspector({
                           setUndoBusyId(null);
                         }
                       }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border-strong)] bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                     >
-                      <RotateCcw className="h-3 w-3" />
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
                       {undoBusyId === act.action_id ? "撤销中" : "撤销"}
                     </button>
                   )}
@@ -261,23 +285,29 @@ export function HarnessInspector({
               ))}
             </ul>
           )}
-          {undoError && <p role="alert" className="text-[11px] text-red-700">{undoError}</p>}
+          {undoError && (
+            <p role="alert" className="text-[11px]" style={{ color: "var(--status-danger)" }}>
+              {undoError}
+            </p>
+          )}
         </section>
 
         {/* Registered Read-only Connectors */}
         <section className="space-y-2">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-            <Wrench className="h-3.5 w-3.5 text-[var(--accent)]" />
-            已挂载 L0 连接器 ({snapshot?.tools.length ?? health?.tools.length ?? 0})
+            <Wrench className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+            已挂载工具 ({snapshot?.tools.length ?? health?.tools.length ?? 0})
           </h3>
           <ul className="space-y-1 text-xs">
             {(snapshot?.tools ?? health?.tools ?? []).map((t) => (
               <li
                 key={t.name}
-                className="flex items-center justify-between rounded bg-[var(--bg-canvas)] px-2 py-1"
+                className="flex items-center justify-between gap-2 rounded-md bg-[var(--bg-canvas)] px-2.5 py-1.5"
               >
-                <span className="font-mono text-[var(--text-primary)]">{t.name}</span>
-                <span className="text-[11px] text-[var(--text-muted)]">
+                <span className="min-w-0 truncate font-mono text-[11.5px] text-[var(--text-primary)]" title={t.name}>
+                  {t.name}
+                </span>
+                <span className="shrink-0 whitespace-nowrap rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
                   {t.risk_level} · {t.exposure === "on_demand" ? "按需" : t.provenance}
                 </span>
               </li>
@@ -285,13 +315,17 @@ export function HarnessInspector({
           </ul>
 
           {health?.model_probes && (
-            <div className="pt-2 text-[11px] text-[var(--text-muted)] space-y-1">
+            <div className="space-y-1 pt-2 text-[11px] text-[var(--text-muted)]">
               <div className="flex items-center gap-1 font-medium text-[var(--text-secondary)]">
-                <Database className="h-3 w-3" /> 模型网关实测
+                <Database className="h-3 w-3" aria-hidden="true" /> 模型网关实测
               </div>
               <div className="flex justify-between tabular-nums">
                 <span>主力模型</span>
-                <span className={health.model_probes.main?.ok ? "text-emerald-700" : "text-red-700"}>
+                <span
+                  style={{
+                    color: health.model_probes.main?.ok ? "var(--status-ok)" : "var(--status-danger)",
+                  }}
+                >
                   {health.model_probes.main?.ok
                     ? `在线 (${health.model_probes.main.latency_ms}ms)`
                     : "离线"}
@@ -299,7 +333,11 @@ export function HarnessInspector({
               </div>
               <div className="flex justify-between tabular-nums">
                 <span>0.6B 决策模型</span>
-                <span className={health.model_probes.decision?.ok ? "text-emerald-700" : "text-amber-700"}>
+                <span
+                  style={{
+                    color: health.model_probes.decision?.ok ? "var(--status-ok)" : "var(--status-warn)",
+                  }}
+                >
                   {health.model_probes.decision?.ok
                     ? `在线 (${health.model_probes.decision.latency_ms}ms)`
                     : "已降级"}

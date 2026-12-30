@@ -130,6 +130,7 @@ class PreparedCall:
     needs_approval: bool = False
     toxic_flow: bool = False
     risk_level: RiskLevel = "R0"
+    owner_fields: bool = False
 
 
 @dataclass
