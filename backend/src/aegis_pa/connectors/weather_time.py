@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -10,7 +10,7 @@ from aegis_pa.runtime.deadline import DeadlineClient
 from lunardate import LunarDate
 
 from aegis_pa.infra.redis_client import RedisControlPlane
-from aegis_pa.runtime.relative_dates import resolve_relative_zh_date as _resolve_relative_zh_date
+from aegis_pa.runtime.relative_dates import local_wall, resolve_relative_zh_date as _resolve_relative_zh_date
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
 
 logger = logging.getLogger(__name__)
@@ -162,12 +162,10 @@ def register_weather_time_tools(registry: ToolRegistry, redis_cp: RedisControlPl
                         raise ValueError
                 except ValueError:
                     return ToolOutcome("请用 HH:MM 或 HH:MM:SS 指定当地时间。", ok=False)
-                source = datetime.combine(resolved_date, local, tzinfo=tz)
-                # UTC round trips distinguish skipped hours from repeated hours at DST changes.
-                if source.astimezone(UTC).astimezone(tz) != source:
-                    return ToolOutcome("时钟跳变导致该当地时间不存在，请换一个时间。", ok=False)
-                if source.replace(fold=0).utcoffset() != source.replace(fold=1).utcoffset():
-                    return ToolOutcome("该当地时间重复出现，请确认是切换前还是切换后。", ok=False)
+                try:
+                    source = local_wall(datetime.combine(resolved_date, local), tz)
+                except ValueError as exc:
+                    return ToolOutcome(str(exc), ok=False)
             converted = source.astimezone(t_tz)
             lines.append(f"换算起点 ({tz_name}): {source:%Y-%m-%d %H:%M:%S}")
             lines.append(

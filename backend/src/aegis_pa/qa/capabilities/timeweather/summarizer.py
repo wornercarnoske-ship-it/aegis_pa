@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from aegis_pa.harness.facts import supported_claims
 from aegis_pa.qa.capabilities.base import SummaryResult
 from aegis_pa.qa.capabilities.common import summary as common_summary
 from aegis_pa.qa.config import settings
@@ -218,8 +219,8 @@ def check_time_analysis(text, facts, language, budget, question="", history=""):
     数字只能是事实句、用户问题里已经有的（如“23:33”“九点”里的数），模型自己算出的新数字一律不行。"""
     if not text:
         return "empty"
-    allowed = set(re.findall(r"\d+", f"{facts} {question} {history}"))
-    if any(number not in allowed for number in re.findall(r"\d+", text)):
+    allowed = set(re.findall(r"\d+", f"{facts} {question}"))
+    if any(number not in allowed for number in re.findall(r"\d+", text)) or not supported_claims(text, [facts, question]):
         return "time_digits"
     if not _language_ok(text, language):
         return "language"
@@ -245,7 +246,7 @@ async def _time_analysis(facts, evidence, language, request, question):
         if not reason:
             logger.info("判断句 | 时间 | 保留 | length=%s attempt=%s", len(text), attempt)
             return text
-        logger.info("判断句 | 时间 | %s | reason=%s | text=%s", "重写" if attempt == 1 and reason != "empty" else "丢弃", reason, text[:200])
+        logger.info("判断句 | 时间 | %s | reason=%s", "重写" if attempt == 1 and reason != "empty" else "丢弃", reason)
         if attempt == 2 or reason == "empty":
             return ""
         problem = {"time_digits": "出现了事实句和问题里没有的数字，去掉这些数字，只给结论",

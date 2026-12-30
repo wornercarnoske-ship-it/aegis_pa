@@ -5,17 +5,22 @@ import hashlib
 import json
 import logging
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 import httpx
 
-from aegis_pa.runtime.deadline import DeadlineExceeded
-
 from aegis_pa.config import Settings
-from aegis_pa.harness.observability import METRIC_LLM_ENDPOINT_SWITCHES, METRIC_LLM_TTFT, METRIC_TENANT_QUOTA_REJECTS
+from aegis_pa.harness.observability import (
+    METRIC_LLM_ENDPOINT_SWITCHES,
+    METRIC_LLM_TTFT,
+    METRIC_TENANT_QUOTA_REJECTS,
+)
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.providers import BaseLLMProvider, OpenAICompatibleProvider
+from aegis_pa.llm.route_budget import STAGE_SECONDS, route_budget
+from aegis_pa.runtime.deadline import DeadlineExceeded
 from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
@@ -64,6 +69,10 @@ class EndpointPool:
 
     def __init__(self, endpoints: list[UpstreamEndpoint]) -> None:
         self.endpoints: list[UpstreamEndpoint] = list(endpoints)
+        # Reserve capacity for interactive selection while keeping the global ceiling.
+        self._background = {
+            ep.id: asyncio.Semaphore(max(1, ep.max_concurrency - 1)) for ep in self.endpoints
+        }
         self._semaphores: dict[str, asyncio.Semaphore] = {
             ep.id: asyncio.Semaphore(max(1, ep.max_concurrency)) for ep in self.endpoints
         }
@@ -236,6 +245,9 @@ async def stream_with_ttft_and_hedge(
     ctx = get_tenant_context()
     last_exc: Exception | None = None
     total = len(candidates)
+    if budget := route_budget.get():
+        hedge_delay_seconds = 0
+        ttft_timeout_seconds = min(ttft_timeout_seconds or 1.2, 1.2, max(.05, (budget.cutoff - asyncio.get_running_loop().time()) / 2))
 
     async def _run_candidate(
         ep: UpstreamEndpoint,
@@ -303,7 +315,12 @@ async def stream_with_ttft_and_hedge(
                 await redis_cp.set_cooldown(ep.cooldown_key, min(60.0, max(1.0, retry_ep)))
                 raise RuntimeError(f"Endpoint {ep.id} local RPM exhausted")
 
-        async with pool.semaphore_for(ep.id):
+        budget = route_budget.get()
+        lane = nullcontext() if budget else pool._background.get(ep.id, nullcontext())
+        async with lane, pool.semaphore_for(ep.id):
+            if budget:
+                STAGE_SECONDS.labels("model_queue", "acquired").observe(time.perf_counter()-t0)
+                budget.claim()
             raw = await prov.stream_chat(
                 client=client,
                 base_url=ep.base_url,
@@ -449,7 +466,10 @@ async def stream_with_ttft_and_hedge(
             last_exc = exc
             status = exc.response.status_code
             if status in (429, 502, 503, 504) or (status == 500 and ep.tier == "fast"):
-                retry_after = float(exc.response.headers.get("Retry-After", "60" if status == 500 else "8"))
+                try:
+                    retry_after = float(exc.response.headers.get("Retry-After", "60" if status == 500 else "8"))
+                except ValueError:
+                    retry_after = 8.0
                 await redis_cp.set_cooldown(ep.cooldown_key, min(60.0, max(2.0, retry_after)))
                 if idx + 1 < total:
                     METRIC_LLM_ENDPOINT_SWITCHES.labels(

@@ -57,6 +57,11 @@ async def route(suite, case, client, *, allow_direct):
         except Exception as exc:  # noqa: BLE001
             ms = elapsed(started)
             result = {"ok": False, "error": type(exc).__name__}
+            if code := getattr(exc, "code", None):
+                result["code"] = code
+            outcome = getattr(exc, "deadline_outcome", "") or getattr(exc, "outcome", "")
+            if outcome:
+                result["deadline_outcome"] = outcome
     return {**result, **count.report(), "ms": ms}
 
 

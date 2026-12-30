@@ -6,12 +6,13 @@ import re
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 
-from aegis_pa.db.memory import Segment, Source, owner, utc
+from aegis_pa.db.memory import Profile, Segment, Source, owner, utc
+from aegis_pa.db.models import MemoryItemRecord
 from aegis_pa.harness.safety import scrub_pii_for_memory
 from aegis_pa.memory.contracts import Filter
-from aegis_pa.memory.store import _tokenize_bm25
+from aegis_pa.text_terms import terms as terms
 
 
 class Conflict(Exception):
@@ -30,14 +31,30 @@ def clean(value: str) -> str:
     return scrub_pii_for_memory(value)[0]
 
 
-def terms(value: str) -> list[str]:
-    parts = _tokenize_bm25(value.casefold())
-    return [p for p in parts if len(p) > 1 or p.isdigit() or len(value) < 2]
-
-
 def budget(text: str, size: int) -> str:
     # Conservative UTF-8 fallback for unknown model tokenizers.
     return text.encode()[:size].decode(errors="ignore")
+
+
+def unshadowed_memory():
+    """默认画像一旦由版本表接管，旧 L1 不能在隔离、过期或撤回后补位。"""
+    m = MemoryItemRecord
+    controlled = (
+        select(Profile.id)
+        .where(
+            Profile.tenant_id == m.tenant_id,
+            Profile.user_id == m.user_id,
+            Profile.context == "default",
+            Profile.fact_key == func.coalesce(func.nullif(m.fact_key, ""), m.id),
+            or_(
+                Profile.status.in_(("active", "superseded", "blocked", "forgotten")),
+                Profile.origin == "review",
+            ),
+        )
+        .correlate(m)
+        .exists()
+    )
+    return or_(m.layer != "L1_PROFILE", ~controlled)
 
 
 def source_filters(f: Filter):

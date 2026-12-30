@@ -18,7 +18,7 @@ from aegis_pa.db.models import MemoryItemRecord, SessionNodeRecord, TenantDocume
 from aegis_pa.harness.safety import TurnTaintState
 from aegis_pa.llm.router import LLMRouter
 from aegis_pa.memory.archive import compact
-from aegis_pa.memory.common import clean, ident
+from aegis_pa.memory.common import Conflict, clean, ident, unshadowed_memory
 from aegis_pa.memory.dream_topics import Record, Topics, normalize_dates, topic_path
 from aegis_pa.memory.markdown_memory import (
     AUDIT,
@@ -35,6 +35,8 @@ from aegis_pa.memory.markdown_memory import (
     render_index,
     validate_user,
 )
+from aegis_pa.memory.preference_policy import eligible_owner, explicit_value, quoted
+from aegis_pa.memory.profiles import Profiles, hidden_legacy_lines, unaudited
 from aegis_pa.memory.store import TEMPORARY, MemoryStore, is_recall_echo
 from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.security.vault import CredentialVault
@@ -137,6 +139,7 @@ class Batch:
             "scanned_nodes": 0,
             "scanned_sessions": 0,
             "promoted_count": 0,
+            "candidate_count": 0,
             "llm_extracted_count": 0,
             "superseded_count": 0,
             "duplicates_skipped": 0,
@@ -159,6 +162,7 @@ class Batch:
         self.order[source] = utc(when).isoformat()
         if node:
             self.node_sessions[node] = session
+        can_propose = eligible_owner(text)
         for sentence in re.split(r"[。！？\n;；，,]+", text):
             sentence = compact(sentence)
             if not sentence or "?" in sentence or sentence.endswith(("吗", "呢")):
@@ -167,10 +171,13 @@ class Batch:
             for key, _, pattern in _PREF_RULES:
                 if pattern.search(sentence):
                     matched = True
+                    if not can_propose:
+                        continue
+                    direct = explicit_value(text, key) if node else None
                     self.preferences.append(
                         {
                             "fact_key": key,
-                            "value": normalize_dates(sentence[:180], day),
+                            "value": direct or sentence[:180],
                             "when": utc(when),
                             "source": source,
                             "source_node": node,
@@ -253,13 +260,14 @@ class DreamingEngine:
             if report["memory_md_updated"]:
                 self.projector.invalidate_tenant_profile()
             return {**report, "status": "ok"}
-        except (RevisionConflict, IntegrityError) as exc:
+        except (Conflict, RevisionConflict, IntegrityError) as exc:
             logger.warning("Dreaming 版本冲突，整批放弃 %s", type(exc).__name__)
             return {
                 **report,
                 "status": "conflict",
                 "memory_md_updated": False,
                 "promoted_count": 0,
+                "candidate_count": 0,
                 "promoted": [],
                 "superseded_count": 0,
                 "superseded_pairs": [],
@@ -426,8 +434,8 @@ class DreamingEngine:
         prompt = (
             "以下是用户本人直接发送的干净消息（按时间从旧到新）。请仅提取明确陈述的长期个人事实或偏好"
             "（如饮食过敏、常旅客卡号、座位偏好、开票税号、常用联系人、长期项目约束），不要编造，不要提取临时闲聊。\n"
-            "只输出纯 JSON 数组，每项格式："
-            '{"fact_key":"domain.key","category":"preference|fact|contact","layer":"L1_PROFILE|L2_DAILY","content":"简明事实","node_index":1}\n'
+            "只输出纯 JSON 数组。content 必须逐字引用可独立判断归属的连续原文，不要补全或改写。每项格式："
+            '{"fact_key":"domain.key","category":"preference|fact|contact","layer":"L1_PROFILE|L2_DAILY","content":"本人原话","node_index":1}\n'
             "如果没有值得长期记住的新事实，输出 []。\n\n" + "\n".join(lines)
         )
         try:
@@ -500,8 +508,8 @@ class DreamingEngine:
                 or node.role != "user"
                 or node.provenance != "owner_direct"
                 or not eligible(node.content)
-                or TEMPORARY.search(node.content)
-                or (p.origin == "user" and p.value not in clean(node.content))
+                or not eligible_owner(node.content)
+                or not quoted(clean(node.content), p.value)
             ):
                 return None
             b.node_sessions[node.id] = node.session_id
@@ -528,7 +536,7 @@ class DreamingEngine:
             if not matches or any(
                 line["speaker"].casefold() != "self"
                 or not eligible(line["text"])
-                or TEMPORARY.search(line["text"])
+                or not eligible_owner(line["text"])
                 for line in matches
             ):
                 return None
@@ -537,103 +545,75 @@ class DreamingEngine:
         return f"pa_profile_revisions/{p.id}" if p.origin in ("user", "suggestion") else None
 
     async def _profiles(self, db, b):
+        if b.dirty:
+            await db.execute(
+                update(Profile)
+                .where(
+                    *Profile.scope(),
+                    Profile.source_node.in_(b.dirty),
+                    Profile.status.in_(("active", "candidate")),
+                )
+                .values(status="blocked", valid_to=now())
+            )
+        # 对话和会议只提供候选来源，模型摘要不能代替原话。
+        proposals = sorted(b.preferences, key=lambda item: item["when"])
+        proposals.extend(
+            dict(
+                fact_key=c["fact_key"],
+                value=c["content"],
+                source_node=c["node_id"],
+                evidence_id=None,
+                model=True,
+            )
+            for c in b.suggestions
+            if c["fact_key"]
+        )
+        for c in proposals:
+            p = Profile(
+                id=ident(),
+                **owner(),
+                fact_key=c["fact_key"],
+                value=clean(c["value"]),
+                source_node=c["source_node"],
+                evidence_id=c["evidence_id"],
+                context="default",
+                status="candidate",
+                origin="meeting" if c["evidence_id"] else "suggestion",
+            )
+            try:
+                saved = await Profiles.record(
+                    db,
+                    p,
+                    candidate=bool(c.get("model") or c["evidence_id"]),
+                    method="model" if c.get("model") else "extraction",
+                )
+            except (ValueError, KeyError):
+                continue
+            if saved is not p:
+                b.report["duplicates_skipped"] += 1
+            elif saved.status == "candidate":
+                b.report["candidate_count"] += 1
+
         profiles = (
             await db.scalars(
                 select(Profile)
                 .where(
                     *Profile.scope(),
                     Profile.status == "active",
+                    ~unaudited(),
                     Profile.context == "default",
                     or_(Profile.valid_to.is_(None), Profile.valid_to > b.stamp),
                 )
                 .order_by(Profile.valid_from.desc(), Profile.id)
             )
         ).all()
-        explicit = {p.fact_key for p in profiles if p.origin != "dreaming"}
-        taken = {p.source_node for p in profiles if p.source_node and p.origin != "dreaming"}
         active = {p.fact_key: p for p in profiles}
+        explicit = set(active)
         refs = {}
         for p in profiles:
-            if p.source_node and p.source_node in b.dirty:
-                p.status = "candidate"
-                continue
             source = await self._profile_source(db, p, b)
             if source:
                 refs[p.fact_key] = source
-        for c in sorted(b.preferences, key=lambda item: item["when"]):
-            key = c["fact_key"]
-            old = active.get(key)
-            if (
-                key in explicit
-                or c["source_node"] in taken
-                or (old and utc(old.valid_from) > c["when"])
-            ):
-                continue
-            if old and old.value == c["value"]:
-                b.report["duplicates_skipped"] += 1
-                continue
-            p = Profile(
-                id=ident(),
-                **owner(),
-                fact_key=key,
-                value=clean(c["value"]),
-                source_node=c["source_node"],
-                evidence_id=c["evidence_id"],
-                context="default",
-                status="active",
-                origin="dreaming",
-                valid_from=c["when"],
-            )
-            if old:
-                old.status = "superseded"
-                old.valid_to = c["when"]
-                await db.flush()
-                b.changes.append(f"取代链 {key} {old.value} -> {p.value}（{c['source']}）")
-                b.report["superseded_pairs"].append((old.id, p.id))
-            else:
-                await db.execute(
-                    update(Profile)
-                    .where(
-                        *Profile.scope(),
-                        Profile.context == "default",
-                        Profile.fact_key == key,
-                        Profile.status == "active",
-                        Profile.valid_to <= b.stamp,
-                    )
-                    .values(status="superseded")
-                )
-            db.add(p)
-            await db.flush()
-            active[key] = p
-            refs[key] = c["source"]
-            b.report["promoted"].append(
-                {
-                    "id": p.id,
-                    "fact_key": key,
-                    "content": p.value,
-                    "node_id": p.source_node,
-                    "session_id": b.node_sessions.get(p.source_node),
-                    "category": "preference",
-                    "layer": "L1_PROFILE",
-                    "extractor": "regex",
-                }
-            )
-
-        for c in b.suggestions:
-            if c["fact_key"] and c["fact_key"] not in active:
-                db.add(
-                    Profile(
-                        id=ident(),
-                        **owner(),
-                        fact_key=c["fact_key"],
-                        value=clean(c["content"]),
-                        source_node=c["node_id"],
-                        context="default",
-                        status="candidate",
-                        origin="suggestion",
-                    )
-                )
-
         vals = {key: compact(p.value) for key, p in active.items() if key in refs}
         m = MemoryItemRecord
         legacy = await db.scalars(
@@ -646,7 +626,7 @@ class DreamingEngine:
                 speaker="owner",
                 tainted=False,
             )
-            .where(or_(m.expires_at.is_(None), m.expires_at > b.stamp))
+            .where(unshadowed_memory(), or_(m.expires_at.is_(None), m.expires_at > b.stamp))
             .order_by(m.updated_at.desc())
         )
         for item in legacy:
@@ -662,9 +642,40 @@ class DreamingEngine:
                 refs[key] = f"memory_items/{item.id}"
 
         previous = b.docs[USER] or ""
-        existing = dict(_MANAGED.findall(previous))
-        base = _MANAGED.sub("", previous).strip()
-        lines = [base] if base else []
+        # 仅替换上轮受管值。手写段落即使使用相同 Markdown 语法，也不能整行删除。
+        managed = b.state.get("managed_profile")
+        if managed is None:
+            # 迁移旧版时只认可数据库有据可查的行。
+            keys = [key for key, _ in _MANAGED.findall(previous)]
+            known = set()
+            if keys:
+                known = {
+                    (key, compact(value))
+                    for key, value in await db.execute(
+                        select(Profile.fact_key, Profile.value).where(
+                            *Profile.scope(),
+                            Profile.context == "default",
+                            Profile.fact_key.in_(keys),
+                        )
+                    )
+                }
+            managed = {
+                k: digest(v)
+                for k, v in _MANAGED.findall(previous)
+                if (k, v) in known or vals.get(k) == v
+            }
+        existing = {}
+        lines = []
+        hidden = await hidden_legacy_lines(db, previous)
+        for line in previous.splitlines():
+            if line.rstrip() in hidden:
+                continue
+            match = _MANAGED.fullmatch(line)
+            if match and managed.get(match[1]) == digest(match[2]):
+                existing[match[1]] = match[2]
+            else:
+                lines.append(line)
+        b.state["managed_profile"] = {}
         # 按显式确认、时效顺序选择热区，容量不足时保留 SQL 原记录。
         for key in sorted(
             vals,
@@ -686,6 +697,7 @@ class DreamingEngine:
                 b.changes.append(f"超出热区，保留结构化记录 {key}（{refs[key]}）")
                 continue
             lines.append(line)
+            b.state["managed_profile"][key] = digest(value)
             old = existing.pop(key, None)
             if old == value:
                 continue

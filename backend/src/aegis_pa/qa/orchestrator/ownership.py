@@ -204,4 +204,11 @@ def external_price_subject(query, history):
     ):
         return None
     products = _EXTERNAL_DEVICE.findall(text)
-    return products[0] if len(products)==1 else None
+    if products:
+        return products[0] if len(products)==1 else None
+    # A brand-only reference can still have an unambiguous public subject.
+    # Accept one contiguous brand phrase only, and never borrow words from an answer.
+    matches = list(_EXTERNAL_BRAND.finditer(text))
+    if matches and all(not text[a.end():b.start()].strip() for a,b in zip(matches,matches[1:])):
+        return text[matches[0].start():matches[-1].end()]
+    return None

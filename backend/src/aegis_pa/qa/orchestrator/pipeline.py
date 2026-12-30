@@ -1,24 +1,34 @@
 # 统一问答入口，只串起调度和能力。原位置：service/router.py；保留原分支和失败行为。
 
+import asyncio
 import json
 import logging
 import time
 import uuid
-from dataclasses import replace, dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
-from aegis_pa.qa.language import normalize_language
-from aegis_pa.qa.service.model_gateway import ModelCallContext, ModelServiceError, ModelContentError, set_flow
+
+from aegis_pa.llm.route_budget import route_budget
 from aegis_pa.qa.capabilities.base import CapabilityRequest, Handoff, ParamsResult
 from aegis_pa.qa.capabilities.registry import for_intent
-from .decision import AssistantHints, RouterDecision
-from .router_validation import validate_router_decision
-from .router import _pick_route
-from .trace import _node, _picked_summary, _retry_summary
+from aegis_pa.qa.language import normalize_language
+from aegis_pa.qa.service.model_gateway import (
+    ModelCallContext,
+    ModelContentError,
+    ModelServiceError,
+    set_flow,
+)
+
 from .clarification_review import _review_clarification
+from .decision import AssistantHints, RouterDecision
 from .ownership import external_price_subject, ownership_override_reason
+from .router import _pick_route
+from .router_validation import validate_router_decision
 from .safety import _PROTECTION_PRIORITY, _protection_pick
 from .status_task import emit_turn_status
 from .to_params import _decision_to_pick
+from .trace import _node, _picked_summary, _retry_summary
+
 logger = logging.getLogger(__name__)
 
 # 询问模型该用哪种功能，并检查它的决定能否继续执行。
@@ -81,10 +91,23 @@ async def _select(query, processing_language, model_context, history, request_no
                      or decision.context_dependency == "follow_up")
                 and history
             ):
+                budget = route_budget.get()
                 try:
-                    review, review_answer = await _review_clarification(
-                        rid, query, history, processing_language, model_context,
-                    )
+                    # Optional review must not discard a valid clarification
+                    # or start a third call after transport failover.
+                    if budget and (budget.attempts >= 2 or
+                            budget.cutoff - asyncio.get_running_loop().time() < 0.75):
+                        review, review_answer = "clarify", ""
+                    else:
+                        async with asyncio.timeout_at(budget.cutoff - 0.1 if budget else None):
+                            review, review_answer = await _review_clarification(
+                                rid, query, history, processing_language, model_context,
+                            )
+                except (ModelServiceError, TimeoutError):
+                    if not budget:
+                        raise
+                    corrections.append("clarification_review:unavailable")
+                    review, review_answer = "clarify", ""
                 except ModelContentError:
                     # 复核本身答得不合格时不影响主流程，保留 Router 原来的反问。
                     logger.warning("链路 %s | 反问复核返回不合格，保留原反问", rid)
@@ -99,7 +122,7 @@ async def _select(query, processing_language, model_context, history, request_no
                 elif review == "clarify" and review_answer:
                     decision = decision.model_copy(update={"answer": review_answer, "answer_language": processing_language})
                     corrections.append("clarification_review:focused_question")
-                elif review == "lookup":
+                elif review == "lookup" and (not budget or budget.attempts < 2):
                     # 对象已确定、要查外部信息：让 Router 带着说明重判一次，换成查询路由。
                     result_errors = ["clarification_history_resolvable"]
 
@@ -151,7 +174,7 @@ async def _select(query, processing_language, model_context, history, request_no
     if sticky_protection != "none":
         picked = _protection_pick(sticky_protection, processing_language)
     elif validated_decision is not None:
-        if (validated_decision.intent == "halliday_knowledge"
+        if (validated_decision.intent in {"halliday_knowledge", "websearch"}
                 and (product := external_price_subject(query, history))):
             validated_decision = RouterDecision(
                 intent="websearch", route="websearch", freshness="current",

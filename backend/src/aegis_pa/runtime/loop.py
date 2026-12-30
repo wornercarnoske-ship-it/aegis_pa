@@ -46,6 +46,7 @@ from aegis_pa.runtime.hooks import (
 )
 from aegis_pa.runtime.model_step import ModelStep, dynamic_guidance
 from aegis_pa.runtime.preflight import ExecutionPlan
+from aegis_pa.runtime.resident_actions import permitted_tools
 from aegis_pa.runtime.run_lifecycle import RunLifecycle
 from aegis_pa.runtime.run_results import close_reservation
 from aegis_pa.runtime.run_state import ActiveRunController, RunState, TurnState
@@ -635,6 +636,21 @@ class AgentRuntime:
     ) -> str:
         """A step returns a terminal status or requests the next model call."""
         run = lifecycle.run
+        # An accepted plan is not an authorization lease. Recheck the queued
+        # owner's grants before opening the model turn, including on redelivery.
+        if run.is_task and turn.prompt and self.capability_registry and run.domains:
+            gated = [
+                key for key in run.domains
+                if (domain := self.capability_registry.get_domain(key))
+                and domain.required_google_capability
+            ]
+            if gated:
+                visibility = await self._tool_visibility()
+                if any(
+                    self.capability_registry.assess_domain(key, **visibility)["availability"] == "needs_auth"
+                    for key in gated
+                ):
+                    return "authorization_revoked"
         await self._open_turn(run, turn)
         for step in range(1, self.settings.harness_max_turns + 1):
             run.step = step
@@ -646,7 +662,16 @@ class AgentRuntime:
                 turn.completed_reads.clear()
             if aborted := await model.check_budget(run):
                 return aborted
-            if run.plan and run.plan.team and turn.prompt and step == 1:
+            if step == 1 and run.plan and run.plan.time_conversion and turn.prompt:
+                from aegis_pa.llm.router import LLMResponse, ToolCallItem
+
+                spec = self.tool_registry.builtin("datetime_calc")
+                if not spec or spec.risk_level != "R0" or self.tool_registry.get_spec("datetime_calc") is not spec:
+                    return "grounding_failed"
+                response = LLMResponse(tool_calls=[
+                    ToolCallItem("convert_" + run.run_id, "datetime_calc", json.dumps(run.plan.time_conversion))
+                ], finish_reason="tool_calls",model="local-time")
+            elif run.plan and run.plan.team and turn.prompt and step == 1:
                 from aegis_pa.runtime.team_turn import team_response
 
                 try:
@@ -660,18 +685,34 @@ class AgentRuntime:
                     response = await until_cancelled(
                         model.request(run, turn, guidance), run.controller.cancel_event.wait()
                     )
-                except ResponseHeaderTimeout:
-                    # Only a failed first generation can use the next normal loop step.
-                    # Recheck the original deadline, budget, cancellation and steering.
-                    if (step != 1 or step >= self.settings.harness_max_turns
-                            or run.clock.remaining_ms < 15_000 or turn.successful
-                            or turn.confirmed_actions):
+                except TimeoutError as timeout:
+                    fallback = ""
+                    if (not run.is_task and turn.successful and not turn.failed_notes
+                            and not turn.confirmed_actions and not turn.limited
+                            and run.clock.remaining_ms > 350 and not run.controller.cancel_event.is_set()):
+                        from aegis_pa.runtime.receipt_evidence import timed_receipt
+
+                        recent = await run.tree.get_recent_branch(run.session_id, run.head, limit=32)
+                        fallback = timed_receipt(turn.prompt or "", recent, turn.successful)
+                    if fallback:
+                        from aegis_pa.llm.router import LLMResponse
+
+                        response = LLMResponse(content=fallback, model="verified-receipt")
+                        turn.receipt_answer = fallback
+                    elif not isinstance(timeout, ResponseHeaderTimeout):
                         raise
-                    if run.revision != await self.projector.memory_revision():
-                        return "source_changed"
-                    await run.emit("harness_guard", guard="model_header_timeout", step=step,
-                                   message="模型服务未及时响应，正在原时限内重试一次。")
-                    continue
+                    else:
+                        # Only a failed first generation can use the next normal loop step.
+                        # Recheck the original deadline, budget, cancellation and steering.
+                        if (step != 1 or step >= self.settings.harness_max_turns
+                                or run.clock.remaining_ms < 15_000 or turn.successful
+                                or turn.confirmed_actions):
+                            raise
+                        if run.revision != await self.projector.memory_revision():
+                            return "source_changed"
+                        await run.emit("harness_guard", guard="model_header_timeout", step=step,
+                                       message="模型服务未及时响应，正在原时限内重试一次。")
+                        continue
                 if response is None:
                     return "cancelled"
             if run.revision != await self.projector.memory_revision():
@@ -752,6 +793,7 @@ class AgentRuntime:
         return receipts
 
     async def _open_turn(self, run: RunState, turn: TurnState) -> None:
+        recovering = run.is_task and run.head and run.steering_scope is None
         voice = bool(run.plan and run.plan.voice_origin)
         if run.is_task and not voice and (run.head or not run.plan or not run.plan.should_spawn_task):
             # A clarification or a queued continuation can replace the original plan.
@@ -767,6 +809,7 @@ class AgentRuntime:
                 role="user",
                 content=turn.prompt,
                 provenance="owner_direct",
+                meta={"resident_action": run.plan.resident_action} if run.plan and run.plan.resident_action else None,
             )
             turn.request_id = user_node["id"]
         recent = await run.tree.get_recent_branch(run.session_id, run.head, limit=8)
@@ -793,13 +836,18 @@ class AgentRuntime:
             turn.public = PublicScope(
                 approved_terms(run.session.get("task_goal") or ""), hotel_only=True,
                 hotel_limit=filters.get("hotel_limit"), hotel_area=filters.get("hotel_area"),
-                hotel_stay=filters.get("hotel_stay"),
+                hotel_budget_state=filters.get("hotel_budget_state", "absent"),
+                hotel_stay=filters.get("hotel_stay"), hotel_checkin=filters.get("hotel_checkin"),
             )
         if voice:
             turn.bind_voice_search(
                 run.session.get("task_goal") or owner_prompt,
                 run.plan.inherited_public_entities if run.plan and run.plan.voice_origin else [],
             )
+            if run.plan and run.plan.voice_origin and run.plan.hotel_refinement:
+                verified = run.plan.hotel_refinement.get("verified_city")
+                if verified:
+                    turn.public.bind_hotel_city(verified)
         if turn.prompt is None and turn.public.research_seed:
             # Only successful searches following this owner's utterance count on resume.
             history = recent if prior_owner else await run.tree.get_branch_path(run.session_id, run.head)
@@ -813,7 +861,6 @@ class AgentRuntime:
                 ):
                     turn.public.research_done = True
                     break
-        run.steering_scope = turn.public if run.is_task else None
         for node in recent:
             source = str(node.get("provenance") or "")
             turn.taint.inherit_node(node)
@@ -824,9 +871,24 @@ class AgentRuntime:
                 snippet = str(node.get("content") or "")[:1500]
                 if source in TurnTaintState.PRIVATE_PROVENANCES or source in {"untrusted_email", "untrusted_calendar"}:
                     turn.public.record_private_context(snippet)
+        if recovering and turn.public.has_hotel_goal:
+            # A worker may lose memory after consuming a correction. Reapply
+            # verified entries for the *same* run only, in original order.
+            history = await run.tree.get_branch_path(run.session_id, run.head)
+            for node in history:
+                run.replay_hotel_change(turn.public, node)
+            turn.superseded_hotel = turn.public.hotel_revision > 0
+        run.steering_scope = turn.public if run.is_task else None
+        run.steering_turn = turn if run.is_task else None
         if run.plan and run.plan.advice_only:
             return
         visibility = await self._tool_visibility()
+        if (allowed := permitted_tools(run.plan, resuming=turn.prompt is None)) is not None:
+            turn.tools = [
+                spec.to_openai_schema() for spec in self.tool_registry.list_specs(**visibility)
+                if spec.name in allowed and self.tool_registry.builtin(spec.name) is spec
+            ]
+            return
         turn.tools = self.tool_registry.openai_schemas(**visibility)
         directory = self.tool_registry.deferred_directory(**visibility)
         turn.deferred = {line.partition(":")[0] for line in directory}

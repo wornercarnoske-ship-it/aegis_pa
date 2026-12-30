@@ -38,7 +38,7 @@ def percentiles(values):
     }
 
 
-async def measure(work, parallel, rounds):
+async def measure(work, parallel, rounds, *, saturated=False):
     prefix = "sse." + uuid4().hex
     secret = secrets.token_urlsafe(32)
     cfg = Settings(
@@ -133,21 +133,43 @@ async def measure(work, parallel, rounds):
                     assert queued["task_status"] == "QUEUED" and queued["job_id"]
 
             await asyncio.gather(*(queue_task(i) for i in range(parallel)))
-            times = []
+            broker = app.state.task_broker
+            if saturated:
+                from aegis_pa.infra.worker_pool import BackpressureError
+
+                broker.max_pending_per_tenant = parallel
+                try:
+                    await broker.enqueue(
+                        job_type="capacity_probe", session_id=prefix, queue_class="background",
+                        tenant=TenantContext(tenant_id=cfg.assistant_tenant, user_id=prefix+"probe"),
+                    )
+                except BackpressureError:
+                    pass
+                else:
+                    raise AssertionError("Queue did not reject the extra task")
+            cold = {
+                "time": await request(0, "现在几点？", "time"),
+                "status": await request(0, "任务进度怎么样", "task_control"),
+            }
+            times, status = [], []
             for _ in range(rounds):
                 times.extend(
                     await asyncio.gather(
                         *(request(i, "现在几点？", "time") for i in range(parallel))
                     )
                 )
-            status = await asyncio.gather(
-                *(request(i, "任务进度怎么样", "task_control") for i in range(parallel))
-            )
-            broker = app.state.task_broker
+                status.extend(
+                    await asyncio.gather(
+                        *(request(i, "任务进度怎么样", "task_control") for i in range(parallel))
+                    )
+                )
             assert await broker.dequeue_fair("check", allowed=("interactive",)) is None
             return {
                 "parallel": parallel,
                 "native_setup_tasks": parallel,
+                "saturated": saturated,
+                "first_pair_ms": cold,
+                "interactive_empty": True,
                 "time": percentiles(times),
                 "status": percentiles(status),
             }
@@ -300,6 +322,8 @@ async def semantic_measure(work, rounds, checkpoint=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--saturated", action="store_true",
+                        help="Require a rejected background submission before timing local requests")
     parser.add_argument("--parallel", type=int, default=4, choices=range(1, 17))
     parser.add_argument(
         "--rounds",
@@ -317,7 +341,7 @@ def main():
         if args.semantic:
             result = asyncio.run(semantic_measure(Path(tmp), args.rounds or 1))
         else:
-            result = asyncio.run(measure(Path(tmp), args.parallel, args.rounds or 10))
+            result = asyncio.run(measure(Path(tmp), args.parallel, args.rounds or 10, saturated=args.saturated))
     print(json.dumps(result))
 
 

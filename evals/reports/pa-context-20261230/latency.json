@@ -1,0 +1,62 @@
+[
+  {
+    "parallel": 1,
+    "native_setup_tasks": 1,
+    "saturated": false,
+    "first_pair_ms": {
+      "time": 44.3,
+      "status": 21.8
+    },
+    "interactive_empty": true,
+    "time": {
+      "n": 100,
+      "p50_ms": 17.2,
+      "p95_ms": 21.0
+    },
+    "status": {
+      "n": 100,
+      "p50_ms": 16.6,
+      "p95_ms": 19.6
+    }
+  },
+  {
+    "parallel": 2,
+    "native_setup_tasks": 2,
+    "saturated": false,
+    "first_pair_ms": {
+      "time": 42.1,
+      "status": 22.6
+    },
+    "interactive_empty": true,
+    "time": {
+      "n": 100,
+      "p50_ms": 18.2,
+      "p95_ms": 20.6
+    },
+    "status": {
+      "n": 100,
+      "p50_ms": 17.2,
+      "p95_ms": 21.8
+    }
+  },
+  {
+    "parallel": 2,
+    "native_setup_tasks": 2,
+    "saturated": true,
+    "first_pair_ms": {
+      "time": 40.6,
+      "status": 23.0
+    },
+    "interactive_empty": true,
+    "time": {
+      "n": 100,
+      "p50_ms": 18.2,
+      "p95_ms": 33.6
+    },
+    "status": {
+      "n": 100,
+      "p50_ms": 17.2,
+      "p95_ms": 28.0
+    }
+  }
+]

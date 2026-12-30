@@ -230,6 +230,9 @@ class ContextProjector:
         if parse_state(docs.get(STATE))["review"]:
             docs = {USER: "", INDEX: ""}
         user = docs.get(USER) or ""
+        if user and isinstance(store, DatabaseArtifactStore):
+            from aegis_pa.memory.profiles import safe_profile_text
+            user = await safe_profile_text(store.db, user)
         try:
             validate_user(user)
         except ValueError:
@@ -347,6 +350,7 @@ class ContextProjector:
         branch_nodes: list[dict[str, Any]],
         tools_schema: list[dict[str, Any]],
         now: datetime | None = None,
+        request_timezone: str = "Asia/Shanghai",
         tainted: bool = False,
         dynamic_plan: str = "",
         skill_directory: str = "",
@@ -538,7 +542,7 @@ class ContextProjector:
             )
 
         # Segment 5: Dynamic volatile tail (ONLY on the very last message so prefix stays 100% cacheable)
-        tz = ZoneInfo("Asia/Shanghai")
+        tz = ZoneInfo(request_timezone)
         cur_dt = (now or datetime.now(tz)).astimezone(tz)
         weekdays = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
         user_text = next(
@@ -551,9 +555,9 @@ class ContextProjector:
             dynamic_plan += "\n任务进度：" + json.dumps(active_plan_steps, ensure_ascii=False, sort_keys=True)
         dynamic_footer = (
             f"\n\n<runtime_context>\n"
-            f"current_time_local: {cur_dt.strftime('%Y-%m-%d %H:%M:%S')} {weekdays[cur_dt.weekday()]} (Asia/Shanghai)\n"
+            f"current_time_local: {cur_dt.strftime('%Y-%m-%d %H:%M:%S')} {weekdays[cur_dt.weekday()]} ({tz.key})\n"
             f"turn_tainted: {str(tainted).lower()}\n"
-            f"{weekday_context(user_text, cur_dt.date())}"
+            f"{weekday_context(user_text, cur_dt.date(), tz.key)}"
             f"{dynamic_plan}"
             f"</runtime_context>"
         )

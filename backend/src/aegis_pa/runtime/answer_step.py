@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from aegis_pa.harness.facts import omit_unrequested_codes
 from aegis_pa.harness.handoff import LastMileHandoffBuilder
 from aegis_pa.harness.observability import traced_span
 from aegis_pa.harness.safety import UNVERIFIED_ANSWER, scrub_pii_for_memory
@@ -12,6 +13,7 @@ from aegis_pa.runtime.hooks import FinalAnswerContext, HookRegistry
 from aegis_pa.runtime.public_review import review_report
 from aegis_pa.runtime.public_search import approved_terms
 from aegis_pa.runtime.read_evidence import concise_answer
+from aegis_pa.runtime.receipt_evidence import conflicting_prices, converted_difference
 from aegis_pa.runtime.run_state import RunState, TurnState
 from aegis_pa.runtime.task_dialog import claims_task_delivery, ground_draft_period
 from aegis_pa.runtime.time_questions import asks_interval
@@ -21,6 +23,26 @@ _REFUSAL_CUE_RE = re.compile(
 )
 _FABRICATED_DATA_RE = re.compile(r"(?:\|\s*:?---|\¥\s*\d+|\d+\s*(?:元|CNY|USD|°C|℃)|评分\s*\d|\d+(?:\.\d+)?\s*分(?!钟))")
 _PRICE = re.compile(r"[¥￥$€]\s*\d|\d[\d,.]*\s*[万千]?\s*(?:元|美元|欧元|人民币|CNY|USD|EUR)", re.I)
+_SENT = re.compile(
+    r"(?:邮件|信件)(?:已(?:经)?|已成功)(?:发出|发送|寄出)|已(?:经)?(?:为你|帮你)?(?:发送|发出|寄出)(?:了)?(?:这封)?邮件"
+    r"|\b(?:I(?:'ve| have)? sent|(?:e-?mail|message) (?:was|has been) sent)\b", re.I,
+)
+_CREATED = re.compile(
+    r"(?:日程|日历事件|会议)(?:已(?:经)?|已成功)(?:创建|安排好|添加)|已(?:经)?(?:为你|帮你)?(?:创建|添加)了?(?:日程|日历事件)"
+    r"|\b(?:I(?:'ve| have)? scheduled|(?:event|meeting) (?:was|has been) (?:created|scheduled))\b", re.I,
+)
+
+
+def _unconfirmed_write(turn: TurnState, answer: str) -> bool:
+    """A positive model verdict cannot substitute for an execution receipt."""
+    if turn.prompt and re.search(r"翻译|引用|转述|复述|草拟|原话|translate", turn.prompt, re.I):
+        return False
+    return bool(
+        (_SENT.search(answer) and "已发送邮件" not in turn.confirmed_actions)
+        or (_CREATED.search(answer) and not any(v.startswith("已创建日程") for v in turn.confirmed_actions))
+    )
+
+
 _TOOL_DATA_SIGNATURES: dict[str, re.Pattern[str]] = {
     "hotel_search": re.compile(r"(?:\|\s*:?---|\¥\s*\d+|\d+\s*(?:元|CNY)/?晚?|评分\s*\d|酒店.{0,20}\d+\s*元)"),
     "weather_forecast": re.compile(r"(?:\d+(?:\.\d+)?\s*(?:°C|℃)|降水概率\s*\d+%)"),
@@ -290,26 +312,6 @@ def omit_old_location(prompt: str, text: str) -> str:
     return re.sub(r"[（(]([^()（）\n]{1,90})[）)]", omit, text).strip() or text
 
 
-_ADMISSION_LABEL = r"(?:入场|签到|入园|入馆|进场|入会|进门|门禁|取件|提货)(?:码|口令|密码)"
-_ADMISSION_FIELD = re.compile(
-    rf"(?:^|[，,、；; \t（(])[-*•\d. \t]*{_ADMISSION_LABEL}[* \t]*(?:[:：]|是|为)\s*"
-    r"[^，,；;。！？）)\n]+[。)）]?",
-    re.MULTILINE,
-)
-
-
-def omit_unrequested_codes(prompt: str, text: str) -> str:
-    """An earlier request for a passcode does not authorize repeating it in a venue answer."""
-    if not re.search(_ADMISSION_LABEL, text):
-        return text
-    requested = re.search(rf"{_ADMISSION_LABEL}|凭证|通行码|口令|凭什么入场|凭什么进场", prompt)
-    excluded = re.search(rf"(?:别|不要|不用|不含|不提|去掉|省略|除去).{{0,6}}{_ADMISSION_LABEL}", prompt)
-    if requested and not excluded:
-        return text
-    cleaned = _ADMISSION_FIELD.sub("", text).strip()
-    return cleaned or "本轮未展示凭证信息。"
-
-
 def trim_travel_offer(prompt: str, text: str) -> str:
     """A city or hotel quote does not identify the traveller's station."""
     if re.search(r"车站|机场|路线|往返|交通|换乘|接送|打车|距离|通勤|怎么去|怎么走|站附近", prompt):
@@ -349,7 +351,7 @@ def ground_station_names(answer: str, path: list[dict]) -> str:
         if any(name in text for text in tickets + confirmed):
             return match[0]
         clause = re.split("[，。；！,;!?？]", answer[:match.start()])[-1]
-        if re.search(r"是否|假如|如果|不能确定|无法确认|不是|不一定|没有说|不能假设", clause):
+        if re.search(r"不能确定|无法确认|没有说|不能假设", clause):
             return match[0]
         # Only generalize a named stop if its city is actually present on the ticket.
         if not any(name[:n] in ticket for ticket in tickets for n in range(2, len(name))):
@@ -402,6 +404,40 @@ async def accept_answer(
 ) -> str | None:
     if await run.apply_steering():
         return None
+    # Provider tool syntax is not a receipt. Never parse text as a call,
+    # stream it to the owner, or put it back into the conversation.
+    body = (response.content or "").lstrip().casefold()
+    if body.startswith(("<tool_call>", "<function=")) or ("<tool_call>" in body and "<function=" in body):
+        if not can_retry or turn.protocol_retry or turn.confirmed_actions or turn.successful:
+            return "grounding_failed"
+        turn.protocol_retry = True
+        await run.correction("没有执行操作。请使用可用的结构化工具接口，或直接回答，勿输出调用标记。")
+        return None
+    if turn.public.hotel_revision and "hotel_search" not in turn.successful:
+        if turn.public.hotel_budget_state == "clarify":
+            from aegis_pa.runtime.hotel_budget import ASK_PRICE
+
+            response.content = ASK_PRICE
+        elif turn.superseded_hotel and _PRICE.search(response.content):
+            if can_retry and turn.lookup_retry != "hotel_search":
+                return await _require_lookup(run, turn, "hotel_search")
+            response.content = "查价条件已更新，尚未核实最新报价。"
+    if run.plan and getattr(run.plan, "resident_action", None) in {"event_lookup", "sent_lookup"}:
+        # A previous receipt cannot certify a new read, even when the model
+        # is confident about its answer. Use the original scoped tools only.
+        from aegis_pa.runtime.resident_actions import permitted_tools
+
+        required = permitted_tools(run.plan, resuming=turn.prompt is None)
+        # A failed scoped read is not evidence. A different successful read
+        # (e.g. a calendar listing) cannot repair a blocked conflict check.
+        # ToolStep clears the per-tool failure only after a successful retry.
+        if required and any(turn.blocked_counts.get(name) for name in required):
+            return "grounding_failed"
+        if required and not turn.successful.intersection(required):
+            available = set(required) & turn.offered - set(turn.blocked_counts)
+            if not can_retry or not available or turn.failed_notes:
+                return "grounding_failed"
+            return await _require_lookup(run, turn, sorted(available)[0])
     if can_retry and response.tier != "team" and hold_draft(turn):
         missing = _detect_missing_required_tool(
             user_prompt=turn.prompt or "",
@@ -456,6 +492,8 @@ async def accept_answer(
     has_non_read_success = bool(turn.successful - READ_TOOLS - {"tool_search", "load_skill"})
     limited = turn.limited and not has_non_read_success
     summary = concise_answer(turn.prompt or "", turn.read_facts) if limited else None
+    if turn.receipt_answer and response.content == turn.receipt_answer and not turn.confirmed_actions:
+        limited, summary = True, response.content
     # A successful empty list is evidence in its own right. Do not send
     # an inferred date, or a model-written explanation, to the user.
     if (not run.is_task and not turn.limited and len(turn.receipt_lines) == 1
@@ -474,6 +512,17 @@ async def accept_answer(
         if false_payment else omit_unrequested_codes(turn.prompt or "", response.content)
     )
     answer = omit_old_location(turn.prompt or "", answer)
+    if (not limited and not turn.confirmed_actions and not (turn.successful - _NON_EVIDENCE_TOOLS)
+            and set(turn.blocked_counts) == {"hotel_search"} and turn.prompt):
+        from aegis_pa.runtime.receipt_evidence import previous_comparison
+
+        if previous := await previous_comparison(run, turn.prompt):
+            limited, summary = True, previous
+    if not limited and not turn.confirmed_actions and not turn.successful and "差额" in (turn.prompt or ""):
+        path = await run.tree.get_recent_branch(run.session_id, run.head, limit=32)
+        if converted := converted_difference(turn.prompt, path):
+            limited, summary = True, converted
+
     if (not turn.confirmed_actions and not limited
             and turn.successful & {"hotel_search", "calendar_list", "email_search", "email_read"}):
         answer = trim_travel_offer(turn.prompt or "", answer)
@@ -484,7 +533,7 @@ async def accept_answer(
                 and not re.search("翻译|复述|原文|之前|上次|引用", turn.prompt or "")):
             answer = "这次修改还没有转交。请说明要改哪项任务，以及要保留或删除的内容。"
     if (not turn.confirmed_actions and not limited and _STATION_LEG.search(answer)
-            and re.search("发车|列车|车票|车程|火车|高铁|出站|到站|车次|赶车|乘车|接站", turn.prompt or "")):
+            and not re.search("翻译|原话|引用", turn.prompt or "")):
         history = await run.tree.get_recent_branch(run.session_id, run.head, limit=36)
         answer = ground_station_names(answer, history)
     front_draft = run.plan and run.plan.advice_only and run.plan.history_review_note == "front_draft"
@@ -519,6 +568,16 @@ async def accept_answer(
                 "method": "structured_read", "degraded": False,
             }
             await run.emit("evidence_judged", step=run.step, evidence=run.evidence)
+        elif _unconfirmed_write(turn, text):
+            run.evidence = {
+                "status": "unverified", "method": "missing_write_receipt", "degraded": False,
+            }
+            await run.emit("evidence_judged", step=run.step, evidence=run.evidence)
+        elif conflicting_prices(text, turn.prices):
+            run.evidence = {
+                "status": "unverified", "method": "price_mismatch", "degraded": False,
+            }
+            await run.emit("evidence_judged", step=run.step, evidence=run.evidence)
         else:
             current_evidence = list(dict.fromkeys([*turn.snippets, *turn.failed_notes, *turn.confirmed_actions]))
             prior_evidence = (
@@ -534,9 +593,10 @@ async def accept_answer(
         span.set_attribute("evidence.status", run.evidence["status"])
     if await run.apply_steering():
         return None
-    reviewed = None
+    # A second summary model also cannot certify this turn's writes.
+    reviewed = "" if run.evidence.get("method") in {"missing_write_receipt", "price_mismatch"} else None
     if (
-        run.is_task and can_retry and not limited and not turn.limited and not turn.evidence_retries
+        reviewed is None and run.is_task and can_retry and not limited and not turn.limited and not turn.evidence_retries
         and not run.evidence.get("degraded")
         and run.evidence.get("status") == "unverified"
     ):

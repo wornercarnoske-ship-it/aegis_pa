@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import math
-import re
 from collections import Counter
 
 from sqlalchemy import select, text
@@ -16,6 +15,7 @@ from aegis_pa.memory.contracts import Query
 from aegis_pa.memory.markdown_memory import STATE, MarkdownMemory, parse_state, time_weight
 from aegis_pa.memory.vector_backend import PgVectorBackend, VectorIndexBackend, VectorUnavailable
 from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded
+from aegis_pa.text_terms import identifiers, query_terms
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ async def encode(encoder, texts):
         len(v) != 768 or not all(map(math.isfinite, v)) for v in vectors
     ):
         raise ValueError("Expected finite 768-dimensional embeddings")
-    if space == "deterministic-ngram-fallback" and encoder.backend_name != space:
+    if space.startswith("deterministic-ngram-fallback") and encoder.backend_name != space:
         raise RuntimeError("Primary embedding unavailable")
     return space + ":v1", vectors
 
@@ -52,7 +52,7 @@ class Retrieval:
         self.memory = MarkdownMemory(DatabaseArtifactStore(db))
 
     async def _lexical(self, db, base, query):
-        words = list(dict.fromkeys(terms(query)))[:48]
+        words = list(dict.fromkeys(query_terms(query)))[:48]
         if not words:
             return []
         if self.db.is_postgres:
@@ -136,6 +136,18 @@ class Retrieval:
 
     async def search(self, f: Query, *, track: bool = True):
         q = clean(f.query)
+        tokens = terms(q)
+        if not tokens:
+            return dict(
+                status="no_evidence",
+                hits=[],
+                ranker="none",
+                embedding=None,
+                candidates=0,
+                lexical=0,
+                semantic=0,
+                vector_degraded=False,
+            )
         conditions = source_filters(f)
         if f.source_id:
             conditions.append(Source.id == f.source_id)
@@ -144,7 +156,8 @@ class Retrieval:
             .join(Source, Source.id == Segment.source_id)
             .where(*conditions, *Segment.scope(), Segment.revision == Source.revision)
         )
-        code = re.search(r"\b[A-Za-z]{1,10}[-_]?\d{3,}(?:[-_]\d+)*\b", q)
+        codes = identifiers(q)
+        code = min(codes, key=lambda c: (-len(c), c)) if codes else None
         vector = []
         vector_degraded = False
         space = None
@@ -161,9 +174,7 @@ class Retrieval:
             exact = list(
                 (
                     await db.scalars(
-                        base.where(
-                            Segment.excerpt.icontains(code[0] if code else q, autoescape=True)
-                        )
+                        base.where(Segment.excerpt.icontains(code or q, autoescape=True))
                         .order_by(Source.started_at.desc(), Segment.id)
                         .limit(10)
                     )
@@ -177,7 +188,7 @@ class Retrieval:
                     vector_degraded = True
                     logger.warning("Memory search limited to scoped SQL evidence")
             # Supplement rather than constrain by summary; details may be missing from it.
-            words = [w for w in dict.fromkeys(terms(q)) if len(w) > 1][:12]
+            words = list(dict.fromkeys(tokens))[:12]
             from sqlalchemy import or_
 
             nearby = []
@@ -248,7 +259,7 @@ class Retrieval:
             items.sort(key=lambda i: i["rrf_score"], reverse=True)
         mode = "rrf"
         if code:
-            items = [i for i in items if code[0].casefold() in i["excerpt"].casefold()]
+            items = [i for i in items if codes <= identifiers(i["excerpt"])]
         if f.rerank and len(items) > 1 and not code:
             try:
                 async with asyncio.timeout(4):

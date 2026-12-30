@@ -13,6 +13,7 @@ from test_workbench_assistant import MAIN, STREAM, browser
 from workbench import workbench
 
 from aegis_pa.config import Settings
+from aegis_pa.connectors.travel_hotel import hotel_cache_key
 from aegis_pa.db.models import DeliveryOutboxRecord
 
 pytestmark = pytest.mark.skipif(
@@ -77,7 +78,7 @@ async def test_console_to_stream_hotel_budget_and_private_read(tmp_path):
         assert hotel["route"] == "hotel" and "深圳" in text and "超时" not in text
         assert "参考价" in text or "暂未核实" in text
         print("verified_price", "参考价" in text, flush=True)
-        evidence = await state.redis_cp.cache_get("hotel:深圳::500:None:")
+        evidence = await state.redis_cp.cache_get(hotel_cache_key("深圳", max_price_cny=500))
         assert evidence and evidence["details"]["sources"]
         assert evidence["details"]["max_price_cny"] == 500
         assert evidence["details"]["hotels"], "No evidence-backed options extracted"

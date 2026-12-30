@@ -141,6 +141,7 @@ class Profile(Owned, Base):
     status: Mapped[str] = mapped_column(String(16))
     origin: Mapped[str] = mapped_column(String(24))
     source_node: Mapped[str | None] = mapped_column(String(64))
+    proposal: Mapped[dict | None] = mapped_column(JSON)
     evidence_id: Mapped[str | None] = mapped_column(String(64), index=True)
     valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

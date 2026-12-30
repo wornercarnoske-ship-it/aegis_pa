@@ -15,7 +15,6 @@ from aegis_pa.qa.capabilities.common.model_steps import MODEL_OUTPUT_METADATA
 from aegis_pa.qa.language import normalize_language
 from aegis_pa.qa.orchestrator.decision import BackgroundWork, PersonalRead, RouterDecision
 
-
 _SAFETY_TOPICS = frozenset({"self_harm_support", "unsafe_request_refusal"})
 _PRIVATE_TOPIC = "unsupported_private_action"
 # 仅包含通用受限服务；产品问答走整体知识库匹配，Router 不得为它选择单个 topic。
@@ -123,8 +122,8 @@ def _field_set_diff(payload: dict, history_turns: int = 0) -> dict[str, object] 
     # 写了就放行，漏写按 fast 处理，不因为这个辅助字段让整题校验失败。
     if intent == "websearch" and "search_effort" in payload:
         expected = expected | {"search_effort"}
-    if intent == "assistant" and "instant" in payload:
-        expected = expected | {"instant"}
+    if intent == "assistant" and "goals" in payload:
+        expected = expected | {"goals"}
     actual = frozenset(payload)
     if actual == expected:
         return None
@@ -262,17 +261,36 @@ def validate_router_decision(
         if not allow_assistant:
             return ValidationResult(None, ["intent_conflict"], protection)
         capability = payload.get("capability")
+        # The immediate lookup is a verbatim span, never a tool argument.
+        # Normalize to the single internal representation before validation.
+        lookups = payload.keys() & {"weather", "time"}
+        if lookups:
+            if len(lookups) != 1 or "goals" in payload:
+                return ValidationResult(None, ["field_set_conflict"], protection)
+            kind = lookups.pop()
+            payload["goals"] = [{"kind": kind, "source": payload.pop(kind)}]
         if not isinstance(capability, str) or capability not in _PA_DEPS:
             return ValidationResult(None, ["schema_validation_error"], protection)
+        # Some providers echo the public search tier on a read-only
+        # report. Discard it. Nothing here can grant search or write access.
+        if capability in {"research", "synthesis"} and payload.get("search_effort") in ("fast", "low"):
+            del payload["search_effort"]
+            corrections.append("ignored:report_search_effort")
         payload.setdefault("route", "assistant")
         payload.setdefault("freshness", "not_applicable")
         payload.setdefault("data_dependency", _PA_DEPS[capability])
-        if "instant" in payload and (
-            capability not in get_args(BackgroundWork) or payload["instant"] is None
+        if "goals" in payload and (
+            capability not in (*get_args(BackgroundWork), *get_args(PersonalRead)) or payload["goals"] is None
         ):
             return ValidationResult(None, ["field_set_conflict"], protection)
-    elif "capability" in payload or "instant" in payload:
+    elif "capability" in payload or "goals" in payload:
         return ValidationResult(None, ["field_set_conflict"], protection)
+    # A compact history answer is tool-free. Only this exact shape
+    # may omit the fixed fields. Conflicting or extra fields still fail.
+    if (history_turns and set(payload) == {"intent", "history_answerable"}
+            and payload["intent"] == "direct_answer" and payload["history_answerable"] is True):
+        payload.update(route="model", data_dependency="none", freshness="stable", answer_form="direct")
+        corrections.append("expanded:history_answer")
     # Router 用布尔值回答是否依赖历史，下游仍使用原来的枚举。
     if "depends_on_history" in payload:
         depends_on_history = payload.pop("depends_on_history")
@@ -441,14 +459,14 @@ def validate_router_decision(
         )
 
     # 四个服务语种的常见短码可安全规范成 ll-RR；其他目标语种仍须完整 ll-RR。
-    for field in ("answer_language", "target_language"):
-        value = getattr(decision, field)
+    for language_key in ("answer_language", "target_language"):
+        value = getattr(decision, language_key)
         if value is not None:
             canonical = _canonical_language(value)
             if canonical is not None:
                 if canonical != value:
-                    corrections.append(f"normalized:{field}")
-                setattr(decision, field, canonical)
+                    corrections.append(f"normalized:{language_key}")
+                setattr(decision, language_key, canonical)
 
     # 第四步：同一模型包含所有可选字段，但每个业务场景只能出现自己的精确字段集合。
     if field_diff is not None:

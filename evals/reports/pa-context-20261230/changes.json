@@ -1,0 +1,56 @@
+[
+  {
+    "file": "backend/src/aegis_pa/intent/controls.py",
+    "measured": "re.*",
+    "before": 13,
+    "after": 7
+  },
+  {
+    "file": "backend/src/aegis_pa/runtime/resident_actions.py",
+    "measured": "re.*",
+    "before": 27,
+    "after": 13
+  },
+  {
+    "file": "backend/src/aegis_pa/runtime/model_step.py",
+    "measured": "re.*",
+    "before": 18,
+    "after": 3
+  },
+  {
+    "file": "backend/src/aegis_pa/intent/router.py",
+    "measured": "re.*",
+    "before": 2,
+    "after": 1
+  },
+  {
+    "file": "backend/src/aegis_pa/runtime/task_dialog.py",
+    "measured": "re.*",
+    "before": 112,
+    "after": 110
+  },
+  {
+    "file": "backend/src/aegis_pa/runtime/task_dialog.py",
+    "measured": "_PROMPT",
+    "before": 1156,
+    "after": 379
+  },
+  {
+    "file": "backend/src/aegis_pa/memory/dialog.py",
+    "measured": "GUIDE",
+    "before": 1011,
+    "after": 297
+  },
+  {
+    "file": "backend/src/aegis_pa/qa/orchestrator/prompts/assistant.md",
+    "measured": "md",
+    "before": 1981,
+    "after": 663
+  },
+  {
+    "file": "backend/src/aegis_pa/qa/orchestrator/prompts/history.md",
+    "measured": "md",
+    "before": 2627,
+    "after": 535
+  }
+]

@@ -266,7 +266,7 @@ class ToolRegistry:
         visible = self._specs | self._tenant_tools.get(get_tenant_context().namespace, {})
         for k in sorted(visible):
             spec = visible[k]
-            if spec.required_google_capability and not local_sandbox_enabled:
+            if spec.required_google_capability and (not local_sandbox_enabled or any((granted_google_caps or {}).values())):
                 if not (granted_google_caps or {}).get(spec.required_google_capability, False):
                     continue
             out.append(spec)
@@ -449,6 +449,9 @@ class ToolRegistry:
 
             if item.needs_approval:
                 item.blocked_reason = "HITL_APPROVAL_REQUIRED"
+            if (not item.blocked_reason and item.spec and item.spec.required_google_capability
+                    and item.spec not in await self.visible_specs()):
+                item.blocked_reason = "所需授权已失效，请重新授权。"
             if item.blocked_reason is not None or item.spec is None:
                 latency = round((time.perf_counter() - t0) * 1000, 1)
                 METRIC_TOOL_CALLS_TOTAL.labels(

@@ -122,12 +122,36 @@ def register_email_tools(
 
     async def email_search(args: dict[str, Any]) -> ToolOutcome:
         query = str(args.get("query") or "").strip()
+        exact = args.get("subject_exact")
+        if exact is not None and (
+            not isinstance(exact, str) or not exact.strip() or len(exact) > 120
+            or any(ch in exact for ch in ('"', "\\", "\n", "\r"))
+        ):
+            return ToolOutcome("请提供单个完整邮件主题。", ok=False)
         folder = str(args.get("folder") or "INBOX").upper()
         limit = max(1, min(20, int(args.get("max_results") or 8)))
+
+        def boundary(key):
+            if not args.get(key):
+                return None
+            value = datetime.fromisoformat(args[key])
+            if value.tzinfo is None:
+                raise ValueError("邮件筛选时间必须带时区")
+            return value.astimezone(timezone.utc)
+
+        after, before = boundary("received_after"), boundary("received_before")
+        if after and before and after >= before:
+            raise ValueError("邮件筛选区间无效")
         backend = await _gmail_backend(need_write=False)
 
         if backend == "gmail":
             q_parts = []
+            if after:
+                q_parts.append(f"after:{int(after.timestamp())}")
+            if before:
+                q_parts.append(f"before:{int(before.timestamp())}")
+            if exact:
+                q_parts.append(f'subject:"{exact}"')
             if query:
                 q_parts.append(query)
             if folder == "SENT":
@@ -181,6 +205,8 @@ def register_email_tools(
                 }
 
             fetched = await asyncio.gather(*(_fetch_meta(stub) for stub in msg_stubs[:limit]))
+            if exact and any(item is None for item in fetched):
+                return ToolOutcome("邮件检索结果不完整。", ok=False)
             items: list[dict[str, Any]] = [item for item in fetched if item is not None]
             source = "gmail_api"
         elif backend == "sandbox":
@@ -192,6 +218,12 @@ def register_email_tools(
                 )
                 if folder != "ALL":
                     stmt = stmt.where(LocalEmailRecord.folder == folder)
+                if exact:
+                    stmt = stmt.where(LocalEmailRecord.subject == exact)
+                if after:
+                    stmt = stmt.where(LocalEmailRecord.received_at >= after)
+                if before:
+                    stmt = stmt.where(LocalEmailRecord.received_at < before)
                 if query:
                     tokens = [t.strip() for t in re.split(r"[\s,，]+", query) if t.strip() and t.upper() != "OR"]
                     conds = []
@@ -610,6 +642,8 @@ def register_email_tools(
                 "properties": {
                     "query": {"type": "string", "description": "搜索关键词，如 '航班 确认单' 或发件人邮箱"},
                     "folder": {"type": "string", "enum": ["INBOX", "SENT", "DRAFTS"], "description": "文件夹，默认 INBOX"},
+                    "received_after": {"type": "string", "description": "含起始时刻 ISO8601，带时区"},
+                    "received_before": {"type": "string", "description": "不含结束时刻 ISO8601，带时区"},
                     "max_results": {"type": "integer", "minimum": 1, "maximum": 20, "description": "最大返回数，默认 8"},
                 },
             },

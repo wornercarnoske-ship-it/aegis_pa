@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -165,6 +166,17 @@ class SkillRun(Contract):
 
 
 class PersonalRequest(Contract):
+    reference_time: AwareDatetime | None = None
+    timezone: str = Field(default="Asia/Shanghai", min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def valid_zone(self):
+        try:
+            ZoneInfo(self.timezone)
+        except (ValueError, KeyError) as exc:
+            raise ValueError("无效时区") from exc
+        return self
+
     query: str = Field(min_length=1, max_length=2000)
     language: str = Field(default="zh-CN", pattern=r"^[a-zA-Z-]{2,20}$")
     context: str = Field(default="default", min_length=1, max_length=160)

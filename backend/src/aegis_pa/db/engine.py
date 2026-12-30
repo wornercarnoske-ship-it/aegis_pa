@@ -111,7 +111,7 @@ class DatabaseManager:
                     await conn.execute(text(statement))
 
             per_table_migrations: dict[str, list[tuple[str, str]]] = {
-                "pa_profile_revisions": [("source_node","VARCHAR(64)")],
+                "pa_profile_revisions": [("source_node","VARCHAR(64)"), ("proposal", "JSON")],
                 "sessions": [
                     ("steering_json", "TEXT DEFAULT '[]'"),
                     ("plan_steps_json", "TEXT DEFAULT '[]'"),
@@ -170,6 +170,7 @@ class DatabaseManager:
                 "pa_vector_replicas": [("generation", "VARCHAR(64)"), ("space", "VARCHAR(128)")],
                 "pa_memory_jobs": [("vector_target", "VARCHAR(64)")],
                 "memory_items": [
+                    ("search_terms", "TEXT"),
                     ("pg_vector_target", "VARCHAR(64)"),
                     ("vector_target", "VARCHAR(64)"),
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
@@ -226,6 +227,8 @@ class DatabaseManager:
                 for tbl, cols in per_table_migrations.items():
                     for col, ddl in cols:
                         await conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col} {ddl}"))
+                await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_daily_terms ON memory_items "
+                                        "USING gin (to_tsvector('simple',search_terms))"))
                 await conn.execute(text("ALTER TABLE subagent_tasks ALTER COLUMN status TYPE VARCHAR(32)"))
                 # Expand connector_grants.provider length for scoped keys when migrated from legacy schema
                 try:

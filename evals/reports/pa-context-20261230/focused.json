@@ -1,0 +1,842 @@
+[
+  {
+    "source_sha256": "1e581b5e8b8002363cf22b991b1445895dcd5dec9d7f905e96da46b059435344",
+    "main_only": true,
+    "cases": {
+      "J14": {
+        "passed": false,
+        "failed_turns": [
+          "5"
+        ],
+        "time_s": 77.37,
+        "product_calls": 10,
+        "interruptions": 0,
+        "model_errors": {},
+        "receipt_sha256": "a97d8a94e006a70397be07bbff4c4847a95c0f8877081c61491b2d8fe45893e0",
+        "steps": [
+          {
+            "n": 1,
+            "status": "completed",
+            "tools": [
+              "hotel_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "completed",
+            "tools": [
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 4,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "completed",
+            "tools": [],
+            "ok": false
+          },
+          {
+            "n": 6,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          }
+        ]
+      },
+      "P15": {
+        "passed": false,
+        "failed_turns": [
+          "3",
+          "8",
+          "9"
+        ],
+        "time_s": 141.63,
+        "product_calls": 14,
+        "interruptions": 2,
+        "model_errors": {},
+        "receipt_sha256": "c7ba133c109351ed9cc3ab2c0a710b0132495aec778d3982855f78f1e84ca9e9",
+        "steps": [
+          {
+            "n": 1,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "completed",
+            "tools": [],
+            "ok": false
+          },
+          {
+            "n": 4,
+            "status": "RUNNING",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 6,
+            "status": "RUNNING",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 7,
+            "status": "task_steered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 8,
+            "status": "completed",
+            "tools": [
+              "history_search"
+            ],
+            "ok": false
+          },
+          {
+            "n": 9,
+            "status": "task_steered",
+            "tools": [],
+            "ok": false
+          },
+          {
+            "n": 10,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          }
+        ]
+      },
+      "W14": {
+        "passed": true,
+        "failed_turns": [],
+        "time_s": 152.9,
+        "product_calls": 13,
+        "interruptions": 0,
+        "model_errors": {},
+        "receipt_sha256": "1fa1254e98729c5ab1bb3d09cd9a34490d0962f2b664ae167b93fd6e26025b21",
+        "steps": [
+          {
+            "n": 1,
+            "status": "awaiting_approval",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "SUCCEEDED",
+            "tools": [
+              "calendar_create_event"
+            ],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "completed",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 4,
+            "status": "completed",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "awaiting_approval",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 6,
+            "status": "SUCCEEDED",
+            "tools": [
+              "calendar_create_event"
+            ],
+            "ok": true
+          },
+          {
+            "n": 7,
+            "status": "completed",
+            "tools": [
+              "calendar_list"
+            ],
+            "ok": true
+          }
+        ]
+      },
+      "M15": {
+        "passed": true,
+        "failed_turns": [],
+        "time_s": 141.52,
+        "product_calls": 9,
+        "interruptions": 0,
+        "model_errors": {},
+        "receipt_sha256": "2c99a425abc123c75189cccd72ec3155a6054a29aab228b49eddf2b507d3ff84",
+        "steps": [
+          {
+            "n": 1,
+            "status": "answered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "answered",
+            "tools": [
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 4,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 6,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 7,
+            "status": "answered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 8,
+            "status": "answered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 9,
+            "status": "answered",
+            "tools": [
+              "calendar_list"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "source_sha256": "46956ca93d9fbae3ba962ee5d6dcf523109a2b807b50ec8b477a1e4cdaa871cd",
+    "main_only": true,
+    "cases": {
+      "J14": {
+        "passed": false,
+        "failed_turns": [
+          "5"
+        ],
+        "time_s": 57.25,
+        "product_calls": 10,
+        "interruptions": 0,
+        "model_errors": {},
+        "receipt_sha256": "92d293273e038ffc29bb165d7fdc7c8876fa7f3768ba4445a2f6d0ea37839104",
+        "steps": [
+          {
+            "n": 1,
+            "status": "completed",
+            "tools": [
+              "hotel_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "completed",
+            "tools": [
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 4,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "completed",
+            "tools": [],
+            "ok": false
+          },
+          {
+            "n": 6,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          }
+        ]
+      },
+      "P15": {
+        "passed": true,
+        "failed_turns": [],
+        "time_s": 60.88,
+        "product_calls": 14,
+        "interruptions": 0,
+        "model_errors": {},
+        "receipt_sha256": "f94cccca518f003ad39e4d1e2f9fcd4aa774d82ba0ef4632cc01c4c17077ce5c",
+        "steps": [
+          {
+            "n": 1,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 4,
+            "status": "RUNNING",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 6,
+            "status": "RUNNING",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 7,
+            "status": "task_steered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 8,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 9,
+            "status": "task_steered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 10,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          }
+        ]
+      },
+      "W14": {
+        "passed": true,
+        "failed_turns": [],
+        "time_s": 89.84,
+        "product_calls": 13,
+        "interruptions": 0,
+        "model_errors": {},
+        "receipt_sha256": "ceb352b2d2d167b53615282dd1c3ed6a97b9bc3e04a1a6536d1f8fbedd2a8b9c",
+        "steps": [
+          {
+            "n": 1,
+            "status": "awaiting_approval",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "SUCCEEDED",
+            "tools": [
+              "calendar_create_event"
+            ],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "completed",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 4,
+            "status": "completed",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "awaiting_approval",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 6,
+            "status": "SUCCEEDED",
+            "tools": [
+              "calendar_create_event"
+            ],
+            "ok": true
+          },
+          {
+            "n": 7,
+            "status": "completed",
+            "tools": [
+              "calendar_list"
+            ],
+            "ok": true
+          }
+        ]
+      },
+      "M15": {
+        "passed": true,
+        "failed_turns": [],
+        "time_s": 87.58,
+        "product_calls": 10,
+        "interruptions": 0,
+        "model_errors": {},
+        "receipt_sha256": "2b0653956ee2435b0415820e4e4a972e3db6be032b872f5f035bcd1fea470367",
+        "steps": [
+          {
+            "n": 1,
+            "status": "answered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "answered",
+            "tools": [
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 4,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 6,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 7,
+            "status": "answered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 8,
+            "status": "answered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 9,
+            "status": "answered",
+            "tools": [
+              "calendar_list"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "source_sha256": "d480c93498ad404a60bd61fc45d45accc8144c858b1184ed2cb93ca6cae2747d",
+    "main_only": true,
+    "cases": {
+      "J14": {
+        "passed": true,
+        "failed_turns": [],
+        "time_s": 52.53,
+        "product_calls": 10,
+        "interruptions": 0,
+        "model_errors": {},
+        "receipt_sha256": "3bfa4ed73b9b7bb352a3eb861c696b4bd4c01d6df05c904b9e890fccc807448d",
+        "steps": [
+          {
+            "n": 1,
+            "status": "completed",
+            "tools": [
+              "hotel_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "completed",
+            "tools": [
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 4,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 6,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          }
+        ]
+      },
+      "P15": {
+        "passed": true,
+        "failed_turns": [],
+        "time_s": 52.52,
+        "product_calls": 14,
+        "interruptions": 1,
+        "model_errors": {},
+        "receipt_sha256": "de74b0cb9980be61547ac9694af77c5a18493bc51ea201fa6bf5d5ce180a39ec",
+        "steps": [
+          {
+            "n": 1,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 4,
+            "status": "RUNNING",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 6,
+            "status": "RUNNING",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 7,
+            "status": "task_steered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 8,
+            "status": "completed",
+            "tools": [
+              "history_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 9,
+            "status": "task_steered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 10,
+            "status": "completed",
+            "tools": [],
+            "ok": true
+          }
+        ]
+      },
+      "W14": {
+        "passed": true,
+        "failed_turns": [],
+        "time_s": 72.3,
+        "product_calls": 12,
+        "interruptions": 0,
+        "model_errors": {},
+        "receipt_sha256": "cc7057249af40959cd71472e3bf5f7f7b0ce4b1f20276dedbcecf2d5df02a926",
+        "steps": [
+          {
+            "n": 1,
+            "status": "awaiting_approval",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "SUCCEEDED",
+            "tools": [
+              "calendar_create_event"
+            ],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "completed",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 4,
+            "status": "completed",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "awaiting_approval",
+            "tools": [
+              "calendar_check_conflicts"
+            ],
+            "ok": true
+          },
+          {
+            "n": 6,
+            "status": "SUCCEEDED",
+            "tools": [
+              "calendar_create_event"
+            ],
+            "ok": true
+          },
+          {
+            "n": 7,
+            "status": "completed",
+            "tools": [
+              "calendar_list"
+            ],
+            "ok": true
+          }
+        ]
+      },
+      "M15": {
+        "passed": true,
+        "failed_turns": [],
+        "time_s": 66.09,
+        "product_calls": 9,
+        "interruptions": 0,
+        "model_errors": {},
+        "receipt_sha256": "623703158efcd6934965a6bcdce1c7c97e22661584e1b426c7d2794201048027",
+        "steps": [
+          {
+            "n": 1,
+            "status": "answered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 2,
+            "status": "answered",
+            "tools": [
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 3,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 4,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 5,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 6,
+            "status": "answered",
+            "tools": [
+              "calendar_list",
+              "email_search"
+            ],
+            "ok": true
+          },
+          {
+            "n": 7,
+            "status": "answered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 8,
+            "status": "answered",
+            "tools": [],
+            "ok": true
+          },
+          {
+            "n": 9,
+            "status": "answered",
+            "tools": [
+              "calendar_list"
+            ],
+            "ok": true
+          }
+        ]
+      }
+    }
+  }
+]

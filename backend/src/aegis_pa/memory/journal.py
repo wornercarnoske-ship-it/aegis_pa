@@ -47,7 +47,7 @@ class Journal:
         )
         self.items = Items(db)
         self.skills = Skills(self)
-        self.profiles = Profiles(db)
+        self.profiles = Profiles(db, self.vector_backend)
         self.retrieval = Retrieval(
             db, encoder, settings, router, vector_backend=self.vector_backend
         )

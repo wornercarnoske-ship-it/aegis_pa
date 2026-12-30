@@ -6,7 +6,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from aegis_pa.harness.facts import preview
 from aegis_pa.harness.hitl import HITLApprovalManager
 from aegis_pa.harness.observability import traced_span
 from aegis_pa.harness.safety import compute_action_id, probe_injection_signals
@@ -18,7 +20,9 @@ from aegis_pa.runtime.public_review import search_records
 from aegis_pa.runtime.public_search import SEARCH_TOOLS, public_scope
 from aegis_pa.runtime.read_evidence import READ_TOOLS, limited_request
 from aegis_pa.runtime.receipt_evidence import receipt_line
+from aegis_pa.runtime.resident_actions import permitted_tools
 from aegis_pa.runtime.run_state import RunState, TurnState
+from aegis_pa.runtime.session_tree import SteeringPending
 from aegis_pa.runtime.tools import FinalizedToolResult, PreparedCall, ToolRegistry
 
 IDEMPOTENT_READ_TOOLS = READ_TOOLS | frozenset({
@@ -305,6 +309,7 @@ class ToolStep:
         response: LLMResponse,
         turn_id: str,
     ) -> ToolExecContext:
+        allowed = permitted_tools(run.plan, resuming=turn.prompt is None)
         prepared = self.registry.prepare_batch(
             tool_calls=response.tool_calls,
             session_id=run.session_id,
@@ -314,6 +319,7 @@ class ToolStep:
             # or deferred tool call in response to a general advice question.
             visible_names=set() if run.plan and run.plan.advice_only else {
                 spec.name for spec in await self.registry.visible_specs()
+                if allowed is None or (spec.name in allowed and spec.name in turn.offered and self.registry.builtin(spec.name) is spec)
             },
         )
         await guard_requests(run, prepared)
@@ -343,10 +349,42 @@ class ToolStep:
         for call in prepared:
             if call.blocked_reason:
                 continue
+            if run.plan and run.plan.resident_action == "sent_lookup" and call.tool_call.name == "email_search":
+                call.parsed_args["folder"] = "SENT"
             if call.tool_call.name == "weather_forecast":
                 _cover_forecast_date(turn.prompt or "", call.parsed_args)
             if call.tool_call.name == "hotel_search":
                 turn.public.apply_hotel_filters(call.parsed_args)
+            if run.plan and run.plan.reference_time and call.tool_call.name in {
+                "calendar_list", "calendar_check_conflicts", "datetime_calc",
+            }:
+                args = call.parsed_args
+                if run.plan.request_timezone != "Asia/Shanghai":
+                    args.setdefault("timezone", run.plan.request_timezone)
+                if call.tool_call.name == "datetime_calc" and args.get("date_expression"):
+                    from aegis_pa.runtime.relative_dates import resolve_relative_zh_date
+
+                    try:
+                        zone = ZoneInfo(args.get("timezone") or run.plan.request_timezone)
+                    except (KeyError, ValueError, TypeError):
+                        call.blocked_reason = "请确认当地时区。"
+                        continue
+                    reference = datetime.fromisoformat(run.plan.reference_time).astimezone(zone)
+                    day = resolve_relative_zh_date(str(args["date_expression"]), reference.date())
+                    if day:
+                        args["date_expression"] = day.isoformat()
+            if call.tool_call.name == "calendar_create_event":
+                from aegis_pa.runtime.relative_dates import event_span
+
+                try:
+                    if run.plan and run.plan.request_timezone != "Asia/Shanghai":
+                        call.parsed_args.setdefault("timezone", run.plan.request_timezone)
+                        call.action_id = compute_action_id(run.session_id, turn_id, "calendar_create_event", call.parsed_args)
+                    event_span(call.parsed_args)
+                except (KeyError, ValueError, TypeError, AttributeError) as exc:
+                    call.blocked_reason = f"日程时间尚未确认，请用户核对起止时间和时区。{exc}"
+                    call.needs_approval = False
+                    continue
             if call.tool_call.name in {"calendar_list", "calendar_check_conflicts"}:
                 if re.search(r"全部日历|所有日历", turn.prompt or ""):
                     call.parsed_args["calendar_scope"] = "all"
@@ -461,21 +499,14 @@ class ToolStep:
                 args={} if turn.limited else call.parsed_args,
             )
 
+        revision = turn.public.hotel_revision
+
         async def finished(result: FinalizedToolResult) -> None:
-            await run.emit(
-                "tool_result",
-                step=run.step,
-                tool_call_id=result.tool_call_id,
-                tool_name=result.tool_name,
-                risk_level=result.risk_level,
-                action_id=result.action_id,
-                provenance=result.provenance,
-                ok=result.ok,
-                latency_ms=result.latency_ms,
-                tainted=result.tainted,
-                details=result.details,
-                preview=result.content[:400],
-            )
+            if run.is_task and result.tool_name == "hotel_search":
+                # Wait for the task-row guard, so an in-flight correction cannot
+                # arrive after an optimistic success event but before persistence.
+                return
+            await self._emit_tool_result(run, result)
 
         async def execute_w1(item):
             manager = self.approvals or HITLApprovalManager(run.tree.db, self.registry)
@@ -491,6 +522,24 @@ class ToolStep:
             )
         finally:
             public_scope.reset(token)
+        if run.is_task:
+            for result in results:
+                if result.tool_name != "hotel_search":
+                    continue
+                try:
+                    if revision != turn.public.hotel_revision or not run.controller.steering_queue.empty():
+                        raise SteeringPending
+                    # append_node locks the same session row as enqueue_steering.
+                    # Never cache a quote before this transaction has succeeded.
+                    await self._persist_tool_result(run, turn, result, guard=True)
+                except SteeringPending:
+                    result.ok = False
+                    turn.superseded_hotel = True
+                    result.details = {"superseded": True}
+                    result.content = "用户刚补充了条件，旧报价失效。请根据最新条件重新核对。"
+                    result.spill_path = None
+                    await self._persist_tool_result(run, turn, result)
+                await self._emit_tool_result(run, result, quote_revision=revision)
         await self.hooks.run_after_tool_execute(
             session_id=run.session_id,
             run_id=run.run_id,
@@ -498,6 +547,29 @@ class ToolStep:
             results=results,
         )
         return results
+
+    @staticmethod
+    async def _emit_tool_result(run, result, *, quote_revision=None):
+        # Only the verified final answer can deliver task prices. Other tool
+        # events keep their usual details and timing, including inline hotels.
+        deferred = quote_revision is not None
+        status_text = "正在核对最新报价。" if result.ok else "本次未取得有效报价。"
+        if deferred and result.details.get("superseded"):
+            status_text = "条件已更新，旧报价失效。"
+        await run.emit(
+            "tool_result",
+            step=run.step,
+            tool_call_id=result.tool_call_id,
+            tool_name=result.tool_name,
+            risk_level=result.risk_level,
+            action_id=result.action_id,
+            provenance=result.provenance,
+            ok=result.ok,
+            latency_ms=result.latency_ms,
+            tainted=result.tainted,
+            details={"hotel_revision": quote_revision} if deferred else preview(result.details),
+            preview=status_text if deferred else preview(result.content)[:400],
+        )
 
     async def _record(
         self,
@@ -534,7 +606,10 @@ class ToolStep:
                     and self.registry.get_spec(result.tool_name) is spec):
                 if result.tool_name == "dispatch_subagent" and not turn.taint.has_private_data:
                     turn.public.remember_research_links(result.details)
-                line = receipt_line(result.tool_name, result.provenance, result.details)
+                line = receipt_line(
+                    result.tool_name, result.provenance, result.details,
+                    prices=turn.prices, source_id=result.tool_call_id,
+                )
                 if line:
                     turn.receipt_lines.append((result.tool_name, line))
                 if run.is_task and result.provenance == "public_web" and len(turn.search_records) < 10:
@@ -579,7 +654,13 @@ class ToolStep:
             )
         if run.is_task:
             await run.record_progress(result.tool_name, result.ok, result.tool_call_id)
+        if not (run.is_task and result.tool_name == "hotel_search"):
+            await self._persist_tool_result(run, turn, result)
+
+    @staticmethod
+    async def _persist_tool_result(run, turn, result, *, guard=False):
         await run.append(
+            guard_steering=guard,
             node_type="tool_result",
             role="tool",
             content=result.content,
@@ -591,6 +672,7 @@ class ToolStep:
             turn_index=run.step,
             meta={
                 "ok": result.ok,
+                **({"hotel_revision": turn.public.hotel_revision} if result.tool_name == "hotel_search" else {}),
                 "risk_level": result.risk_level,
                 "latency_ms": result.latency_ms,
                 "spill_path": result.spill_path,

@@ -4,10 +4,11 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
 from aegis_pa.qa.capabilities.chat.schema import ChatParams
-from aegis_pa.qa.capabilities.translation.schema import TranslationParams
 from aegis_pa.qa.capabilities.knowledge_base.schema import KnowledgeBaseParams
+from aegis_pa.qa.capabilities.translation.schema import TranslationParams
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,8 +16,8 @@ class AssistantHints:
     """Expose state, never account IDs, task goals or private evidence, to the router."""
 
     hotel_pending: bool = False
+    hotel_previous: bool = False
     active_tasks: bool = False
-    two_clauses: bool = False
 
 
 PersonalRead = Literal[
@@ -28,6 +29,14 @@ AssistantCapability = (
     | BackgroundWork
     | Literal["hotel", "payment", "alarm", "task_control", "task_status", "task_cancel", "task_continue"]
 )
+
+
+class Goal(BaseModel):
+    """Only verbatim spans may be promoted to subrequests by the binder."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: BackgroundWork | PersonalRead | Literal["time", "weather"]
+    source: str = Field(min_length=1, max_length=2000)
+    relation: Literal["independent", "same_location", "conditional", "dependent"] = "independent"
 
 
 class RouterDecision(BaseModel):
@@ -57,7 +66,7 @@ class RouterDecision(BaseModel):
         "assistant",
     ]
     capability: AssistantCapability | None = None
-    instant: Literal["weather_first", "weather_last", "time_first", "time_last"] | None = None
+    goals: list[Goal] | None = Field(default=None, min_length=1, max_length=6)
     # 答案依赖多新的信息；近期新闻必须是 recent，稳定直答不能伪装成实时查询。
     freshness: Literal["not_applicable", "stable", "current", "recent"]
     # Router 自报的数据依赖；这里只检查它是否符合当前 intent 的合同。

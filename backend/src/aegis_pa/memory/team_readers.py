@@ -66,13 +66,15 @@ def within(date, f):
     return (not f.start or utc(stamp) >= f.start) and (not f.end or utc(stamp) < f.end)
 
 
-async def external(j, role, topic, day, f):
+async def external(j, role, topic, day, f, timezone="Asia/Shanghai"):
     # The model receives no tools. The server chooses one fixed, built-in read for this role.
     spec = j.registry.builtin(TOOLS[role])
     if not spec or spec.risk_level != "R0":
         raise PermissionError
     if role == "calendar":
         args = {"start_date": day, "end_date": day}
+        if timezone != "Asia/Shanghai":
+            args["timezone"] = timezone
     elif role == "research":
         args = {"query": topic, "max_results": 4}
     else:
@@ -80,6 +82,10 @@ async def external(j, role, topic, day, f):
         if topic and not key.strip():
             raise ValueError("Invalid mail filter")
         args = {"folder": "SENT" if role == "sent" else "INBOX", "query": key, "max_results": 6}
+        if f.start:
+            args["received_after"] = f.start.isoformat()
+        if f.end:
+            args["received_before"] = f.end.isoformat()
     result = await spec.handler(args)
     if not result.ok:
         raise PermissionError
@@ -116,9 +122,9 @@ async def external(j, role, topic, day, f):
     return facts, source.startswith("local"), False
 
 
-async def collect(j, role, topic, question, day, f):
+async def collect(j, role, topic, question, day, f, timezone="Asia/Shanghai"):
     if role in TOOLS:
-        return await external(j, role, topic, day, f)
+        return await external(j, role, topic, day, f, timezone)
     if role in ITEMS:
         items = await j.items.query(
             ItemQuery(
@@ -318,6 +324,7 @@ async def run_reader(
     end=None,
     project="",
     day="",
+    timezone="Asia/Shanghai",
     use_model=False,
     grant_key="",
 ):
@@ -337,7 +344,7 @@ async def run_reader(
             "partial": True,
             "facts": [],
         }
-    facts, local, truncated = await collect(j, role, topic, question, day, f)
+    facts, local, truncated = await collect(j, role, topic, question, day, f, timezone)
     records = [x for x in facts if x.get("text")][:6]
     if kind == "brief" and role == "account":
         records = [

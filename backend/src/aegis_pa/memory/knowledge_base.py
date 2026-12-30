@@ -12,11 +12,11 @@ from statistics import fmean
 
 from aegis_pa.config import REPO_ROOT, Settings
 from aegis_pa.llm.embeddings import EMBEDDING_DIM, LocalEmbeddingService, cosine_similarity
-from aegis_pa.memory.common import terms
 from aegis_pa.memory.retrieval import rrf_scores
 from aegis_pa.memory.vector_backend import VectorUnavailable
 from aegis_pa.runtime.deadline import DeadlineClient
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
+from aegis_pa.text_terms import query_terms, terms
 
 FAQ_PATH = REPO_ROOT / "workspace/kb/halliday_product_faq.json"
 MODES = ("lexical", "vector", "hybrid_rrf", "hybrid_rerank")
@@ -242,11 +242,11 @@ class KnowledgeBaseIndex:
         original = _query_text(query)
         query = _compact_codes(original)
         keys = [k for k, doc in self.docs.items() if doc["acl_role"] in ACCESS[acl_role]]
-        words = set(terms(query))
+        words = set(query_terms(query))
         lexical, vector = {}, {}
         space = method = "none"
         degraded = False
-        if keys and query:
+        if keys and words:
             if mode != "vector":
                 lexical = _bm25(words, {k: self.counts[k] for k in keys})
             if mode != "lexical":
@@ -285,7 +285,7 @@ class KnowledgeBaseIndex:
 
         if min_score is None:
             min_score = (
-                0.16 if space == "deterministic-ngram-fallback" and mode == "vector" else 0.40
+                0.16 if space.startswith("deterministic-ngram-fallback") and mode == "vector" else 0.40
             )
         for prefix, version, explicit in _codes(original):
             code = prefix + version

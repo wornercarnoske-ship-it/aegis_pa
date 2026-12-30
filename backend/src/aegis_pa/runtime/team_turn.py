@@ -22,7 +22,10 @@ async def team_response(journal, run: RunState, turn: TurnState) -> LLMResponse:
     outcome = await until_cancelled(
         answer_team(
             journal,
-            PersonalRequest(query=turn.prompt, mode="team", context="session:" + run.session_id),
+            PersonalRequest(
+                query=turn.prompt, mode="team", context="session:" + run.session_id,
+                reference_time=run.plan.reference_time, timezone=run.plan.request_timezone,
+            ),
             deadline=run.clock,
         ),
         run.controller.cancel_event.wait(),

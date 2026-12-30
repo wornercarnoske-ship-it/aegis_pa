@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
+import httpx
 from sqlalchemy import or_, select
 
 from aegis_pa.db.memory import Segment, Source, now, utc
+from aegis_pa.harness.facts import omit_unrequested_codes, supported_claims
 from aegis_pa.memory.common import Conflict, budget, clean, ident, parse_object, source_filters
 from aegis_pa.memory.contracts import Filter, ItemQuery, PersonalRequest, Query, SkillRun
 from aegis_pa.memory.skills import TEMPLATES
-from aegis_pa.runtime.relative_dates import resolve_relative_zh_date
+from aegis_pa.runtime.relative_dates import DATE, clock_interval, resolve_interval
 
 ZONE = ZoneInfo("Asia/Shanghai")
 WRITE = re.compile(
@@ -31,40 +33,33 @@ _SENT_MAIL_READ = re.compile(
 )
 
 
+def sent_count_subject(query: str) -> str | None:
+    """Only accept a complete read with one literal subject, never a Gmail expression."""
+    if "主题" not in query:
+        return None
+    text = query.strip()
+    match = re.fullmatch(
+        r'([^「“"]+)主题(?:恰好|正好)?(?:为|是|等于)?\s*[「“"]([^「」“”"\\\r\n]{1,120})[」”"]'
+        r'(?:的邮件)?(?:有|共|共有)?(?:几封|多少封|多少邮件)[？?，,。 ]*'
+        r'(?:(?:只说|只报|只返回)数量[，, ]*)?(?:(?:不要|别)发(?:信|送邮件))?[。！! ]*',
+        text,
+    )
+    if not match or not match[2].strip():
+        return None
+    if {"「": "」", "“": "”", '"': '"'}[text[match.start(2) - 1]] != text[match.end(2)]:
+        return None
+    folder = DATE.sub("", match[1]).replace("Gmail", "").replace(" ", "").strip("，,")
+    if not _SENT_MAIL_READ.fullmatch(folder.removeprefix("只")):
+        return None
+    return match[2]
+
+
 def sent_mail_read(query: str) -> bool:
-    return bool(_SENT_MAIL_READ.fullmatch(query.strip()))
+    return bool(_SENT_MAIL_READ.fullmatch(query.strip()) or sent_count_subject(query))
 
 
-DATE = re.compile(
-    r"\d{4}-\d\d-\d\d|下下周[一二三四五六日天]|下周[一二三四五六日天]|本周[一二三四五六日天]|昨天|今天|明天|后天|上周[一二三四五六日天]?|上个月|上月|本月|这周|本周|tomorrow|today|yesterday|last week|last month",
-    re.I,
-)
-
-
-def interval(q):
-    local = now().astimezone(ZONE)
-    match = DATE.search(re.sub(r"(查|看|问|算)(?:一下|下)(?=下周)", "", q))
-    if not match:
-        return None, None
-    label = match[0].lower()
-    start = local.replace(hour=0, minute=0, second=0, microsecond=0)
-    if label in ("上个月", "本月", "上月", "last month"):
-        month = start.replace(day=1)
-        if label == "本月":
-            return month, (month + timedelta(days=32)).replace(day=1)
-        return (month - timedelta(days=1)).replace(day=1), month
-    if label in ("本周", "这周", "上周", "last week"):
-        monday = start - timedelta(days=local.weekday() + 7 * int(label in ("上周", "last week")))
-        return monday, monday + timedelta(days=7)
-    base = local.date()
-    if label.startswith("上周"):
-        label = "本周" + label[2:]
-        base -= timedelta(days=7)
-    day = resolve_relative_zh_date(label, base)
-    if not day:
-        raise ValueError("无效日期")
-    start = datetime.combine(day, datetime.min.time(), ZONE)
-    return start, start + timedelta(days=1)
+def interval(q, reference=None, timezone="Asia/Shanghai"):
+    return resolve_interval(q, reference or now(), timezone)
 
 
 def classify(p: PersonalRequest):
@@ -86,7 +81,7 @@ def classify(p: PersonalRequest):
         ("decisions", r"决定|决策|最终|结论|定在|decisions?"),
         ("preferences", r"偏好|习惯|预算|画像|preferences?"),
         ("email", r"邮件|邮箱|gmail|e-?mail|inbox"),
-        ("calendar", r"日历|日程|空闲|会议|安排|有空|calendar|schedule|meeting"),
+        ("calendar", r"日历|日程|空闲|会议|安排|有空|calendar|schedule|meeting|\bam i (?:free|available)\b"),
     ):
         if re.search(pattern, q, re.I):
             return mode
@@ -121,26 +116,34 @@ async def _statistics(j, f):
 
 
 async def _account(j, p, mode, start, end):
+    subject = sent_count_subject(p.query) if mode == "email" else None
     if mode == "calendar":
-        first = (start or now()).astimezone(ZONE)
+        zone = ZoneInfo(p.timezone)
+        first = (start or p.reference_time or now()).astimezone(zone)
         last = (
-            (end - timedelta(microseconds=1)).astimezone(ZONE) if end else first + timedelta(days=6)
+            (end - timedelta(microseconds=1)).astimezone(zone) if end else first + timedelta(days=6)
         )
         if last < first or last - first > timedelta(days=31):
             raise ValueError("Calendar interval out of range")
-        times = re.findall(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)", p.query)
-        if len(times) == 2 and first.date() == last.date():
-            a, b = (
-                first.replace(hour=int(h), minute=int(m), second=0, microsecond=0) for h, m in times
-            )
-            if a >= b:
-                raise ValueError("Invalid time interval")
+        try:
+            times = clock_interval(p.query, first)
+        except ValueError as exc:
+            return {"status": "needs_clarification", "answer": str(exc)}
+        if times:
+            if end and first.date() != last.date():
+                return {"status": "needs_clarification", "answer": "请确认要检查哪一天的时段。"}
+            a, b = times
             name = "calendar_check_conflicts"
             args = dict(start_time=a.isoformat(), end_time=b.isoformat())
         else:
             name = "calendar_list"
             args = dict(start_date=first.date().isoformat(), end_date=last.date().isoformat())
-    elif sent_mail_read(p.query):
+        if zone != ZONE:
+            args["timezone"] = zone.key
+    elif subject:
+        name = "email_search"
+        args = {"folder": "SENT", "subject_exact": subject, "max_results": 20}
+    elif sent_mail_read(DATE.sub("", p.query).strip()):
         name = "email_search"
         args = {"query": "", "folder": "SENT", "max_results": 5}
     else:
@@ -152,19 +155,45 @@ async def _account(j, p, mode, start, end):
             else re.sub(
                 r"我的|帮我|请|查找|看一下|搜索|查看|查一下|查下|最新|最近|有关|关于|的|一封|邮件|邮箱|[，。？！?]|\b(my|check|show|latest|emails?|inbox)\b",
                 " ",
-                p.query,
+                DATE.sub(" ", p.query),
                 flags=re.I,
             ).strip()
         )
         args = {"query": q[:120], "max_results": 5}
+    if mode == "email":
+        if start:
+            args["received_after"] = start.isoformat()
+        if end:
+            args["received_before"] = end.isoformat()
     spec = j.registry.builtin(name)
     if not spec or spec.risk_level != "R0":
         raise PermissionError("Read capability unavailable")
-    result = await spec.handler(args)
+    unavailable = dict(status="unavailable", answer="读取失败，暂时无法核实查询结果。", tool=name)
+    try:
+        result = await spec.handler(args)
+    except PermissionError:
+        return dict(status="needs_auth", answer="请先授权相应的个人服务。", tool=name)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (401, 403):
+            return dict(status="needs_auth", answer="请先授权相应的个人服务。", tool=name)
+        return unavailable
+    except (httpx.HTTPError, OSError):
+        return unavailable
     if not result.ok:
-        raise PermissionError("Read unavailable")
+        return unavailable
+    field = {"calendar_list": "events", "email_search": "items"}.get(name)
+    if field and (
+        not isinstance(result.details.get(field), list)
+        or (not result.details[field] and (result.details.get("has_more") or result.details.get("calendar_count") == 0))
+    ):
+        return unavailable
     label = result.details.get("source", "")
-    if mode == "email":
+    if subject:
+        if result.details.get("has_more"):
+            return {"status": "partial", "answer": "检索结果不完整，无法确认总数。", "tool": name}
+        count = sum(item.get("subject") == subject for item in result.details["items"])
+        answer = f"{count} 封。"
+    elif mode == "email":
         titles = [clean(i["subject"])[:100] for i in result.details.get("items", [])[:5]]
         answer = "匹配的邮件主题：" + "、".join(titles) if titles else "未找到匹配邮件。"
     elif name == "calendar_list":
@@ -179,7 +208,7 @@ async def _account(j, p, mode, start, end):
         answer = clean(result.content)[:800]
     if label.startswith("local"):
         answer = "【本地沙箱】" + answer
-    return dict(status="answered", answer=answer, tool=name, source=label)
+    return dict(status="answered", answer=omit_unrequested_codes(p.query, answer), tool=name, source=label)
 
 
 async def _history(j, p, f, coverage, synthesize):
@@ -287,7 +316,9 @@ async def _history(j, p, f, coverage, synthesize):
                 selected = [d for d in evidence if d["ref"] in refs]
                 answer = clean(obj["answer"].strip())[:900]
                 supported = " ".join(d["quote"] + " " + d["date"] for d in selected)
-                if not set(re.findall(r"\d+", answer)) <= set(re.findall(r"\d+", supported)):
+                if not set(re.findall(r"\d+", answer)) <= set(re.findall(r"\d+", supported)) or not supported_claims(
+                    answer, [d["quote"] for d in selected], decisions=True
+                ):
                     answer = ""
             elif refs == []:
                 return {
@@ -322,7 +353,7 @@ async def _history(j, p, f, coverage, synthesize):
         answer = "相关发言：" + " / ".join(d["quote"][:140] for d in selected[:3])
     return dict(
         status="answered" if coverage["sources"] == coverage["lexical_ready"] else "partial",
-        answer=answer,
+        answer=omit_unrequested_codes(p.query, answer),
         evidence=selected,
         coverage=coverage,
         tokens=tokens,
@@ -351,7 +382,7 @@ async def ask(
     if mode == "dialog":
         from aegis_pa.memory.dialog import answer_dialog
 
-        return await answer_dialog(j, p, synthesize=synthesize, grant_key=grant_key)
+        return await answer_dialog(j, p, synthesize=synthesize, grant_key=grant_key, deadline=deadline)
     if mode == "team":
         from aegis_pa.memory.team import answer_team
 
@@ -360,7 +391,12 @@ async def ask(
         return await answer_team(
             j, p, synthesize_answer=synthesize, deadline=deadline, grant_key=grant_key
         )
-    start, end = (p.start, p.end) if p.start or p.end else interval(p.query)
+    try:
+        subject = sent_count_subject(p.query) if mode == "email" else None
+        date_text = p.query.partition("主题")[0] if subject else p.query
+        start, end = (p.start, p.end) if p.start or p.end else interval(date_text, p.reference_time, p.timezone)
+    except ValueError:
+        return {"status": "needs_clarification", "answer": "请确认要查询的起止日期。"}
     if start and end and start >= end:
         raise ValueError("起止时间无效")
     if mode in ("calendar", "email"):

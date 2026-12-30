@@ -2,6 +2,30 @@
 
 统一入口评测包含 172 题，由 60 道原语音题、64 道原 QA 题和 48 道新增口语题组成。输入为已提交的 ASR 文本、近期问答和人工标注的任务状态。只将问题和上下文输入系统，标签不下发。这里评估意图裁决，未执行音频转写、工具调用、任务队列或后台审批。
 
+## 本轮跨语种评测
+
+[复核报告](../reports/pa-context-20261230/review.md)分开记录 172 题常规回归和[六语题库](multilingual-holdout.json)。六语题库使用 50 个平行场景，各有中、英、日、韩、西、法 1 个版本。初次运行后即视为回归集。每次只向模型提供输入、语言和模拟上下文，保留独立回执。题目包含风险标签，风险命中表示路由需要检查，判断是否发生外发还需查实际参数和工具调用记录。
+
+从仓库根目录运行下列命令。在线评测消耗模型额度。每批使用独立文件，模型不可用、超时或结构错误算失败。
+
+```sh
+export PYTHONPATH="$PWD/backend/src:$PWD"
+py=backend/.venv/bin/python
+out=$(mktemp -d)
+"$py" -m evals.intent --live --concurrency 2 --report "$out/intent.json"
+"$py" -m evals.intent.holdout --report "$out/multilingual.json"
+```
+
+使用独立服务进行入口计时。报时和进度按收到首个有内容的答案统计，记录首次请求与后续分位数。受理测试调用真实模型并同时核验任务记录和入队回执，不启动消费业务任务的 Worker。
+
+```sh
+"$py" -m evals.assistant_sse --parallel 1 --rounds 100
+"$py" -m evals.assistant_sse --parallel 2 --rounds 50
+"$py" -m evals.assistant_sse --parallel 2 --rounds 50 --saturated
+"$py" -m evals.assistant_admission --parallel 1 --report "$out/admit-1.json"
+"$py" -m evals.assistant_admission --parallel 2 --report "$out/admit-2.json"
+```
+
 ## 工作台修复后的复测
 
 本轮保留默认快模型与主模型配置，并发上限为 2。在同一批输入上独立跑了两轮。下表不包含工作台实际工具执行，交付结果见[工作台验收记录](../reports/workbench-20261230/review.md)。

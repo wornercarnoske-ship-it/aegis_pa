@@ -29,6 +29,9 @@ async def test_revoke_during_generation(tmp_path):
         h = app.state
         msg = await h.journal.archive.ingest(page("rev", "决定发布版本", lines=[("Self","我常驻上海")]))
         await h.dreaming.run_consolidation()
+        candidate, = await h.journal.profiles.list(history=True)
+        await h.journal.profiles.confirm(candidate["id"])
+        await h.dreaming.run_consolidation()
         run, turn, _ = await start(h)
         run.revision = await h.projector.memory_revision()
         assert "上海" in await h.projector.preload_profile(run.session_id)

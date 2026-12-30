@@ -211,7 +211,9 @@ def test_glasses_deployment_defaults():
         ("台州天气怎么样？", None),
         ("西宁天气呢？", None),
         ("明天天气如何？", "上海"),
-        ("What is the weather in Oslo?", None),
+        # 本地 GeoNames 唯一匹配可继承，未收录的地名仍会清空。
+        ("What is the weather in Oslo?", "Oslo"),
+        ("What is the weather in Nonesuchville?", None),
         ("上海和北京天气怎么样？", None),
     ],
 )

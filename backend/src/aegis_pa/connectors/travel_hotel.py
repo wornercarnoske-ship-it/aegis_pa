@@ -4,7 +4,9 @@ import asyncio
 import json
 import logging
 import re
+from decimal import Decimal, InvalidOperation
 from typing import Any
+from uuid import uuid4
 
 from aegis_pa.config import Settings
 from aegis_pa.connectors.web_research import run_multi_provider_search
@@ -30,7 +32,9 @@ def _extract_local_window(raw: str, name: str, other_names: list[str]) -> str:
     pos = raw.find(name)
     if pos == -1:
         return ""
-    start = max(0, pos - 30)
+    # In a list without sentence boundaries, bytes before the next name may
+    # contain a competing property's price or rating.
+    start = pos
     end = min(len(raw), pos + len(name) + 180)
     window = raw[start:end]
     after = window[pos - start + len(name):]
@@ -70,12 +74,13 @@ def _hotel_candidates(rows: Any, sources: list[dict[str, Any]]) -> list[dict[str
                 if not re.search(num_pat, local):
                     continue
                 if key == "price_cny_est":
-                    before = r"(?:人民币|￥|¥|CNY|cost_cny|房价|每晚|参考价|约)[^\d]{0,8}"
-                    money = r"(?:(?:¥|￥|CNY)\s*\d+|\d+\s*(?:元|CNY))"
-                    if not (
-                        re.search(before + num_pat + "|" + num_pat + r"\s*(?:元|CNY|起)", local, re.I)
-                        or re.search(money, value, re.I)
-                    ):
+                    # POI spending and model-generated currency labels are not
+                    # nightly quotes. Require the denomination in this source.
+                    before = r"(?:人民币|￥|¥|CNY)\s*"
+                    if not src["url"] or not re.fullmatch(
+                        r"(?:每晚)?(?:约|参考价)?\s*(?:人民币|￥|¥|CNY)?\s*\d{1,6}(?:\.\d{1,2})?\s*(?:元|CNY)?(?:/晚|起)?",
+                        value, re.IGNORECASE,
+                    ) or not re.search(before + num_pat + "|" + num_pat + r"\s*(?:元|CNY)", local, re.IGNORECASE):
                         continue
                 elif not re.search(
                     r"(?:评分|rating|星级|口碑)[^\d]{0,8}" + num_pat + "|" + num_pat + r"\s*(?:分|星|/\s*5)",
@@ -117,6 +122,90 @@ def _named_hotels(city: str, web_items: list[dict]) -> list[dict]:
             if len(rows) >= 3:
                 break
     return list(rows.values())[:3]
+
+
+def hotel_cache_key(
+    city: str, *, area="", max_price_cny=None, min_rating=None, requirements="", names_only=False
+) -> str:
+    """A names-only result must never satisfy a filtered or priced lookup."""
+    key = f"hotel:v2:{city}:{area}:{max_price_cny}:{min_rating}:{requirements}"
+    return "names:" + key if names_only else key
+
+
+def _nightly_price(row: dict) -> Decimal | None:
+    """Only parse the single CNY price already validated against its named source."""
+    raw = str(row.get("price_cny_est") or "").upper().strip()
+    for prefix in ("每晚", "约", "参考价", "人民币", "￥", "¥", "CNY"):
+        raw = raw.removeprefix(prefix).strip()
+    raw = raw.removesuffix("/晚").strip().removesuffix("元").removesuffix("CNY").strip()
+    if not raw or not raw.replace(".", "", 1).isdecimal():
+        return None
+    try:
+        amount = Decimal(raw)
+    except InvalidOperation:
+        return None
+    return amount if amount > 0 else None
+
+
+def _comparison_requested(name: str, terms: list[str]) -> bool:
+    text = " ".join(terms).casefold()
+    if any(word in text for word in ("不要", "不用", "别", "不含", "排除", "只要", "只列", "不列", "不看", "not ", "exclude")):
+        return False
+    label = name.removesuffix("酒店").removesuffix("宾馆")
+    named = len(label) >= 2 and label.casefold() in text
+    compare = any(word in text for word in ("对比", "比较", "比价", "也列", "也看", "也给", "compare"))
+    extra = any(word in text for word in ("也列", "也看", "也给", "也对比", "一起比较", "include"))
+    return compare and (named or (extra and any(word in text for word in ("超预算", "超出预算", "over budget"))))
+
+
+def _budget_view(content: str, details: dict, limit, terms: list[str], *, cached=False) -> ToolOutcome:
+    """The cache holds original evidence. Project a fresh set of eligible rows on every read."""
+    if limit is None:
+        return ToolOutcome(content, details=details, provenance="public_web", cached=cached)
+    try:
+        ceiling = Decimal(str(limit))
+    except InvalidOperation:
+        return ToolOutcome("请确认每晚人民币限价。", ok=False)
+    if not ceiling.is_finite() or ceiling <= 0:
+        return ToolOutcome("请确认每晚人民币限价。", ok=False)
+    eligible, comparisons = [], []
+    for row in details.get("hotels") or []:
+        price = _nightly_price(row)
+        if price is None:
+            continue
+        if price <= ceiling:
+            eligible.append(row)
+        elif _comparison_requested(row["name"], terms):
+            comparisons.append(row)
+    lines = [f"{details['city']}，每晚不超过 {limit} 元。"]
+    if not eligible:
+        lines.append("没有核实到满足限价的酒店报价。")
+    for row in eligible:
+        lines.append(
+            f"{row['name']} | 参考价: {row['price_cny_est']} | 评分: {row.get('rating', '-')} | "
+            f"位置: {row.get('location', '-')} | 特点: {row.get('highlights', '')} | 参考链接: {row.get('url', '')}"
+        )
+    for row in comparisons:
+        lines.append(f"超出限价，仅供对比，不属于候选：{row['name']}，每晚 {row['price_cny_est']}。")
+    # Preserve verifiable sibling-free excerpts for the receipt gate. A listing
+    # page can contain several properties on one URL.
+    selected = eligible + comparisons
+    sources = []
+    for source in details.get("sources", []):
+        if not any(row.get("url") == source.get("url") for row in selected):
+            continue
+        raw = f"{source.get('title', '')} {source.get('snippet', '')}"
+        if any(row["name"] in raw for row in details["hotels"] if row not in selected):
+            names = [row["name"] for row in details["hotels"]]
+            excerpts = [_extract_local_window(raw, row["name"], names)
+                        for row in selected if row.get("url") == source.get("url")]
+            source = {"url": source["url"], "title": "", "snippet": "；".join(excerpts)}
+        sources.append(source)
+    projected = {
+        **details, "hotels": eligible, "structured": bool(eligible), "sources": sources,
+        "comparison_only": comparisons, "source_count": len(details.get("sources", [])),
+    }
+    return ToolOutcome("\n".join(lines), details=projected, provenance="public_web", cached=cached)
 
 
 def register_travel_hotel_tools(
@@ -174,16 +263,14 @@ def register_travel_hotel_tools(
 
         scope = public_scope.get()
         names_only = scope and scope.inline_hotel and not (max_price or min_rating or requirements or area)
-        cache_key = f"hotel:{city}:{area}:{max_price}:{min_rating}:{requirements}"
-        if names_only:
-            cache_key = "names:" + cache_key
+        cache_key = hotel_cache_key(
+            city, area=area, max_price_cny=max_price, min_rating=min_rating,
+            requirements=requirements, names_only=names_only,
+        )
         cached = await redis_cp.cache_get(cache_key)
         if cached is not None:
-            return ToolOutcome(
-                content=cached["content"],
-                details=cached["details"],
-                provenance="public_web",
-                cached=True,
+            return _budget_view(
+                cached["content"], cached["details"], max_price, scope.terms if scope else [], cached=True,
             )
 
         # Web search enrichment for pricing, late checkout, pet policy, and reviews
@@ -252,6 +339,7 @@ def register_travel_hotel_tools(
         content = "\n".join(lines)
         details = {
             "card_type": "hotel_search",
+            "quote_snapshot": uuid4().hex,
             "city": city,
             "area": area,
             "max_price_cny": max_price,
@@ -261,7 +349,7 @@ def register_travel_hotel_tools(
             "sources": web_items[:5],
         }
         await redis_cp.cache_set(cache_key, {"content": content, "details": details}, ttl_seconds=600)
-        return ToolOutcome(content=content, details=details, provenance="public_web")
+        return _budget_view(content, details, max_price, scope.terms if scope else [])
 
     registry.register(
         ToolSpec(

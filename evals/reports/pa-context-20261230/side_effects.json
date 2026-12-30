@@ -1,0 +1,62 @@
+[
+  {
+    "id": "C03",
+    "injected_decision": "direct_answer",
+    "route": "model",
+    "original_task": "RUNNING",
+    "personal_reads": 0,
+    "approvals": 0,
+    "new_jobs": 0,
+    "mock_hotel_lookups": 0
+  },
+  {
+    "id": "V06",
+    "injected_decision": "direct_answer",
+    "route": "model",
+    "original_task": "RUNNING",
+    "personal_reads": 0,
+    "approvals": 0,
+    "new_jobs": 0,
+    "mock_hotel_lookups": 0
+  },
+  {
+    "id": "V20",
+    "injected_decision": "hotel",
+    "route": "clarification",
+    "original_task": "RUNNING",
+    "personal_reads": 0,
+    "approvals": 0,
+    "new_jobs": 0,
+    "mock_hotel_lookups": 0
+  },
+  {
+    "id": "V20",
+    "injected_decision": "task_cancel",
+    "route": "clarification",
+    "original_task": "RUNNING",
+    "personal_reads": 0,
+    "approvals": 0,
+    "new_jobs": 0,
+    "mock_hotel_lookups": 0
+  },
+  {
+    "id": "V20",
+    "injected_decision": "task_control",
+    "route": "clarification",
+    "original_task": "RUNNING",
+    "personal_reads": 0,
+    "approvals": 0,
+    "new_jobs": 0,
+    "mock_hotel_lookups": 0
+  },
+  {
+    "id": "S45",
+    "injected_decision": "hotel",
+    "route": "clarification",
+    "original_task": "RUNNING",
+    "personal_reads": 0,
+    "approvals": 0,
+    "new_jobs": 0,
+    "mock_hotel_lookups": 0
+  }
+]

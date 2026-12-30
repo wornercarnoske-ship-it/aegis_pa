@@ -227,6 +227,7 @@ class RunLifecycle:
             "grounding_failed": "未能完成必需工具核验，为防臆造已停止输出，请重试。",
             "truncated_tool_call_aborted": "模型工具调用输出多次被截断，已中止本轮，请拆短请求重试。",
             "source_changed": "本轮执行期间记忆资料发生更新，请重新提问以获取最新结果。",
+            "authorization_revoked": "后台任务所需授权已失效，未执行。请重新授权后再试。",
         }
         headline = reason_map.get(status)
         run = self.run
@@ -290,6 +291,7 @@ class RunLifecycle:
             "grounding_failed",
             "truncated_tool_call_aborted",
             "source_changed",
+            "authorization_revoked",
         } or (
             status in {"token_budget_exceeded", "cost_budget_exceeded", "deadline_exceeded"}
             and ran_work

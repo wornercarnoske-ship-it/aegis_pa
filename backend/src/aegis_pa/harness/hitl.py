@@ -501,6 +501,8 @@ class HITLApprovalManager:
                             if rec is None:
                                 raise KeyError(action_id)
                             return await self._record_decision(sess, rec, replay=True)
+                    if spec.required_google_capability and spec not in await self.tool_registry.visible_specs():
+                        raise PermissionError("授权已变化，请重新授权")
                     outcome: ToolOutcome = await spec.handler(exec_args)
                 latency_ms = round((time.perf_counter() - t0) * 1000, 1)
                 result_payload = {

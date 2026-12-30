@@ -230,6 +230,12 @@ async def answer(state, ctx, req, budget, emit=None):
             if pulse:
                 pulse.cancel()
                 await asyncio.gather(pulse, return_exceptions=True)
+        if result.get("error_code") in {"ASSISTANT_TIMEOUT", "ASSISTANT_UNAVAILABLE"}:
+            result["text"] = (
+                "请求未能及时完成，请稍后重试。涉及后台任务时请先查看任务列表。"
+                if req.language.startswith("zh")
+                else "I couldn't finish this request. Check your tasks before trying again."
+            )
         if turn:
             interrupted = bool(result.get("error_code"))
             if interrupted:
@@ -238,16 +244,25 @@ async def answer(state, ctx, req, budget, emit=None):
         return result
 
 
-async def workbench_reply(state, text, main_sid, active, clock):
+async def workbench_reply(
+    state, text, main_sid, active, clock, *, source_id=None, model_override=None
+):
     """The workbench orchestrator already owns the request lease and task/approval state."""
-    req = SpeechTurn(text=text, turn_id=uuid.uuid4().hex, source="app")
+    # Opaque, stable per-source identity. Do not send raw client IDs to the model.
+    key = source_id or uuid.uuid4().hex
+    origin = hashlib.sha256(f"main:{main_sid}:{key}".encode()).hexdigest()
+    req = SpeechTurn(text=text, turn_id=origin, source="app")
     req._web_delivery = True
     turn = WorkingContext(state, main_sid, req.turn_id)
+    turn.model_override = model_override
+    turn.approval_checked = True
+    turn.workbench = True
 
     async def no_stream(_):
         pass
 
     try:
+        clock = clock.capped(max(0, clock.remaining_ms - 300))
         async with clock.timeout():
             snapshot = await turn.begin(req.text)
             result = await execute(state, turn, req, snapshot, clock, no_stream, active=active)
@@ -273,6 +288,9 @@ async def workbench_reply(state, text, main_sid, active, clock):
         "status": "task_spawned" if result.get("task_id") else "completed",
         "task_session_id": result.get("task_id"),
         "tokens": result["tokens"],
+        "interruption_kind": "new_question",
+        **turn.submission_receipt,
+        **turn.control_receipt,
     }
 
 

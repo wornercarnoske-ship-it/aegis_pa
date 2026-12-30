@@ -115,8 +115,15 @@ async def test_memory_supersession_taint_quarantine_and_dreaming(tmp_path: Path)
 
         # Run offline 3-stage Dreaming (Light -> REM -> Deep)
         report = await dreaming.run_consolidation()
-        assert report["promoted_count"] >= 3
-        assert report["superseded_count"] >= 1
+        assert report["promoted_count"] == report["superseded_count"] == 0
+        assert report["candidate_count"] == 2
+        profiles = mem_store.profile_service
+        assert not await profiles.list()
+        budget, = await profiles.list(history=True, key="travel.hotel_budget")
+        assert "700" in budget["value"] and budget["status"] == "candidate"
+        await profiles.confirm(budget["id"])
+        confirmed = await dreaming.run_consolidation()
+        assert confirmed["promoted_count"] == 1
         assert report["blocked_tainted"] >= 1
         assert report["blocked_recall_echo"] >= 1
         assert report["memory_md_updated"] is True
@@ -136,7 +143,7 @@ async def test_memory_supersession_taint_quarantine_and_dreaming(tmp_path: Path)
         assert not (ws / "USER.md").exists()
         assert "700" in mem_md
         assert "8888" not in mem_md and "9999" not in mem_md
-        assert "取代链" in dreams_md
+        assert "新增 travel.hotel_budget" in dreams_md
     finally:
         embeddings.close()
         await db.close()

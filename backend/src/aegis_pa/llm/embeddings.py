@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import logging
 import math
-import re
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -12,6 +11,7 @@ from typing import Any
 import httpx
 
 from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded
+from aegis_pa.text_terms import terms
 
 logger = logging.getLogger(__name__)
 
@@ -73,22 +73,10 @@ def _worker_embed_onnx(snapshot_str: str, texts: list[str]) -> list[list[float]]
 def _deterministic_ngram_embed(text: str, dim: int = EMBEDDING_DIM) -> list[float]:
     """Zero-dependency multilingual char-ngram fallback embedding for offline unit tests."""
     vec = [0.0] * dim
-    normed = re.sub(r"\s+", " ", text.lower()).strip()
-    if not normed:
-        return vec
-    tokens: list[str] = []
-    # Word tokens + CJK bigrams/unigrams for robust cross-lingual overlap
-    for w in re.findall(r"[a-z0-9_]+|[\u4e00-\u9fff]+", normed):
-        if re.match(r"^[a-z0-9_]+$", w):
-            tokens.append(w)
-            if len(w) >= 4:
-                for i in range(len(w) - 2):
-                    tokens.append(w[i : i + 3])
-        else:
-            for i in range(len(w)):
-                tokens.append(w[i])
-                if i + 1 < len(w):
-                    tokens.append(w[i : i + 2])
+    tokens = terms(text)
+    for word in tuple(tokens):
+        if len(word) >= 4:
+            tokens.extend(word[i:i+3] for i in range(len(word) - 2))
     for tok in tokens:
         h = int(hashlib.blake2b(tok.encode("utf-8"), digest_size=4).hexdigest(), 16)
         idx = h % dim
@@ -129,7 +117,7 @@ class LocalEmbeddingService:
         elif self.snapshot:
             self.backend_name = "granite-embedding-311m-onnx"
         else:
-            self.backend_name = "deterministic-ngram-fallback"
+            self.backend_name = "deterministic-ngram-fallback-v2"
 
     @property
     def space(self) -> str:
@@ -172,7 +160,7 @@ class LocalEmbeddingService:
                 raise
             except Exception as exc:
                 logger.warning("ONNX embedding worker failed, falling back to ngram: %s", exc)
-        return "deterministic-ngram-fallback", [_deterministic_ngram_embed(t) for t in texts]
+        return "deterministic-ngram-fallback-v2", [_deterministic_ngram_embed(t) for t in texts]
 
     async def embed_one(self, text: str) -> list[float]:
         res = await self.embed_batch([text])

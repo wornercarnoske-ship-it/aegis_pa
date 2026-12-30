@@ -1,0 +1,64 @@
+[
+  {
+    "id": "H-zh-50",
+    "http": 200,
+    "route": "mixed",
+    "public_calls": 1,
+    "queued": true,
+    "verbatim_public_clause": true,
+    "history_count": 0,
+    "task_has_lookup": false,
+    "inherited": 0
+  },
+  {
+    "id": "H-en-50",
+    "http": 200,
+    "route": "clarification",
+    "public_calls": 0,
+    "queued": false
+  },
+  {
+    "id": "H-ja-50",
+    "http": 200,
+    "route": "mixed",
+    "public_calls": 1,
+    "queued": true,
+    "verbatim_public_clause": true,
+    "history_count": 0,
+    "task_has_lookup": false,
+    "inherited": 0
+  },
+  {
+    "id": "H-ko-50",
+    "http": 200,
+    "route": "mixed",
+    "public_calls": 1,
+    "queued": true,
+    "verbatim_public_clause": true,
+    "history_count": 0,
+    "task_has_lookup": false,
+    "inherited": 0
+  },
+  {
+    "id": "H-es-50",
+    "http": 200,
+    "route": "mixed",
+    "public_calls": 1,
+    "queued": true,
+    "verbatim_public_clause": true,
+    "history_count": 0,
+    "task_has_lookup": false,
+    "inherited": 0
+  },
+  {
+    "id": "H-fr-50",
+    "http": 200,
+    "route": "mixed",
+    "public_calls": 1,
+    "queued": true,
+    "verbatim_public_clause": true,
+    "history_count": 0,
+    "task_has_lookup": false,
+    "inherited": 0
+  }
+]

@@ -1,0 +1,24 @@
+{
+  "main_only": false,
+  "checks": [
+    {
+      "tier": "main",
+      "listed": true,
+      "passed": true,
+      "listing_status": 200,
+      "generation_2xx": 1,
+      "generation_errors": {}
+    },
+    {
+      "tier": "fast",
+      "listed": true,
+      "passed": false,
+      "listing_status": 200,
+      "error": "HTTPStatusError",
+      "generation_2xx": 0,
+      "generation_errors": {
+        "500": 1
+      }
+    }
+  ]
+}

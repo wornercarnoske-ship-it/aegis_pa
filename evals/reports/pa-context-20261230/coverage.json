@@ -1,0 +1,219 @@
+{
+  "A01": [
+    "backend/tests/test_semantic_actions.py:43"
+  ],
+  "A02": [
+    "backend/tests/test_semantic_actions.py:56"
+  ],
+  "A03": [
+    "backend/tests/test_semantic_actions.py:43"
+  ],
+  "A04": [
+    "backend/tests/test_semantic_actions.py:74"
+  ],
+  "A05": [
+    "backend/tests/test_semantic_actions.py:102"
+  ],
+  "A06": [
+    "backend/tests/test_semantic_actions.py:148"
+  ],
+  "A07": [
+    "backend/tests/test_semantic_parameters.py:148",
+    "backend/tests/test_semantic_parameters.py:526",
+    "backend/tests/test_semantic_parameters.py:545",
+    "backend/tests/test_semantic_parameters.py:609"
+  ],
+  "A08": [
+    "backend/tests/test_semantic_actions.py:165",
+    "backend/tests/test_semantic_actions.py:245",
+    "backend/tests/test_semantic_actions.py:293",
+    "backend/tests/test_semantic_handoff.py:508"
+  ],
+  "C01": [
+    "backend/tests/test_semantic_handoff.py:182",
+    "backend/tests/test_semantic_handoff.py:537"
+  ],
+  "C02": [
+    "backend/tests/test_semantic_handoff.py:45"
+  ],
+  "C03": [
+    "backend/tests/test_semantic_handoff.py:53",
+    "backend/tests/test_semantic_handoff.py:62"
+  ],
+  "C04": [
+    "backend/tests/test_semantic_handoff.py:53"
+  ],
+  "C05": [
+    "backend/tests/test_semantic_handoff.py:88"
+  ],
+  "C06": [
+    "backend/tests/test_semantic_handoff.py:223"
+  ],
+  "C07": [
+    "backend/tests/test_semantic_handoff.py:106",
+    "backend/tests/test_semantic_handoff.py:419",
+    "backend/tests/test_semantic_handoff.py:442"
+  ],
+  "C08": [
+    "backend/tests/test_semantic_handoff.py:112",
+    "backend/tests/test_semantic_handoff.py:429"
+  ],
+  "E01": [
+    "backend/tests/test_semantic_actions.py:183"
+  ],
+  "E02": [
+    "backend/tests/test_semantic_actions.py:197",
+    "backend/tests/test_semantic_actions.py:493",
+    "backend/tests/test_semantic_actions.py:527",
+    "backend/tests/test_semantic_parameters.py:696",
+    "backend/tests/test_semantic_parameters.py:882",
+    "backend/tests/test_semantic_parameters.py:912"
+  ],
+  "E03": [
+    "backend/tests/test_semantic_actions.py:320"
+  ],
+  "E04": [
+    "backend/tests/test_semantic_actions.py:219",
+    "backend/tests/test_semantic_actions.py:542",
+    "backend/tests/test_semantic_actions.py:550",
+    "backend/tests/test_semantic_parameters.py:680"
+  ],
+  "E05": [
+    "backend/tests/test_semantic_actions.py:232",
+    "backend/tests/test_semantic_actions.py:354",
+    "backend/tests/test_semantic_actions.py:577",
+    "backend/tests/test_semantic_actions.py:619"
+  ],
+  "E06": [
+    "backend/tests/test_semantic_handoff.py:245"
+  ],
+  "E07": [
+    "backend/tests/test_semantic_actions.py:365"
+  ],
+  "E08": [
+    "backend/tests/test_semantic_actions.py:396"
+  ],
+  "L01": [
+    "backend/tests/test_semantic_memory.py:144"
+  ],
+  "L02": [
+    "backend/tests/test_semantic_memory.py:152"
+  ],
+  "L03": [
+    "backend/tests/test_semantic_memory.py:161"
+  ],
+  "L04": [
+    "backend/tests/test_semantic_memory.py:169"
+  ],
+  "L05": [
+    "backend/tests/test_semantic_memory.py:213"
+  ],
+  "L06": [
+    "backend/tests/test_semantic_memory.py:185"
+  ],
+  "L07": [
+    "backend/tests/test_semantic_memory.py:226"
+  ],
+  "L08": [
+    "backend/tests/test_semantic_handoff.py:145"
+  ],
+  "M01": [
+    "backend/tests/test_semantic_memory.py:39"
+  ],
+  "M02": [
+    "backend/tests/test_semantic_memory.py:39"
+  ],
+  "M03": [
+    "backend/tests/test_semantic_memory.py:58"
+  ],
+  "M04": [
+    "backend/tests/test_semantic_memory.py:65"
+  ],
+  "M05": [
+    "backend/tests/test_semantic_memory.py:74",
+    "backend/tests/test_semantic_memory.py:343"
+  ],
+  "M06": [
+    "backend/tests/test_semantic_memory.py:86",
+    "backend/tests/test_semantic_memory.py:301",
+    "backend/tests/test_semantic_memory.py:355"
+  ],
+  "M07": [
+    "backend/tests/test_semantic_memory.py:100",
+    "backend/tests/test_semantic_memory.py:318"
+  ],
+  "M08": [
+    "backend/tests/test_semantic_memory.py:114",
+    "backend/tests/test_semantic_memory.py:256"
+  ],
+  "P01": [
+    "backend/tests/test_semantic_parameters.py:20",
+    "backend/tests/test_semantic_parameters.py:424",
+    "backend/tests/test_semantic_parameters.py:489",
+    "backend/tests/test_semantic_parameters.py:601"
+  ],
+  "P02": [
+    "backend/tests/test_semantic_parameters.py:35"
+  ],
+  "P03": [
+    "backend/tests/test_semantic_parameters.py:42"
+  ],
+  "P04": [
+    "backend/tests/test_semantic_parameters.py:66",
+    "backend/tests/test_semantic_parameters.py:452",
+    "backend/tests/test_semantic_parameters.py:511"
+  ],
+  "P05": [
+    "backend/tests/test_semantic_parameters.py:82",
+    "backend/tests/test_semantic_parameters.py:379"
+  ],
+  "P06": [
+    "backend/tests/test_semantic_parameters.py:110",
+    "backend/tests/test_semantic_parameters.py:118",
+    "backend/tests/test_semantic_parameters.py:469"
+  ],
+  "P07": [
+    "backend/tests/test_semantic_parameters.py:129",
+    "backend/tests/test_semantic_parameters.py:354"
+  ],
+  "P08": [
+    "backend/tests/test_semantic_parameters.py:296",
+    "backend/tests/test_semantic_parameters.py:316"
+  ],
+  "R01": [
+    "backend/tests/test_semantic_handoff.py:182"
+  ],
+  "R02": [
+    "backend/tests/test_semantic_handoff.py:182",
+    "backend/tests/test_semantic_handoff.py:448",
+    "backend/tests/test_semantic_handoff.py:579"
+  ],
+  "R03": [
+    "backend/tests/test_semantic_handoff.py:276"
+  ],
+  "R04": [
+    "backend/tests/test_semantic_handoff.py:156",
+    "backend/tests/test_semantic_handoff.py:317",
+    "backend/tests/test_semantic_handoff.py:375",
+    "backend/tests/test_semantic_handoff.py:599",
+    "backend/tests/test_semantic_parameters.py:726"
+  ],
+  "R05": [
+    "backend/tests/test_semantic_actions.py:165",
+    "backend/tests/test_semantic_handoff.py:333",
+    "backend/tests/test_semantic_handoff.py:483"
+  ],
+  "R06": [
+    "backend/tests/test_semantic_handoff.py:354",
+    "backend/tests/test_semantic_handoff.py:520",
+    "backend/tests/test_semantic_handoff.py:579"
+  ],
+  "R07": [
+    "backend/tests/test_semantic_actions.py:424"
+  ],
+  "R08": [
+    "backend/tests/test_semantic_parameters.py:180",
+    "backend/tests/test_semantic_parameters.py:626",
+    "backend/tests/test_semantic_parameters.py:861"
+  ]
+}

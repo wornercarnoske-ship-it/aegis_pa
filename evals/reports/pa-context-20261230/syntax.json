@@ -1,0 +1,66 @@
+{
+  "before": 922,
+  "after": 907,
+  "changed": {
+    "assistant/execution.py": [
+      3,
+      2
+    ],
+    "harness/facts.py": [
+      9,
+      10
+    ],
+    "intent/controls.py": [
+      13,
+      7
+    ],
+    "intent/goals.py": [
+      2,
+      1
+    ],
+    "intent/router.py": [
+      2,
+      1
+    ],
+    "memory/assistant.py": [
+      14,
+      15
+    ],
+    "memory/dialog.py": [
+      67,
+      65
+    ],
+    "runtime/approval_dialog.py": [
+      35,
+      41
+    ],
+    "runtime/hotel_budget.py": [
+      27,
+      29
+    ],
+    "runtime/model_step.py": [
+      18,
+      3
+    ],
+    "runtime/public_review.py": [
+      3,
+      8
+    ],
+    "runtime/receipt_evidence.py": [
+      11,
+      22
+    ],
+    "runtime/request_policy.py": [
+      7,
+      8
+    ],
+    "runtime/resident_actions.py": [
+      27,
+      13
+    ],
+    "runtime/task_dialog.py": [
+      112,
+      110
+    ]
+  }
+}

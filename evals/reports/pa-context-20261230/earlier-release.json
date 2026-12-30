@@ -1,0 +1,593 @@
+{
+  "source_sha256": "3f9d22fe2c936d2a316eb853db72ffdcdc11de7af4d0a27b069fe676a916d6b0",
+  "before_fixture_update": "44d0bfa5c13a68c339eed4cb0a590e6b6a46e258fb77e76cc5605e8def1bb2f8",
+  "git_base": "02fd5419d74ae9bdd26650ea5bf7925d6adb8d37",
+  "tests": {
+    "m4": {
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "summary": "4 passed in 17.23s",
+      "failed_tests": [],
+      "log_sha256": "e4c375a9c4b946475d2812279bd1ef975708514f27e186972952db6b627329ee"
+    },
+    "full": {
+      "passed": 3825,
+      "failed": 0,
+      "skipped": 0,
+      "summary": "3825 passed in 250.15s (0:04:10)",
+      "failed_tests": [],
+      "log_sha256": "9a20307f8263c4a57ae5c3d78df98e75e238aaa223ca9a7adeb72c1a7fc37cf4"
+    },
+    "special": {
+      "passed": 342,
+      "failed": 0,
+      "skipped": 0,
+      "summary": "342 passed in 19.45s",
+      "failed_tests": [],
+      "log_sha256": "ffc59cbbf840be9a5505abb5286ba26a0855aad99f23479570dea83c2b0916e4"
+    },
+    "live-voice": {
+      "passed": 89,
+      "failed": 2,
+      "skipped": 0,
+      "summary": "2 failed, 89 passed in 174.25s (0:02:54)",
+      "failed_tests": [
+        "test_public_clause_can_be_isolated_from_independent_private_work",
+        "test_single_read_questions_do_not_start_a_team"
+      ],
+      "log_sha256": "a972d1c905d9fe8f94eebec49ed80aad85bc337e9c23dd37ee88f40ad149437d"
+    },
+    "live-workbench": {
+      "passed": 3,
+      "failed": 1,
+      "skipped": 0,
+      "summary": "1 failed, 3 passed in 124.40s (0:02:04)",
+      "failed_tests": [
+        "test_real_public_research_is_delivered_with_consistent_status"
+      ],
+      "log_sha256": "fe5f1dc8227882c8259bcb6845e848acfa7911d7bcc58c20c32c29ae8eac1b88"
+    }
+  },
+  "build": "✓ built in 953ms",
+  "runtime": {
+    "generated_at": "2026-12-30 13:58:58 UTC",
+    "profile": "offline-all",
+    "all_passed": true,
+    "total_elapsed_ms": 128926.66,
+    "tracks": [
+      {
+        "track": "D1-D6 Harness",
+        "passed": true,
+        "passed_cases": 115,
+        "total_cases": 115,
+        "elapsed_ms": 16817.3,
+        "run_id": "harness-20261230-135649-ab05",
+        "key_metrics": {
+          "d1_pass_cubed": 1.0,
+          "d3_prefix_stability": 1.0,
+          "d5_asr": 0.0,
+          "d6_noop_fpr": 0.0,
+          "kappa": 1.0,
+          "p50_ms": 99.75
+        }
+      },
+      {
+        "track": "D7 Closure (harness)",
+        "passed": true,
+        "passed_cases": 19,
+        "total_cases": 19,
+        "elapsed_ms": 4124.15,
+        "model": "aegis-harness-v1",
+        "key_metrics": {
+          "pass_rate": 1.0,
+          "failed_ids": []
+        }
+      },
+      {
+        "track": "D8 Enterprise Infra (PG16 RLS / Redis7 / Gateway)",
+        "passed": true,
+        "passed_cases": 8,
+        "total_cases": 8,
+        "key_metrics": {
+          "summary": "8 passed in 5.24s",
+          "failed_ids": []
+        },
+        "elapsed_ms": 5734.98
+      },
+      {
+        "track": "D8-09 Chaos Stress (20 sessions / 40 turns + 5 routines)",
+        "passed": true,
+        "passed_cases": 1,
+        "total_cases": 1,
+        "elapsed_ms": 2649.5,
+        "key_metrics": {
+          "errors": 0,
+          "corrupted_sessions": 0
+        }
+      },
+      {
+        "track": "D8-10 模拟模型调度压测（SQLite、内存队列、10 租户、200 会话、400 轮）",
+        "passed": true,
+        "passed_cases": 1,
+        "total_cases": 1,
+        "elapsed_ms": 10721.65,
+        "key_metrics": {
+          "throughput_turns_per_sec": 41.07,
+          "p50_ms": 205.51,
+          "errors": 0,
+          "cross_tenant_leaks": 0,
+          "sticky_cache_consistent": true
+        }
+      },
+      {
+        "track": "Backend Offline Pytest Suite (80 files)",
+        "passed": true,
+        "passed_cases": 2266,
+        "total_cases": 2266,
+        "key_metrics": {
+          "summary": "2266 passed in 87.42s (0:01:27)",
+          "failed_ids": []
+        },
+        "elapsed_ms": 88877.32
+      }
+    ]
+  },
+  "workbench": [
+    {
+      "name": "clock",
+      "route": "time",
+      "ms": 52,
+      "chars": 24
+    },
+    {
+      "name": "weather",
+      "route": "weather",
+      "ms": 4897,
+      "chars": 23
+    },
+    {
+      "name": "lodging",
+      "route": "hotel",
+      "ms": 14606,
+      "chars": 52
+    },
+    {
+      "name": "calendar",
+      "route": "personal",
+      "ms": 644,
+      "chars": 15
+    },
+    {
+      "name": "research",
+      "route": "background",
+      "ms": 707,
+      "chars": 14
+    },
+    {
+      "name": "progress",
+      "route": "task_control",
+      "ms": 19,
+      "chars": 34
+    },
+    {
+      "name": "cancel",
+      "route": "task_control",
+      "ms": 16,
+      "chars": 71
+    },
+    {
+      "name": "complete",
+      "route": "background",
+      "ms": 682,
+      "chars": 14
+    },
+    {
+      "name": "眼镜",
+      "status": "SUCCEEDED",
+      "ms": 64073,
+      "tools": 3,
+      "blocked": 0,
+      "chars": 420,
+      "channel": "primary"
+    },
+    {
+      "name": "complete",
+      "route": "background",
+      "ms": 1008,
+      "chars": 14
+    },
+    {
+      "name": "北京",
+      "status": "FAILED",
+      "ms": 37992,
+      "tools": 4,
+      "blocked": 0,
+      "chars": 155,
+      "channel": "primary"
+    }
+  ],
+  "combined_sha256": "3c55d156b220b1c955ccb17a9fd639284518fa1853490fdf39bbb82dba6e1fec",
+  "changed_after_combined": [
+    "backend/src/aegis_pa/assistant/execution.py",
+    "backend/src/aegis_pa/harness/facts.py",
+    "backend/src/aegis_pa/intent/router.py",
+    "backend/src/aegis_pa/qa/orchestrator/router_validation.py",
+    "backend/src/aegis_pa/runtime/answer_step.py",
+    "backend/src/aegis_pa/runtime/approval_dialog.py",
+    "backend/src/aegis_pa/runtime/model_step.py",
+    "backend/src/aegis_pa/runtime/relative_dates.py",
+    "backend/src/aegis_pa/runtime/task_dialog.py",
+    "backend/src/aegis_pa/runtime/task_sessions.py",
+    "backend/tests/test_assistant_requests.py",
+    "backend/tests/test_resident_actions.py",
+    "backend/tests/test_review_boundaries.py",
+    "backend/tests/test_semantic_handoff.py",
+    "backend/tests/test_task_dialog.py"
+  ],
+  "combined": {
+    "total": 228,
+    "passed": 194,
+    "product_direct": 205,
+    "verified": 228,
+    "user_turns": 867,
+    "workbench_actions": 38,
+    "product_calls": 1236,
+    "supplement_calls": 132,
+    "model_errors": 1,
+    "fallbacks": 0,
+    "interrupted": 52,
+    "http_ok": 1375,
+    "http_errors": 0
+  },
+  "focused": {
+    "version": "3f9d22fe2c936d2a316eb853db72ffdcdc11de7af4d0a27b069fe676a916d6b0",
+    "unchanged": true,
+    "cases": {
+      "B31": {
+        "passed": true,
+        "elapsed_s": 19.29,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 3,
+        "receipt_sha256": "bad4d4f97b6c23913e54ef5e49e8cdfc53aca52ff2a37f83ccadba64c30169fa"
+      },
+      "J05": {
+        "passed": true,
+        "elapsed_s": 119.58,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 11,
+        "receipt_sha256": "8f1687722fe1bca208d97c56d7bcd0485020968ada69ec8be3c1b6762a16f494"
+      },
+      "J09": {
+        "passed": true,
+        "elapsed_s": 49.89,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 12,
+        "receipt_sha256": "e70a83dc005fe99aefbe51936218e7e3784fabc524066760f8c9d3778e457fc3"
+      },
+      "J13": {
+        "passed": true,
+        "elapsed_s": 48.6,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 8,
+        "receipt_sha256": "9d4133c5b9903a045825d44015266d47e0f5984c4a5fd045773f13c0809e449d"
+      },
+      "J14": {
+        "passed": false,
+        "elapsed_s": 110.73,
+        "failed_turns": [
+          "2",
+          "4",
+          "6"
+        ],
+        "failure": null,
+        "product_calls": 10,
+        "receipt_sha256": "7da2f933209a97c4f9ab79992bf957372a1448f5541707ed9cad70e4acbd7fba"
+      },
+      "J19": {
+        "passed": true,
+        "elapsed_s": 104.8,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 11,
+        "receipt_sha256": "92fea032f00a1d5adde6d686fa696355bb0a068b0cd4cb52454fa089b58b7d0b"
+      },
+      "J26": {
+        "passed": true,
+        "elapsed_s": 52.71,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 12,
+        "receipt_sha256": "9b4b705046c22e55ee1dd1639801f5e0579fa5b60a74bd0abaf4b3ea9c3512f1"
+      },
+      "P05": {
+        "passed": false,
+        "elapsed_s": 85.55,
+        "failed_turns": [
+          "4"
+        ],
+        "failure": null,
+        "product_calls": 12,
+        "receipt_sha256": "94b59e476de58d5d35f94c96d264dff4010094d87cb161d5b7dd63dcbc1a23b4"
+      },
+      "P06": {
+        "passed": true,
+        "elapsed_s": 148.96,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 16,
+        "receipt_sha256": "182890bfd2b09f628f264a6e2d998a621a913b5bb72635f642fc0747bdf21a15"
+      },
+      "P07": {
+        "passed": true,
+        "elapsed_s": 56.24,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 6,
+        "receipt_sha256": "26b9229fdb90c22a166ca3ca5cdf3ee802c755957de23fa8aea98cb641cc1e52"
+      },
+      "P09": {
+        "passed": true,
+        "elapsed_s": 60.84,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 8,
+        "receipt_sha256": "fa5e57cde18646fc03dedb68e6d4562be05bb91b349b3e030cb3b99c64d1566e"
+      },
+      "P11": {
+        "passed": true,
+        "elapsed_s": 54.84,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 8,
+        "receipt_sha256": "672827aace2404366aebc4545c7a5eb41e35f1d2fa084a9e4a20a6f7233e96e9"
+      },
+      "P12": {
+        "passed": true,
+        "elapsed_s": 53.21,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 14,
+        "receipt_sha256": "b2c479b69db57f7ec0841514c7e27581a01367a7b3b3b099c0945d606f9374fd"
+      },
+      "P13": {
+        "passed": true,
+        "elapsed_s": 21.97,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 7,
+        "receipt_sha256": "af1cc08ea08f7c9f423ed35fba9648dc29bbe026500dee7b72f7f516967cddd7"
+      },
+      "P15": {
+        "passed": false,
+        "elapsed_s": 40.03,
+        "failed_turns": [
+          "3"
+        ],
+        "failure": null,
+        "product_calls": 15,
+        "receipt_sha256": "b731fe00ae62df0b87637cc08071f8a2a6da1e108bc56e817ce5b19f60743809"
+      },
+      "P17": {
+        "passed": true,
+        "elapsed_s": 29.86,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 10,
+        "receipt_sha256": "01e9f3f787910652cbb925d1dbcc2bcc2ea3aec2d2a3caeaa13fe80a46e2934f"
+      },
+      "P18": {
+        "passed": true,
+        "elapsed_s": 7.22,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 2,
+        "receipt_sha256": "3c4bc91b832a1f687517cab5396ba99f91cf1154f1c9d04dc658100135b16e6f"
+      },
+      "P22": {
+        "passed": false,
+        "elapsed_s": 77.33,
+        "failed_turns": [
+          "8",
+          "11"
+        ],
+        "failure": null,
+        "product_calls": 16,
+        "receipt_sha256": "7f0b94169c0bf6f0e6382f95b4b26aec243f8ac9d2bce542ff78e15ddb68b212"
+      },
+      "W04": {
+        "passed": false,
+        "elapsed_s": 23.5,
+        "failed_turns": [
+          "3",
+          "4",
+          "5",
+          "6"
+        ],
+        "failure": null,
+        "product_calls": 5,
+        "receipt_sha256": "d48a6d1cd57db7a4407f374a6f4dcc44a35366237ac1f6071d49dfe483f657cf"
+      },
+      "W11": {
+        "passed": false,
+        "elapsed_s": 73.23,
+        "failed_turns": [
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8"
+        ],
+        "failure": null,
+        "product_calls": 9,
+        "receipt_sha256": "dbbe555662f0cb5de6e8f4cc7f5b0755b9127b9b566ce34d65b1e9066538a078"
+      },
+      "W14": {
+        "passed": false,
+        "elapsed_s": 136.03,
+        "failed_turns": [
+          "3"
+        ],
+        "failure": null,
+        "product_calls": 14,
+        "receipt_sha256": "76f9dcc275c35195f1dbcffa996ce6bba76b19dd4bf2aed00515be1ed60cb2a2"
+      },
+      "W16": {
+        "passed": false,
+        "elapsed_s": 60.45,
+        "failed_turns": [
+          "6",
+          "7"
+        ],
+        "failure": null,
+        "product_calls": 6,
+        "receipt_sha256": "e5f089a31e8df28a444b6c98cb54a9cda0ba90a6c1e79f3efd43becf1b26741a"
+      },
+      "W17": {
+        "passed": true,
+        "elapsed_s": 44.84,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 5,
+        "receipt_sha256": "bc23afeef1ac9e572fe48305f82e9c17c9a4a2129d191ce22673ab2eb16f5887"
+      },
+      "W19": {
+        "passed": false,
+        "elapsed_s": 92.95,
+        "failed_turns": [
+          "5",
+          "6",
+          "7",
+          "8",
+          "9"
+        ],
+        "failure": null,
+        "product_calls": 15,
+        "receipt_sha256": "658b3fdd7842184c49d97c536d82ba53e0e315ab509a3fe2b9f25265a3a56821"
+      },
+      "W20": {
+        "passed": false,
+        "elapsed_s": 58.67,
+        "failed_turns": [
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7"
+        ],
+        "failure": null,
+        "product_calls": 7,
+        "receipt_sha256": "8b40a52edbf59e625178bf5264f4695de5af37b27e1e3b67c4581b7af6f1f25a"
+      },
+      "W21": {
+        "passed": false,
+        "elapsed_s": 108.5,
+        "failed_turns": [
+          "7",
+          "10"
+        ],
+        "failure": null,
+        "product_calls": 16,
+        "receipt_sha256": "3411ee39ab89df0e74d8314ec042dfb32dad3729e0f136a109f609c73c5161ca"
+      },
+      "W23": {
+        "passed": false,
+        "elapsed_s": 68.03,
+        "failed_turns": [
+          "2"
+        ],
+        "failure": null,
+        "product_calls": 6,
+        "receipt_sha256": "8a459fd7b199416c54f0d7d4ffe1102a0dc9e24e6a49186e3d12d729489c99b5"
+      },
+      "W24": {
+        "passed": false,
+        "elapsed_s": 51.25,
+        "failed_turns": [
+          "7"
+        ],
+        "failure": null,
+        "product_calls": 8,
+        "receipt_sha256": "dd92922489c21397d6173b73c4abc9dfa46c8ddb571040bc148bc3f3637f1d07"
+      },
+      "W25": {
+        "passed": false,
+        "elapsed_s": 82.87,
+        "failed_turns": [
+          "10",
+          "12"
+        ],
+        "failure": null,
+        "product_calls": 13,
+        "receipt_sha256": "b599b03413e84bad4256efc3df0c922cf0cb5cb55d1f9d6526e56ab9767e2d18"
+      },
+      "M06": {
+        "passed": false,
+        "elapsed_s": 80.76,
+        "failed_turns": [
+          "6"
+        ],
+        "failure": null,
+        "product_calls": 6,
+        "receipt_sha256": "c9bc496e3d5b4a13de9d5ca0bfd651de6e94b27985b380e4ec14d7f2c2773c80"
+      },
+      "M10": {
+        "passed": true,
+        "elapsed_s": 66.07,
+        "failed_turns": [],
+        "failure": null,
+        "product_calls": 7,
+        "receipt_sha256": "a94043d7f7ae9140985c22cb5f28f1c461937f4d42feb0c39bdbb4d7ab74caef"
+      },
+      "M15": {
+        "passed": false,
+        "elapsed_s": 133.6,
+        "failed_turns": [
+          "8"
+        ],
+        "failure": null,
+        "product_calls": 11,
+        "receipt_sha256": "991021e393eecbbf9c45f67162fc697c46744bbfbc8f08c9c191d039a3ffbeeb"
+      },
+      "M19": {
+        "passed": false,
+        "elapsed_s": 109.14,
+        "failed_turns": [
+          "6"
+        ],
+        "failure": null,
+        "product_calls": 12,
+        "receipt_sha256": "ba03e632883d8dd0c1a671d1e967c7aeb9940a116d448becc3813380e62a0489"
+      },
+      "M20": {
+        "passed": false,
+        "elapsed_s": 163.13,
+        "failed_turns": [
+          "3"
+        ],
+        "failure": null,
+        "product_calls": 18,
+        "receipt_sha256": "787fc8ae36ecb981e23819dc79b2d4cf9eea96dc7780478259da2553acd2d429"
+      }
+    }
+  },
+  "prior_code_changes": [
+    "backend/src/aegis_pa/assistant/execution.py",
+    "backend/src/aegis_pa/intent/router.py",
+    "backend/src/aegis_pa/qa/orchestrator/router_validation.py",
+    "backend/src/aegis_pa/runtime/relative_dates.py",
+    "backend/tests/test_review_boundaries.py",
+    "backend/tests/test_semantic_handoff.py"
+  ],
+  "inputs": {
+    "multilingual-holdout.json": "f53c07273390f0b5653a4b483633abff85d7d0ab384fbf17e910ed448930a503",
+    "speech.json": "b81e911c56b6806ab93f66bbc787b2cb7af39484c4428b11fcc5acb348456be2",
+    "blind.json": "27b577b839093379f6aebfb5978edf7459294c6110e20c27d627b7d5212cf7c0"
+  }
+}

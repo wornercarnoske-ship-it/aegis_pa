@@ -123,6 +123,25 @@ async def test_isolated_account_reads_do_not_leak_across_owners(tmp_path):
                         assert "行程确认函" not in result["answer"]
 
 
+async def test_exact_sent_count_is_read_only_and_owner_scoped(tmp_path):
+    from aegis_pa.intent.router import local_decision
+
+    app = workbench(tmp_path)
+    query = "只查我的 Gmail 已发送邮件，今天主题恰好为「样例已寄出通知」的邮件有几封？只说数量，不要发信。"
+    plan = local_decision(query, {})
+    assert plan["kind"] == "personal" and plan["mode"] == "email"
+    async with app.router.lifespan_context(app):
+        await seed_owner_account(app, "sent")
+        for user, count in (("owner", 1), ("other", 0)):
+            with tenant_scope(tenant_id="sent", user_id=user):
+                reply = await ask(app.state.journal, PersonalRequest(query=query), delegated=True)
+                assert reply["tool"] == "email_search"
+                assert reply["answer"] == f"【本地沙箱】{count} 封。"
+        for unsafe in (query + "再发一封", "翻译" + query, query.replace("」", "”"),
+                       query.replace("已发送", "转发"), query.replace("通知", '通知" in:inbox')):
+            assert not sent_mail_read(unsafe)
+
+
 @pytest.mark.parametrize(
     "query",
     ["我下午要见张总，准备会前简报并发邮件", "请帮我核查承诺并直接付款", "复盘项目并创建日程"],

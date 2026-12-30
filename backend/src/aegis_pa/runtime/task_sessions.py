@@ -5,6 +5,7 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
+from datetime import UTC, datetime
 from typing import Any
 
 from aegis_pa.harness.delivery import DeliveryOutboxManager, TurnIdempotencyManager
@@ -20,17 +21,21 @@ from aegis_pa.runtime.approval_dialog import cancel_pending
 from aegis_pa.runtime.capabilities import DEFAULT_CAPABILITY_DOMAINS, CapabilityRegistry
 from aegis_pa.runtime.deadline import Deadline, DeadlineExceeded, deadline_scope
 from aegis_pa.runtime.hooks import FinalAnswerContext
+from aegis_pa.runtime.hotel_budget import ASK_PRICE, task_budget, waiting_budget
 from aegis_pa.runtime.interruptions import (
+    _ACTIVE_STATUS,
     classify_interruption,
     match_choice,
     match_task_choice,
 )
 from aegis_pa.runtime.loop import AgentRuntime
-from aegis_pa.runtime.preflight import ExecutionPlan, PreflightPlanner
+from aegis_pa.runtime.preflight import ExecutionPlan, PreflightPlanner, unbound_followup
 from aegis_pa.runtime.public_search import PublicScope, approved_terms
+from aegis_pa.runtime.resident_actions import resolve_action
 from aegis_pa.runtime.run_results import read_run
 from aegis_pa.runtime.session_tree import SessionTreeStore
-from aegis_pa.runtime.task_dialog import is_draft_constraint, review_interruption
+from aegis_pa.runtime.task_dialog import is_draft_constraint, option_rates, review_interruption
+from aegis_pa.runtime.time_questions import conversion_followup
 from aegis_pa.tenancy import TenantContext, get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
@@ -128,7 +133,11 @@ class ResidentSessionOrchestrator:
 
     def team_plan(self, text: str, *, allow_task_spawn: bool = True) -> ExecutionPlan | None:
         """Use the same bounded, read-only plan at both entry points."""
-        team = eligible(text) if self.runtime.journal is not None else None
+        journal = self.runtime.journal
+        team = eligible(text) if journal is not None else None
+        if team == "research" and journal.agent_pool is None:
+            # The embedded SDK can run ordinary tools without a team reader pool.
+            return None
         if not team:
             return None
         if any(
@@ -187,6 +196,8 @@ class ResidentSessionOrchestrator:
         run_id = f"run_{uuid.uuid4().hex[:16]}"
         distributed = self.runtime.task_broker is not None
         goal = user_message.strip()
+        if not plan.reference_time:
+            plan.reference_time = datetime.now(UTC).isoformat()
         if plan.inherited_public_entities:
             goal += "\n已确认的公开地点：" + "、".join(plan.inherited_public_entities)
         task_sess = await self.tree_store.create_session(
@@ -204,16 +215,21 @@ class ResidentSessionOrchestrator:
         )
         task_sid = task_sess["id"]
 
-        await self.runtime.redis_cp.publish_event(
-            main_session_id,
-            "task_session_spawned",
-            {
-                "task_session_id": task_sid,
-                "title": title,
-                "goal": user_message.strip()[:200],
-                "plan": plan.to_dict(),
-            },
-        )
+        try:
+            await self.runtime.redis_cp.publish_event(
+                main_session_id,
+                "task_session_spawned",
+                {
+                    "task_session_id": task_sid,
+                    "title": title,
+                    "goal": user_message.strip()[:200],
+                    "plan": plan.to_dict(),
+                },
+            )
+        except (Exception, asyncio.CancelledError):
+            # The job was definitely not submitted. Release the durable reservation.
+            await asyncio.shield(self.runtime.fail_reservation(task_sid, run_id, "failed"))
+            raise
 
         async def dispatch() -> dict[str, Any]:
             return await self.runtime.dispatch_turn(
@@ -228,8 +244,10 @@ class ResidentSessionOrchestrator:
                     if queued["status"] != "run_queued":
                         return {**task_sess, "dispatch_result": queued}
                     return {**task_sess, "job_id": queued["job_id"]}
-                except Exception:
-                    await self.runtime.fail_reservation(task_sid, run_id, "failed")
+                except (Exception, asyncio.CancelledError):
+                    # Closing the pending reservation is atomic with respect to worker
+                    # pickup. A late delivery cannot execute a failed reservation.
+                    await asyncio.shield(self.runtime.fail_reservation(task_sid, run_id, "failed"))
                     raise
 
         async def _runner() -> None:
@@ -474,43 +492,78 @@ class ResidentSessionOrchestrator:
                     message_id=message_id, deadline_ms=clock.remaining_ms, model_override=model_override, tenant=tenant,
                 )
         active_tasks = await self.list_active_tasks(main_sid, tenant=tenant)
-        if not active_tasks and (receipt := await cancel_pending(self.runtime, main_sid, user_message, parent_node_id)):
+        from aegis_pa.runtime.request_policy import conditional_write, playback_stop, withdrawn
+
+        if conditional_write(user_message):
+            reply = "请先确认条件、操作对象和内容。尚未执行操作。"
+            await self._append_main_exchange(main_sid, user_message, reply, tenant=tenant, deadline=clock)
+            return {"status":"completed","route":"clarification","content":reply,
+                    "main_session_id":main_sid,"message_id":message_id}
+        if receipt := await cancel_pending(
+            self.runtime, main_sid, user_message, parent_node_id, active_tasks=active_tasks,
+        ):
             await self._append_main_exchange(main_sid, user_message, receipt, tenant=tenant, deadline=clock)
             return {
                 "status": "completed", "main_session_id": main_sid, "message_id": message_id,
                 "content": receipt, "interruption_kind": "cancel_approval",
             }
+        if withdrawn(user_message):
+            reply = "已保持原状，未执行操作。"
+            await self._append_main_exchange(main_sid, user_message, reply, tenant=tenant, deadline=clock)
+            return {"status":"completed", "route":"unchanged","content":reply,
+                    "main_session_id":main_sid,"message_id":message_id}
+        conversion = conversion_followup(user_message, recent_branch) if not force_spawn_task else None
+        action = None
         # Resolve existing choices and pending approvals first. Keep explicit
         # execution options, gated writes and capability handoffs on preflight.
         if (
-            assistant_handler and parent_node_id is None
+            assistant_handler and not conversion and parent_node_id is None
             and allow_task_spawn and not force_spawn_task and task_timeout_seconds is None
             and 0 < len(user_message.strip()) <= 2000
         ):
+            from aegis_pa.memory.assistant import sent_count_subject
+
+            # The folder name contains a send verb. Let the common R0 reader
+            # handle a complete count query even after an approved send.
+            if sent_count_subject(user_message):
+                reply = await assistant_handler(user_message, main_sid, active_tasks, clock)
+                return {**reply, "main_session_id": main_sid, "message_id": message_id}
             domains = set(self.preflight._match_domains_in_text(user_message))
             guarded = any(
                 d.key in domains and (d.tier in {"forbidden", "no_channel"} or d.risk_level in {"W1", "W2"})
                 for d in DEFAULT_CAPABILITY_DOMAINS
             )
-            # Pinning a model matters only if the request needs generation.
-            # Local controls and clock/weather lookups must not queue behind it.
-            if model_override:
-                from aegis_pa.intent import local_decision
-
-                guarded |= local_decision(user_message, {"active_tasks": active_tasks}) is None
-            if not guarded and "dynamic_extensions" not in domains:
-                reply = await assistant_handler(user_message, main_sid, active_tasks, clock)
-                return {**reply, "main_session_id": main_sid, "message_id": message_id}
+            # Resolve resident records before considering the public QA router.
+            # Do not let an unrelated draft take over a running task or W3 handoff.
+            if not active_tasks and not any(
+                d.key in domains and (d.tier in {"forbidden", "no_channel"} or d.risk_level == "W1")
+                for d in DEFAULT_CAPABILITY_DOMAINS
+            ) and "dynamic_extensions" not in domains:
+                async with clock.timeout():
+                    action = await resolve_action(user_message, recent_branch, domains, self.preflight, main_sid)
+            # Existing task questions need their private options, not the
+            # public five-turn projection. Resolve them before opening new work.
+            orphan = not recent_branch and unbound_followup(user_message, domains)
+            if not action and not guarded and "dynamic_extensions" not in domains and not orphan:
+                if not active_tasks or self.runtime.task_broker is not None or playback_stop(user_message):
+                    reply = await assistant_handler(user_message, main_sid, active_tasks, clock)
+                    return {**reply, "main_session_id": main_sid, "message_id": message_id}
         interruption = self.classify_interruption(user_message, active_tasks)
-        if active_tasks and not interruption.get("status_reply") and not force_spawn_task:
+        if conversion:
+            interruption = {"kind":"new_question"}
+        elif active_tasks and not interruption.get("status_reply") and not force_spawn_task:
             boundaries = {
                 d.key for d in DEFAULT_CAPABILITY_DOMAINS
                 if d.tier in ("forbidden", "no_channel") or d.risk_level == "W2"
             }
             if is_draft_constraint(user_message, active_tasks):
                 boundaries.discard("email_write")
-            if boundaries.intersection(self.preflight._match_domains_in_text(user_message)):
-                # A background task may never absorb a new gated operation.
+            requested = set(self.preflight._match_domains_in_text(user_message))
+            lookup = (interruption["kind"] == "new_question" and requested == {"weather_time"}
+                      and not details.get("task_clarification"))
+            if lookup or boundaries.intersection(requested):
+                # External facts need a fresh tool receipt. A task inspector
+                # can only describe the state of work already in progress.
                 interruption = {"kind": "new_question"}
             else:
                 history = await self.tree_store.get_recent_branch(
@@ -521,6 +574,15 @@ class ResidentSessionOrchestrator:
                         self.preflight.llm_router, main_sid, active_tasks, history,
                         user_message, interruption,
                     )
+            # The model and the legacy interruption classifier can propose a
+            # stop, but neither may resolve a target by a fuzzy or sole match.
+            if interruption.get("kind") == "cancel_task" and not interruption.get("ambiguous"):
+                from aegis_pa.intent.controls import control
+
+                verified = control(user_message.strip(), {"active_tasks": active_tasks, "pending": details, "display":last})
+                proposed = (interruption.get("target_task") or {}).get("id")
+                if not verified or verified.get("action") != "cancel" or verified.get("target_task_id") != proposed:
+                    interruption = {"kind": "new_question", "status_reply": "未取消任务。请明确要停止的后台任务。"}
         handled = await self.apply_task_control(
             main_sid=main_sid, user_message=user_message, message_id=message_id,
             clock=clock, model_override=model_override, tenant=tenant, interruption=interruption,
@@ -535,7 +597,24 @@ class ResidentSessionOrchestrator:
             granted_caps = await self._granted_google_caps()
             local_sandbox = bool(self.runtime.settings.enable_local_mail_cal_sandbox)
             team = self.team_plan(user_message, allow_task_spawn=allow_task_spawn)
-            if interruption.get("quoted_translation") or interruption.get("front_draft"):
+            if conversion:
+                plan = ExecutionPlan(route="single_capability",should_spawn_task=False,
+                                     selected_domains=["weather_time"],time_conversion=conversion)
+            elif action:
+                if action in {"mail_preview", "event_preview", "action_review"}:
+                    plan = ExecutionPlan(route="direct_answer", should_spawn_task=False, advice_only=True)
+                else:
+                    hint = {"send_request": "compose_mail", "event_request": "calendar_write"}.get(action, action)
+                    plan = await self.preflight.plan(
+                        user_message=user_message, session_id=main_sid, granted_google_caps=granted_caps,
+                        local_sandbox_enabled=local_sandbox, allow_task_spawn=False,
+                        assistant_capability=hint,
+                    )
+                plan.resident_action = action
+                # Bind execution to the exact branch used to resolve this reference.
+                if recent_branch:
+                    parent_node_id = recent_branch[-1]["id"]
+            elif interruption.get("quoted_translation") or interruption.get("front_draft"):
                 plan = ExecutionPlan(
                     route="direct_answer", should_spawn_task=False,
                     advice_only=True,
@@ -728,6 +807,31 @@ class ResidentSessionOrchestrator:
             "plan": plan.to_dict(),
         }
 
+    async def hotel_resume_plan(self, target, message, *, tenant=None):
+        """Bind only owner adjustments made for this specific open question."""
+        scope = PublicScope(approved_terms(target.get("task_goal") or ""))
+        if not scope.has_hotel_goal:
+            return None
+        suspension = (target.get("pending_question") or {}).get("suspension_id")
+        if suspension:
+            history = await self.tree_store.get_branch_path(target["id"], tenant=tenant)
+            for node in history:
+                if (node.get("provenance") == "owner_direct"
+                        and (node.get("meta") or {}).get("pending_change") == suspension):
+                    scope.refine_hotel(node["content"], waiting=waiting_budget(target))
+        scope.refine_hotel(message, waiting=waiting_budget(target))
+        filters = {
+            "hotel_budget_state": scope.hotel_budget_state,
+            "hotel_limit": scope.hotel_limit,
+            "hotel_area": scope.hotel_area,
+            "hotel_stay": scope.hotel_stay,
+            "hotel_checkin": scope.hotel_checkin,
+        }
+        return ExecutionPlan(
+            route="single_capability", should_spawn_task=False, selected_domains=["travel_hotel"],
+            hotel_refinement={k: v for k, v in filters.items() if v is not None},
+        )
+
     async def apply_task_control(
         self, *, main_sid: str, user_message: str, message_id: str | None, clock: Deadline,
         model_override: str | None, tenant: TenantContext, interruption: dict, record,
@@ -744,8 +848,10 @@ class ResidentSessionOrchestrator:
                 )
                 await self.runtime.hooks.run_after_final_answer(answer)
                 status_reply = answer.clean_content
+            focus = interruption.get("pending_focus")
             await record(
                 main_sid, user_message, status_reply, tenant=tenant, deadline=clock,
+                **({"details": {"pending_focus": focus}} if focus else {}),
             )
             return {
                 "status": "completed", "interruption_kind": ikind,
@@ -778,11 +884,24 @@ class ResidentSessionOrchestrator:
         if ikind == "cancel_task":
             target = interruption["target_task"]
             cancelled = await self.cancel_task_session(target["id"], tenant=tenant)
-            msg = (f"已取消后台任务「{target['title']}」。{cancelled['task']['result_summary']}"
-                   if cancelled["cancelled"] else "任务已结束或有操作正在执行，未能取消。请查看任务记录。")
+            current = cancelled["task"]
+            status = current["task_status"]
+            confirmed = cancelled["cancelled"] and status == "CANCELLED"
+            if confirmed:
+                msg = f"已取消后台任务「{target['title']}」。{current.get('result_summary') or ''}"
+            elif status in {"SUCCEEDED", "FAILED", "CANCELLED"}:
+                label = {"SUCCEEDED": "已完成", "FAILED": "已失败", "CANCELLED": "已取消"}[status]
+                msg = f"后台任务「{target['title']}」{label}，本次未更改状态。"
+            else:
+                msg = "任务状态已变化或有操作正在执行，未能取消。请查看任务记录。"
+            for key in interruption.get("report_others") or ():
+                other = await self.tree_store.get_session(key, tenant=tenant)
+                if other and other.get("parent_session_id") == main_sid:
+                    label = _ACTIVE_STATUS.get(other["task_status"], "已结束")
+                    msg += f"「{other['title']}」{label}。"
             await record(main_sid, user_message, msg, tenant=tenant)
             return {
-                "status": "task_cancelled" if cancelled["cancelled"] else "task_cancel_blocked",
+                "status": "task_cancelled" if confirmed else "task_cancel_blocked",
                 "interruption_kind": "cancel_task",
                 "main_session_id": main_sid,
                 "task_session_id": target["id"],
@@ -790,6 +909,47 @@ class ResidentSessionOrchestrator:
                 "content": msg,
                 "cancellation": cancelled,
             }
+
+        # Revalidate the field at the mutation boundary, even if a model
+        # incorrectly classified the number of nights as a budget reply.
+        target = interruption.get("target_task")
+        # A follow-up question is not an answer to a pending field, even
+        # when the model or a stale single-candidate binding proposes reply.
+        if (target and target.get("task_status") == "WAITING_USER"
+                and ikind in {"answer_task_question", "supplement_correction"}
+                and user_message.rstrip().endswith(("?", "？"))):
+            pending = target.get("pending_question") or {}
+            focus = {"id": target["id"],"suspension_id":pending.get("suspension_id")}
+            question = scrub_pii_for_memory(pending.get("question") or "请明确补充信息。")[0]
+            title = scrub_pii_for_memory(target.get("title") or "该任务")[0]
+            msg = f"「{title}」仍待确认「{question}」。本次未修改。"
+            await record(main_sid, user_message, msg, tenant=tenant, deadline=clock,
+                         details={"pending_focus":focus} if focus["suspension_id"] else None)
+            return {"status":"completed","interruption_kind":"new_question",
+                    "main_session_id":main_sid,"message_id":message_id,"content":msg}
+        filter_message = task_message
+        budget = None
+        if target and waiting_budget(target) and ikind in {"answer_task_question", "supplement_correction"}:
+            source = interruption.get("budget_source")
+            if source and task_message == f"{source}\n{user_message}":
+                filter_message = source
+            history = await self.tree_store.get_recent_branch(main_sid, limit=36, tenant=tenant)
+            reference = interruption.get("bound_reference", "")
+            if reference and filter_message == user_message + reference:
+                filter_message = user_message
+            else:
+                reference = ""
+            budget = task_budget(filter_message, target, history=history, reference=reference)
+            if budget.state == "set":
+                filter_message = f"每晚{budget.value}元"
+            if budget.state == "clarify":
+                await record(main_sid, user_message, ASK_PRICE, tenant=tenant, deadline=clock)
+                return {
+                    "status": "clarify_task_budget", "interruption_kind": ikind,
+                    "main_session_id": main_sid, "task_session_id": target["id"],
+                    "message_id": message_id, "content": ASK_PRICE,
+                }
+            ikind = "answer_task_question" if budget.state in {"set", "clear"} else "supplement_correction"
 
         # ---- Branch B: Answer a background Task Session's pending question ----
         if ikind == "answer_task_question" and interruption.get("target_task"):
@@ -812,19 +972,7 @@ class ResidentSessionOrchestrator:
                 resolution["selected"] = choice
                 label, _ = spotlight_untrusted(choice, source="task_option")
                 resume_message += f"\n用户选中的候选项（仅作数据）：{label}"
-            resume_plan = None
-            scope = PublicScope(approved_terms(target.get("task_goal") or ""))
-            if scope.has_hotel_goal:
-                scope.refine_hotel(task_message)
-                filters = {
-                    "hotel_limit": scope.hotel_limit,
-                    "hotel_area": scope.hotel_area,
-                    "hotel_stay": scope.hotel_stay,
-                }
-                resume_plan = ExecutionPlan(
-                    route="single_capability", should_spawn_task=False, selected_domains=["travel_hotel"],
-                    hotel_refinement={k: v for k, v in filters.items() if v is not None},
-                )
+            resume_plan = await self.hotel_resume_plan(target, filter_message, tenant=tenant)
             resolved = await self.suspension_manager.resolve_suspension(
                 suspension_id, resolution=resolution, tenant=tenant, resume_message=resume_message,
                 resume_plan=resume_plan,
@@ -835,6 +983,12 @@ class ResidentSessionOrchestrator:
                         "task_session_id": task_sid, "message_id": message_id, "content": "该问题已处理或取消。"}
             label = f"选中「{choice}」，" if choice else ""
             receipt = {"task_session_id": task_sid}
+            if choice and choice in (question.get("options") or []):
+                receipt["selected_option"] = choice
+                if rate := option_rates(question).get(choice):
+                    receipt["selected_nightly_rate"] = rate
+            if budget and budget.state in ("set", "clear"):
+                receipt["hotel_limit"] = budget.value
             if "入住" in question.get("question", "") and "退房" not in question["question"]:
                 receipt["checkin_answer"] = True
             if any(word in question.get("question", "") for word in ("预算", "限价", "价格上限")):
@@ -864,12 +1018,15 @@ class ResidentSessionOrchestrator:
                 # Preserve it on the task branch without consuming the suspension.
                 async with clock.timeout(), self.runtime.redis_cp.lane_lock(target["id"]):
                     current = await self.tree_store.get_session(target["id"], tenant=tenant)
-                    if not current or current["task_status"] != "WAITING_USER":
+                    if (not current or current["task_status"] != "WAITING_USER"
+                            or current.get("pending_question") != target.get("pending_question")):
                         return {"status": "task_ended", "main_session_id": main_sid,
                                 "task_session_id": target["id"], "content": "任务状态已变化，请重新确认。"}
                     await self.tree_store.append_node(
                         session_id=target["id"], parent_id=current["active_head_id"],
                         node_type="user", role="user", content=task_message, tenant=tenant,
+                        provenance="owner_direct",
+                        meta={"pending_change": (current.get("pending_question") or {}).get("suspension_id")},
                     )
                 pending = (current.get("pending_question") or {}).get("question", "")
                 update = scrub_pii_for_memory(task_message.splitlines()[0].strip("。 ")[:70])[0]
@@ -883,6 +1040,18 @@ class ResidentSessionOrchestrator:
                 return {"status": "task_updated", "interruption_kind": ikind,
                         "main_session_id": main_sid, "task_session_id": target["id"],
                         "message_id": message_id, "content": msg}
+            price = task_budget(user_message, target)
+            if price.relative:
+                # A worker has no access to the main branch's confirmed rate.
+                # Bind the adjustment once, before publishing or recording it.
+                history = await self.tree_store.get_recent_branch(main_sid, limit=36, tenant=tenant)
+                price = task_budget(user_message, target, history=history)
+                if price.state != "set" or task_message != user_message:
+                    await record(main_sid, user_message, ASK_PRICE, tenant=tenant, deadline=clock)
+                    return {"status": "clarify_task_budget", "interruption_kind": ikind,
+                            "main_session_id": main_sid, "task_session_id": target["id"],
+                            "message_id": message_id, "content": ASK_PRICE}
+                task_message = f"每晚预算改成{price.value}元"
             steered = await self.runtime.inject_steering(target["id"], task_message)
             if not steered and target["task_status"] == "QUEUED":
                 steered = await self.runtime.inject_steering(target["id"], task_message)
@@ -892,9 +1061,15 @@ class ResidentSessionOrchestrator:
             ) if steered else "任务已不在运行中，这条补充未生效。"
             if steered and (checkout := interruption.get("checkout_date")):
                 msg += f"按刚才的入住日期推算，退房日为 {checkout}。"
+            receipt = None
+            if steered:
+                receipt = {"task_session_id": target["id"]}
+                if price.state in {"set", "clear"}:
+                    receipt.update(hotel_limit=price.value, budget_answer="每晚预算")
+                    if price.relative:
+                        msg += f"调整后每晚预算为{price.value}元。"
             await record(
-                main_sid, user_message, msg, tenant=tenant,
-                details={"task_session_id": target["id"]} if steered else None,
+                main_sid, user_message, msg, tenant=tenant, details=receipt,
             )
             return {
                 "status": "task_steered" if steered else "task_ended",

@@ -1,19 +1,26 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import time
+from datetime import UTC, datetime
 
 from aegis_pa.assistant.meeting import asks_current_meeting, explicit_meeting_lookup, recall
 from aegis_pa.harness.safety import TurnTaintState, redact_sensitive_text
 from aegis_pa.intent import decide, extract_public_entities
 from aegis_pa.intent import is_public_question as public_request
 from aegis_pa.intent.controls import control
+from aegis_pa.llm.route_budget import STAGE_SECONDS
 from aegis_pa.llm.router import ToolCallItem
 from aegis_pa.memory.assistant import ask
 from aegis_pa.memory.contracts import PersonalRequest
+from aegis_pa.runtime.answer_step import omit_unrequested_codes
+from aegis_pa.runtime.approval_dialog import cancel_pending
 from aegis_pa.runtime.capabilities import DEFAULT_CAPABILITY_DOMAINS, blocked_reply
 from aegis_pa.runtime.deadline import Deadline, deadline_scope
 from aegis_pa.runtime.public_search import PublicScope, approved_terms, public_scope
+from aegis_pa.runtime.request_policy import playback_stop
 from aegis_pa.runtime.task_dialog import review_interruption
 
 
@@ -35,6 +42,10 @@ async def hotel(state, turn, decision, context, clock):
         if key in {"city", "area", "max_price_cny", "requirements"}
     }
     original = decision["text"]
+    if decision["slots"].get("budget_clarification"):
+        from aegis_pa.runtime.hotel_budget import ASK_PRICE
+
+        return ASK_PRICE, {"pending": {"kind": "hotel"}}
     terms = approved_terms(original, voice=True)
     # A validated lodging request may be implicit ("找个落脚的地方").
     # Add only the fixed category. All externally visible values still need
@@ -42,7 +53,19 @@ async def hotel(state, turn, decision, context, clock):
     if public_request(original) and not PublicScope(terms).has_hotel_goal:
         terms.append("酒店")
     scope = PublicScope(terms, strict_exfil_guard=True)
+    if (context.get("pending") or {}).get("kind") == "hotel":
+        scope.refine_hotel(original, waiting=True)
     scope.inherit_locations(inherited(decision, context))
+    prior = context.get("pending") or {}
+    if (
+        decision.get("hotel_followup")
+        and args.get("max_price_cny")
+        and scope.hotel_budget_state == "absent"
+        and prior.get("city") == args["city"]
+        and prior.get("max_price_cny") == args["max_price_cny"]
+    ):
+        scope.hotel_budget_state = "set"
+        scope.hotel_limit = args["max_price_cny"]
     if not scope.permits("hotel_search", args):
         return "请说一下要查哪个城市的酒店。", {"pending": {"kind": "hotel"}}
     registry = state.tool_registry
@@ -69,9 +92,13 @@ async def hotel(state, turn, decision, context, clock):
     try:
         # Filtered searches can require web retrieval and extraction. Leave
         # enough time to persist a useful reply even on a short caller budget.
-        budget = clock.capped(
-            min(state.settings.assistant_hotel_timeout_ms, max(0, clock.remaining_ms - 300))
+        from aegis_pa.qa.service.model_gateway import bindings
+
+        qa_turn = bindings.get()
+        remaining = (
+            clock.remaining_ms if qa_turn and qa_turn.reserved else max(0, clock.remaining_ms - 300)
         )
+        budget = clock.capped(min(state.settings.assistant_hotel_timeout_ms, remaining))
         if not budget.remaining_ms:
             raise TimeoutError
         with deadline_scope(budget):
@@ -175,6 +202,8 @@ async def task_control(state, turn, text, active, decision, clock, details, *, p
                 "kind": "cancel_task",
                 "target_task": chosen,
             }
+            if checked.get("report_status"):
+                interruption["report_others"] = [t["id"] for t in active if t["id"] != chosen["id"]]
         elif checked and (checked.get("interruption") or {}).get("kind") == "cancel_task":
             interruption = checked["interruption"]
         else:
@@ -195,13 +224,34 @@ async def task_control(state, turn, text, active, decision, clock, details, *, p
         record=record,
     )
     if result is not None:
+        # Return only confirmed control receipts, never the raw task transcript.
+        turn.control_receipt = {
+            k: result[k]
+            for k in (
+                "status",
+                "interruption_kind",
+                "task_session_id",
+                "run_id",
+                "job_id",
+                "steered",
+                "options",
+            )
+            if k in result
+        }
         if result.get("steered"):
             return "已将补充条件转交给后台任务。"
         return result.get("content") or "已收到你的补充。"
     return None
 
 
-async def background(state, turn, decision, context, *, web_delivery=False, language="zh-CN"):
+def _reference(turn):
+    stamp = ((turn.node or {}).get("meta") or {}).get("received")
+    return datetime.fromtimestamp(stamp, UTC) if stamp is not None else datetime.now(UTC)
+
+
+async def background(
+    state, turn, decision, context, *, web_delivery=False, language="zh-CN", timezone=None
+):
     message = decision["text"]
     plan = state.orchestrator.team_plan(message) or await state.preflight_planner.plan(
         user_message=message,
@@ -222,24 +272,65 @@ async def background(state, turn, decision, context, *, web_delivery=False, lang
     if plan.clarification_question:
         return plan.clarification_question, None
     plan.voice_origin = turn.turn_id
+    plan.reference_time = _reference(turn).isoformat()
+    plan.request_timezone = timezone or "Asia/Shanghai"
     plan.web_delivery = web_delivery
     plan.inherited_public_entities = inherited(decision, context)
+    if decision["capability"] == "hotel_compare":
+        # A follow-up such as "compare five" can omit both city and category.
+        # Pass validated fields, never a planner rewrite or prior tool output.
+        slots = decision["slots"]
+        plan.hotel_refinement = {"verified_city": slots["city"]}
+        if "max_price_cny" in slots:
+            plan.hotel_refinement.update(
+                hotel_budget_state="set", hotel_limit=slots["max_price_cny"]
+            )
+        if slots.get("area"):
+            plan.hotel_refinement["hotel_area"] = slots["area"]
     plan.should_spawn_task = True
     plan.route = "spawn_task"
     # This independent durable task has a different deadline from the voice acknowledgement.
     with deadline_scope(None):
         task_ms = state.settings.assistant_task_timeout_ms
-        task = await state.orchestrator.spawn_task_session(
-            main_session_id=turn.sid,
-            user_message=message,
-            plan=plan,
-            deadline=Deadline.start(task_ms),
-            task_timeout_seconds=task_ms / 1000,
-            tenant=turn.ctx,
-        )
+
+        # Once we enter the durable submission, an ASR disconnect must not
+        # turn an accepted job into a cached error. Keep the acknowledgement
+        # within the original short admission deadline.
+        async def submit_once():
+            async with asyncio.timeout_at(getattr(turn, "admission_cutoff", None)):
+                return await state.orchestrator.spawn_task_session(
+                    main_session_id=turn.sid,
+                    user_message=message,
+                    plan=plan,
+                    deadline=Deadline.start(task_ms),
+                    model_override=turn.model_override,
+                    task_timeout_seconds=task_ms / 1000,
+                    tenant=turn.ctx,
+                )
+
+        submission = asyncio.create_task(submit_once())
+        try:
+            task = await asyncio.shield(submission)
+        except asyncio.CancelledError:
+            try:
+                task = await submission
+            except Exception:
+                pass
+            else:
+                if "dispatch_result" not in task:
+                    turn.accepted_task = task["id"]
+            raise
     if "dispatch_result" in task:
         raise RuntimeError("Background submission failed")
     turn.accepted_task = task["id"]
+    # Only expose the committed submission, not a later query against a mutable
+    # branch. The voice protocol stays compact and uses just task_id.
+    turn.submission_receipt = {
+        "task": task,
+        "plan": plan.to_dict(),
+        "job_id": task.get("job_id"),
+        "run_id": task.get("task_run_id") or task.get("job_id"),
+    }
     return "已开始处理，完成后会通知你。", task["id"]
 
 
@@ -250,7 +341,11 @@ async def execute(state, turn, req, context, clock, emit, *, active=None):
     from aegis_pa.qa import qa_scope
 
     async def partial(text):
-        await emit(redact_sensitive_text(text)[0])
+        # Emit only public QA after route selection. Never leak private intermediate steps.
+        if turn.stream_public:
+            await emit(redact_sensitive_text(omit_unrequested_codes(req.text, text))[0])
+
+    turn.stream_public = False
 
     with qa_scope(
         llm_router=state.llm_router,
@@ -259,6 +354,9 @@ async def execute(state, turn, req, context, clock, emit, *, active=None):
         on_partial=partial if public_request(req.text) else None,
         timeout_ms=clock.remaining_ms,
     ) as usage:
+        usage.reserved = True
+        usage.interactive = not getattr(turn, "workbench", False)
+        usage.model_override = getattr(turn, "model_override", None)
         result = await _execute(state, turn, req, context, clock, active)
         result["tokens"] += usage.tokens
         return result
@@ -269,7 +367,7 @@ async def _execute(state, turn, req, context, clock, active):
 
     def response(text, route, *, public=False, tokens=0, task_id=None):
         return {
-            "text": redact_sensitive_text(text)[0],
+            "text": redact_sensitive_text(omit_unrequested_codes(req.text, text))[0],
             "route": route,
             "tokens": tokens or 0,
             "public": public,
@@ -277,9 +375,20 @@ async def _execute(state, turn, req, context, clock, active):
             "task_id": task_id,
         }
 
+    if playback_stop(req.text):
+        return response("已停止本次播报。", "playback")
+    if not getattr(turn, "approval_checked", False):
+        receipt = await cancel_pending(
+            state.runtime, turn.sid, req.text, turn.node["parent_id"], active_tasks=active
+        )
+        if receipt:
+            return response(receipt, "approval")
     if req._meeting_id and explicit_meeting_lookup(req.text):
         excerpt, tokens = await recall(state, turn, req)
         return response(excerpt, "meeting", tokens=tokens)
+    context = dict(
+        context, reference_time=_reference(turn), timezone=req.timezone or "Asia/Shanghai"
+    )
     d = await decide(
         req.text,
         context=context,
@@ -287,14 +396,37 @@ async def _execute(state, turn, req, context, clock, active):
         language=req.language,
         user_id=turn.ctx.user_id,
     )
+    if d.get("mode") or d.get("capability") in {"compose_mail", "calendar_write", "synthesis"}:
+        details["private_context"] = True
+    if (
+        d["kind"] == "mixed"
+        and d["selection"].intent == "weather"
+        and not public_request(req.text)
+        and not extract_public_entities(d["qa_text"])
+        and req.latitude is None
+    ):
+        # An account lookup must not furnish coordinates for the public part.
+        return response(
+            "请单独指定公开天气查询的地点。"
+            if req.language.startswith("zh")
+            else "Please specify a public location for the weather lookup.",
+            "clarification",
+        )
+    if d.get("needs_source"):
+        return response(
+            "请提供要处理的原文。我没有读取账号内容。"
+            if req.language.startswith("zh")
+            else "Please provide the source text. I haven't accessed your account.",
+            "clarification",
+        )
     if d.get("unchanged"):
         return response(
-            "原任务保持不变。" if req.language.startswith("zh") else "The task is unchanged.",
+            "已保持原状，未执行操作。" if req.language.startswith("zh") else "No changes made.",
             "task_control",
         )
     if d.get("missing_task"):
         return response(
-            "没有找到对应的在办任务。"
+            "当前没有可取消或查询的在办任务。"
             if req.language.startswith("zh")
             else "No matching task is active.",
             "task_control",
@@ -328,8 +460,11 @@ async def _execute(state, turn, req, context, clock, active):
     if d["kind"] == "hotel":
         answer, data = await hotel(state, turn, d, context, clock)
         details.update(data)
+        if data.get("city") == d["slots"].get("city") and "max_price_cny" in d["slots"]:
+            details["owner_limit_cny"] = d["slots"]["max_price_cny"]
         return response(answer, "hotel", public=True)
-    if d["kind"] == "personal":
+
+    async def personal():
         if d["mode"] in {"calendar", "email"}:
             permission = state.capability_registry.assess_domain(
                 d["mode"] + "_read",
@@ -341,27 +476,59 @@ async def _execute(state, turn, req, context, clock, active):
         result = await ask(
             state.journal,
             PersonalRequest(
-                query=req.text, language=req.language, mode=d["mode"], context="session:" + turn.sid
+                query=d["text"],
+                language=req.language,
+                mode=d["mode"],
+                context="session:" + turn.sid,
+                timezone=context["timezone"],
+                reference_time=context["reference_time"],
             ),
             run_id=turn.turn_id,
             delegated=True,
             deadline=clock,
         )
         return response(result["answer"], "personal", tokens=result.get("tokens"))
-    ack, task_id = "", None
-    if d["kind"] in {"mixed", "agent"} and d["background"]:
-        ack, task_id = await background(
-            state, turn, d, context, web_delivery=req._web_delivery, language=req.language
-        )
-        if task_id:
-            details["task_session_id"] = task_id
-        if d["kind"] != "mixed":
-            return response(ack, "background" if task_id else "handoff", task_id=task_id)
-    from aegis_pa.qa import run
 
-    query = d.get("qa_text") or req.text.strip()
-    public = public_request(query)
-    try:
+    if d["kind"] == "personal":
+        return await personal()
+
+    async def submit():
+        start = time.monotonic()
+        outcome = "error"
+        try:
+            admission = clock.capped(3000)
+            turn.admission_cutoff = admission.cutoff
+            async with admission.timeout():
+                ack, task_id = await background(
+                    state,
+                    turn,
+                    d,
+                    context,
+                    web_delivery=req._web_delivery,
+                    language=req.language,
+                    timezone=req.timezone,
+                )
+            outcome = "accepted" if task_id else "handoff"
+            if task_id:
+                details["task_session_id"] = task_id
+            return response(ack, "background" if task_id else "handoff", task_id=task_id)
+        finally:
+            STAGE_SECONDS.labels("submit", outcome).observe(time.monotonic() - start)
+
+    async def lookup():
+        from aegis_pa.qa import run
+
+        query = d.get("qa_text") or req.text.strip()
+        public = public_request(query)
+        standalone = d["kind"] != "mixed"
+        if not public and d["selection"].intent in {"weather", "websearch", "time"}:
+            return response("请另行提供可公开查询的条件。", "clarification")
+        turn.stream_public = (
+            public
+            and standalone
+            and d["selection"].intent
+            in {"direct_answer", "translation", "halliday_knowledge", "websearch"}
+        )
         result = await run(
             query=query,
             out_language=req.language,
@@ -370,20 +537,37 @@ async def _execute(state, turn, req, context, clock, active):
             latitude=req.latitude,
             longitude=req.longitude,
             user_id=turn.ctx.user_id,
-            history=context["recent_turns"] if public else [],
+            history=context["recent_turns"] if public and standalone else [],
             decision=d["selection"],
         )
-    except Exception:
-        if task_id:
-            return response(ack + "本次即时查询未完成。", "mixed", task_id=task_id)
-        raise
-    route = result["route"]
-    answer = result["answer"]
-    if not answer:
-        raise ValueError("Missing answer")
+        if not result.get("answer"):
+            raise ValueError("Missing answer")
+        return response(
+            result["answer"],
+            result["route"],
+            public=public and standalone and not result.get("degraded"),
+        )
+
+    if d["kind"] != "mixed":
+        return await submit() if d["background"] else await lookup()
+
+    # Only independently validated goals can reach here. Neither result is input
+    # to the other. A transport failure cannot erase the sibling receipt.
+    quick, work = await asyncio.gather(
+        lookup(),
+        personal() if d.get("mode") else submit(),
+        return_exceptions=True,
+    )
+    for item in (quick, work):
+        if isinstance(item, asyncio.CancelledError):
+            raise item
+    if isinstance(quick, Exception):
+        quick = response("即时查询未完成。", "error")
+    if isinstance(work, Exception):
+        work = response(
+            "个人查询未完成。" if d.get("mode") else "未确认后台任务受理，请查看任务列表。", "error"
+        )
+    details["outcomes"] = [quick["route"], work["route"]]
     return response(
-        answer + ack,
-        "mixed" if task_id else route,
-        public=public and not task_id and not result.get("degraded"),
-        task_id=task_id,
+        quick["text"] + " " + work["text"], "mixed", tokens=work["tokens"], task_id=work["task_id"]
     )

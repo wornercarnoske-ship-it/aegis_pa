@@ -27,6 +27,9 @@ class TurnBindings:
     on_partial: Callable | None = None
     tokens: int = 0
     estimated: bool = False
+    model_override: str | None = None
+    reserved: bool = False
+    interactive: bool = True
 
 
 bindings: ContextVar[TurnBindings | None] = ContextVar("qa_bindings", default=None)
@@ -133,6 +136,7 @@ async def _invoke(kwargs, on_token=None) -> str:
                 run_id=turn.turn_id,
                 tier="fast" if fast else "main",
                 allow_main_fallback=fast,
+                **({"model_override": turn.model_override} if turn.model_override and not fast else {}),
                 temperature=0.0,
                 max_tokens=512 if scene == "router_system" else 2048,
                 json_mode=kwargs.get("response_format", {}).get("type") == "json_object",

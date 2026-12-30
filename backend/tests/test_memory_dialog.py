@@ -487,3 +487,362 @@ async def test_meeting_question_targets_the_persons_own_remarks(tmp_path):
         await ask(j, req("围绕评审写一句问夏秋的话。"))
         sent = j.router.stream_chat.await_args.kwargs["messages"][-1]["content"]
         assert "装运能力" in sent and "账款清单" not in sent and "收入" not in sent
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "明天到期的那件事与今天哪场会议有关？",
+        "今天哪几场会邀请了明天截止的任务接收人？",
+    ],
+)
+async def test_calendar_date_is_separate_from_commitment_due_date(tmp_path, query):
+    from datetime import datetime, timedelta
+
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        day = datetime.fromisoformat("2026-05-12T08:00:00+08:00")
+        j.clock = lambda: day
+        await j.items.write(
+            Item(
+                project="星河",
+                item_key="采购清单",
+                kind="commitment",
+                value="给许夏采购清单，5月13日到期",
+                occurred_at=day - timedelta(days=2),
+            )
+        )
+        await j.items.write(
+            Item(
+                project="星河",
+                item_key="预算表",
+                kind="commitment",
+                value="交给林林",
+                occurred_at=day - timedelta(days=2),
+                due_at=day,
+            )
+        )
+
+        async def calendar(args):
+            assert args == {"start_date": "2026-05-12", "end_date": "2026-05-12"}
+            return ToolOutcome(
+                "",
+                {
+                    "events": [
+                        {
+                            "summary": "项目会（邀请许夏、陆平）",
+                            "start": "2026-05-12T09:00:00+08:00",
+                        },
+                        {"summary": "盘点会（邀请林林）", "start": "2026-05-12T12:00:00+08:00"},
+                        {
+                            "summary": "需求会（邀请何阳、许夏）",
+                            "start": "2026-05-12T17:30:00+08:00",
+                        },
+                    ]
+                },
+            )
+
+        j.registry.builtin("calendar_list").handler = AsyncMock(side_effect=calendar)
+        j.router.stream_chat = AsyncMock(return_value=reply("与采购清单无关。", [1]))
+        out = await ask(j, req(query))
+        assert all(word in out["answer"] for word in ["采购清单", "许夏", "09:00", "17:30", "受邀"])
+        assert all(word not in out["answer"] for word in ["林林", "出席", "12:00", "无关"])
+        j.router.stream_chat.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        TimeoutError(),
+        reply("{", [1]),
+        LLMResponse(content='{"answer":"短句","refs":[1]}', finish_reason="length"),
+    ],
+)
+async def test_dialog_recovers_once_from_slow_or_broken_synthesis(tmp_path, first):
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        await j.items.write(
+            Item(project="银河", item_key="选型", kind="decision", value="采用红色")
+        )
+        j.router.stream_chat = AsyncMock(side_effect=[first, reply("采用红色。", [1])])
+        out = await ask(j, req("银河的决定？"))
+        assert out["answer"] == "采用红色。" and j.router.stream_chat.await_count == 2
+
+
+async def test_dialog_timeout_rechecks_grant_before_retry(tmp_path):
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        key = "temporary"
+        await j.redis.cache_set(key, get_tenant_context().to_dict(), ttl_seconds=60)
+        await j.items.write(
+            Item(project="银河", item_key="选型", kind="decision", value="采用红色")
+        )
+
+        async def withdraw(**kwargs):
+            await j.redis.cache_take(key)
+            raise TimeoutError
+
+        j.router.stream_chat = AsyncMock(side_effect=withdraw)
+        with pytest.raises(PermissionError):
+            await ask(j, req("银河的决定？"), delegated=True, grant_key=key)
+        assert j.router.stream_chat.await_count == 1
+
+
+async def test_dialog_short_deadline_cannot_trigger_second_attempt(tmp_path):
+    from aegis_pa.runtime.deadline import Deadline
+
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        await j.items.write(
+            Item(project="银河", item_key="选型", kind="decision", value="采用红色")
+        )
+        j.router.stream_chat = AsyncMock(side_effect=TimeoutError)
+        with pytest.raises(TimeoutError):
+            await ask(j, req("银河的决定？"), deadline=Deadline.start(1600))
+        assert j.router.stream_chat.await_count == 1
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    [
+        "项目会安排在明天上午的",
+        "会上主持人并没有明确说",
+        "方案还没定。系统把当前阶段标为",
+        "当前排期仍标注为",
+        "他在讨论时提出「成本需要再核算。",
+        "1. 完成初审。\n2.",
+        "The current status was recorded as",
+    ],
+)
+async def test_valid_json_can_still_contain_a_truncated_spoken_answer(tmp_path, fragment):
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        await j.items.write(
+            Item(project="远山", item_key="库房", kind="decision", value="搬到三楼")
+        )
+        j.router.stream_chat = AsyncMock(
+            side_effect=[reply(fragment, [1]), reply("库房搬到三楼。", [1])]
+        )
+        response = await ask(j, req("远山的库房怎么定了？"))
+        assert response["status"] == "answered" and response["answer"] == "库房搬到三楼。"
+        first, retry = [
+            json.loads(call.kwargs["messages"][-1]["content"])
+            for call in j.router.stream_chat.await_args_list
+        ]
+        assert first["evidence"] == retry["evidence"]
+        assert "format_correction" in retry and fragment not in str(retry)
+
+
+async def test_incomplete_reply_is_neither_patched_with_mail_nor_cached(tmp_path):
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        j.registry.builtin("email_search").handler = AsyncMock(
+            return_value=ToolOutcome("", {"items": [{"subject": "勘察进展"}]})
+        )
+        j.registry.builtin("calendar_list").handler = AsyncMock(
+            return_value=ToolOutcome("", {"events": []})
+        )
+        await j.items.write(
+            Item(project="远山", item_key="库房", kind="decision", value="搬到三楼")
+        )
+        j.router.stream_chat = AsyncMock(return_value=reply("我们发现最新结论来自", [1]))
+        response = await ask(j, req("今天的简报是什么？"))
+        assert response["status"] == "partial"
+        assert "勘察进展" not in response["answer"] and "最新结论" not in response["answer"]
+        assert j.router.stream_chat.await_count == 2
+        j.router.stream_chat = AsyncMock(return_value=reply("远山库房搬到三楼。", [1]))
+        await ask(j, req("远山的库房怎么办？"))
+        data = json.loads(j.router.stream_chat.await_args.kwargs["messages"][-1]["content"])
+        assert not data["previous"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "目前不宜改址。",
+        "她说「成本仍需核算」",
+        "最近来信是《计划确认》",
+        "负责人为梁新（待确认）",
+        "明日の締切は17時です。",
+        "Who is assigned to this?",
+        "هل تم التأكيد؟",
+        "1. 时间待定。\n2. 地点待定。",
+        "**预算未定。**",
+    ],
+)
+def test_dialog_accepts_closed_speech_across_languages(answer):
+    from aegis_pa.memory.dialog import _complete_answer
+
+    assert _complete_answer(answer)
+
+
+async def test_related_inbox_binds_meeting_attendee_sender_and_project(tmp_path):
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        await j.items.write(
+            Item(project="远山", item_key="库房", kind="decision", value="搬到三楼")
+        )
+        j.registry.builtin("calendar_list").handler = AsyncMock(
+            return_value=ToolOutcome(
+                "",
+                {
+                    "events": [
+                        {
+                            "start": "2026-09-01T10:00:00+08:00",
+                            "summary": "远山评估（邀请刘韩、乔悦）",
+                        }
+                    ]
+                },
+            )
+        )
+        search = j.registry.builtin("email_search").handler = AsyncMock(
+            return_value=ToolOutcome(
+                "",
+                {
+                    "items": [
+                        {"subject": "远山仓储建议", "sender": "乔悦"},
+                        {"subject": "另一项目", "sender": "刘韩"},
+                        {"subject": "远山出差", "sender": "旁人"},
+                    ]
+                },
+            )
+        )
+        j.router.stream_chat = AsyncMock()
+        result = await ask(j, req("刘韩参加的会议有哪些相关来信？"))
+        assert result["status"] == "answered" and "乔悦" in result["answer"]
+        assert "远山仓储建议" in result["answer"]
+        assert not any(x in result["answer"] for x in ("另一项目", "远山出差"))
+        assert [c.args[0]["folder"] for c in search.await_args_list] == ["INBOX"]
+        j.router.stream_chat.assert_not_awaited()
+
+
+async def test_delivery_fallback_uses_unique_verified_task_not_message_claim(tmp_path):
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        await j.items.write(
+            Item(project="南山", item_key="样单", kind="commitment", value="交给程平")
+        )
+        j.registry.builtin("email_search").handler = AsyncMock(
+            return_value=ToolOutcome(
+                "", {"items": [{"subject": "南山样单已交付", "sender": "程平"}]}
+            )
+        )
+        j.router.stream_chat = AsyncMock(return_value=reply("样单已交付。", [1]))
+        result = await ask(j, req("这封来信能证实样单已交付吗？"))
+        assert result["status"] == "partial" and "样单仍待核实" in result["answer"]
+        assert "不能证明" in result["answer"] and "已交付" not in result["answer"]
+        await j.items.write(
+            Item(project="西河", item_key="样单", kind="commitment", value="交给吴丰")
+        )
+        other = await ask(j, req("样单是否完成交付？"))
+        assert "样单仍待核实" not in other["answer"]
+
+
+async def test_partial_reply_keeps_an_explicit_deadline_over_calendar_text(tmp_path):
+    from datetime import datetime
+
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        j.clock = lambda: datetime.fromisoformat("2026-08-01T10:00:00+08:00")
+        await j.items.write(
+            Item(
+                project="银河",
+                item_key="采购清单",
+                kind="commitment",
+                value="交给何然",
+                due_at="2026-08-01T13:30:00+08:00",
+                occurred_at="2026-07-27T14:00:00+08:00",
+            )
+        )
+        j.router.stream_chat = AsyncMock(return_value=reply("按计划仍要", [1]))
+        result = await ask(j, req("采购清单能否延期？"))
+        assert result["status"] == "partial" and "13:30" in result["answer"]
+        assert "按计划仍要" not in result["answer"]
+
+
+async def test_generation_contract_keeps_quotes_and_accepts_cited_short_field(tmp_path):
+    import jsonschema
+
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        await j.items.write(
+            Item(project="远山", item_key="图纸", kind="commitment", value="交给顾杰")
+        )
+        text = '备注是 "two words"。'
+        j.router.stream_chat = AsyncMock(side_effect=[reply("顾杰", [1]), reply(text, [1])])
+        assert (await ask(j, req("远山图纸给谁？")))["answer"] == "顾杰"
+        assert (await ask(j, req("远山有哪些备注？")))["answer"] == text
+        assert j.router.stream_chat.await_count == 2
+        schema = j.router.stream_chat.await_args.kwargs["response_schema"]
+        jsonschema.validate({"answer": text, "refs": [1]}, schema)
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({"answer": "上次提到的是", "refs": [1]}, schema)
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({"answer": text, "refs": [2]}, schema)
+
+
+async def test_summary_degrades_to_verified_sources_after_truncated_generation(tmp_path):
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        for actor, name, kind in (
+            ("self", "图纸", "commitment"),
+            ("self", "清单", "completed"),
+            ("周明", "备份", "commitment"),
+        ):
+            await j.items.write(
+                Item(project="远山", item_key=name, kind=kind, value="交给顾杰", actor=actor)
+            )
+        j.registry.builtin("calendar_list").handler = AsyncMock(
+            return_value=ToolOutcome(
+                "", {"events": [{"summary": "例会", "start": "2026-09-01T11:45:00+08:00"}]}
+            )
+        )
+        j.registry.builtin("email_search").handler = AsyncMock(
+            side_effect=lambda args: ToolOutcome(
+                "",
+                {
+                    "items": [
+                        {
+                            "subject": "确认时间" if args["folder"] == "INBOX" else "排期更新",
+                            "snippet": "禁止引用正文",
+                        }
+                    ]
+                },
+            )
+        )
+        j.router.stream_chat = AsyncMock(return_value=reply("今天的情况如下", [1]))
+        result = await ask(j, req("给我完整的简报。"))
+        assert result["status"] == "partial" and j.router.stream_chat.await_count == 2
+        assert all(
+            x in result["answer"]
+            for x in ("11:45", "例会", "待核实", "图纸", "确认时间", "排期更新")
+        )
+        assert not any(x in result["answer"] for x in ("备份", "清单", "禁止引用正文"))
+        scoped = await ask(j, req("简报只说收到的邮件。"))
+        assert "排期更新" not in scoped["answer"] and "图纸" not in scoped["answer"]
+
+
+async def test_rejected_status_cannot_transfer_completion_between_distinct_deliveries(tmp_path):
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        j = app.state.journal
+        for name, kind in (("合同", "completed"), ("清单", "commitment")):
+            await j.items.write(Item(project="银河", item_key=name, kind=kind, value="交给周同"))
+        j.registry.builtin("email_search").handler = AsyncMock(
+            return_value=ToolOutcome("", {"items": []})
+        )
+        j.router.stream_chat = AsyncMock(return_value=reply("清单已完成。", [1]))
+        result = await ask(j, req("银河清单完成了吗？"))
+        assert result["status"] == "partial"
+        assert "清单仍待核实" in result["answer"] and "其他事项" in result["answer"]

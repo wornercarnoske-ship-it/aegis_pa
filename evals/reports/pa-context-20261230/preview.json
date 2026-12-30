@@ -1,0 +1,56 @@
+{
+  "scope": "synthetic",
+  "profile_preview": {
+    "applied": false,
+    "revisions": [
+      {
+        "revision": "2de006764c177ff0",
+        "action": "blocked",
+        "prior": null
+      }
+    ]
+  },
+  "rehearsal": {
+    "applied": true,
+    "revisions": [
+      {
+        "revision": "2de006764c177ff0",
+        "action": "blocked",
+        "prior": null
+      }
+    ]
+  },
+  "remaining": {
+    "applied": false,
+    "revisions": []
+  },
+  "terms_preview": {
+    "term_version": 2,
+    "visible": 1,
+    "changed": 1
+  },
+  "switch": {
+    "visible": 1,
+    "added": 0,
+    "removed": 0,
+    "changed": 1,
+    "rollback": false
+  },
+  "post_switch": {
+    "term_version": 2,
+    "visible": 1,
+    "changed": 0
+  },
+  "rollback": {
+    "visible": 1,
+    "added": 0,
+    "removed": 0,
+    "changed": 1,
+    "rollback": true
+  },
+  "post_rollback": {
+    "term_version": 2,
+    "visible": 1,
+    "changed": 1
+  }
+}

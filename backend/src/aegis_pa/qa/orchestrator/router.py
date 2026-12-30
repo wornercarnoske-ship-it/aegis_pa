@@ -63,26 +63,12 @@ def _system_prompt(
         sections.append(HISTORY_PROMPT)
     if assistant is not None:
         sections.append(ASSISTANT_PROMPT)
-    if assistant and assistant.two_clauses:
-        sections.append(
-            "原话含两个分句。若同时要求独立的时间或天气查询和助理工作，必须同时保留。核对多个来源、核查承诺属于 synthesis。"
-            "只选 assistant，capability 写工作类型，instant 标记另一句。"
-            "例：波士顿会下雪吗？另外整理一份行业报告 → "
-            '{"intent":"assistant","capability":"research","instant":"weather_first"}。'
-            "若先委托其他工作，末句另问此刻时间，仍要给出两项。"
-            "例：准备明天的出差计划，另外报个时 → "
-            '{"intent":"assistant","capability":"research","instant":"time_last"}。'
-            "翻译、材料、条件、否定不拆。"
-        )
     if assistant and assistant.hotel_pending:
-        sections.append("已知任务为查找酒店。用户补充或更换城市、预算、入住条件时，已知对象就是住宿，请输出 {\"intent\":\"assistant\",\"capability\":\"hotel\"}，不需要澄清。仅表示收到或另起话题不延续。")
+        sections.append("上一轮住宿查询仍在等待用户补充条件。")
+    elif assistant and assistant.hotel_previous:
+        sections.append("上一轮住宿查询已答复。仅表示收到不重复执行。")
     if assistant and assistant.active_tasks:
-        sections.append(
-            "当前有在办任务。追问进度 task_status，明确终止 task_cancel，明确要求继续原工作 task_continue，"
-            "改要求、回答在办任务的追问 task_control。这些是 assistant 能力。"
-            "否定取消后询问进展属于 task_status。仅在用户要求恢复或继续执行时用 task_continue。"
-            "只是否定、无需动作时用 direct_answer 直接回应，不能重新提交、停止或改条件。"
-        )
+        sections.append("当前有在办任务。询问进展 task_status，终止 task_cancel，继续原工作 task_continue，补充或待答 task_control。以最终要求为准。")
     instructions = "\n\n".join(sections)
     return (
         f"{instructions}\n\n当前日期：{current_date}。"

@@ -9,6 +9,7 @@ import httpx
 from sqlalchemy import or_, select, update
 
 from aegis_pa.db.models import DeliveryOutboxRecord as Delivery
+from aegis_pa.harness.facts import preview
 from aegis_pa.harness.safety import redact_sensitive_text
 from aegis_pa.tenancy import TenantContext, tenant_scope
 
@@ -78,7 +79,7 @@ async def push_pending(state, client):
                         "delivery_id": did,
                         "task_id": task,
                         "type": kind,
-                        "text": redact_sensitive_text(text)[0][:300],
+                        "text": redact_sensitive_text(preview(text))[0][:300],
                     },
                 )
                 if response.status_code == 200 and response.json().get("delivered") is True:

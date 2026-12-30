@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import RunExecutionRecord, DeliveryOutboxRecord, SessionNodeRecord, SessionRecord, TurnIdempotencyRecord
+from aegis_pa.harness.facts import preview
 from aegis_pa.harness.handoff import LastMileHandoffBuilder
 from aegis_pa.harness.safety import rejected_answer
 from aegis_pa.runtime.preflight import ExecutionPlan
@@ -242,6 +243,7 @@ class DeliveryOutboxManager:
             summary = {
                 "approval_needs_review": "审批操作的执行结果无法确认，任务已停止。请先核对外部记录，避免重复执行。",
                 "approval_not_applied": "对账确认审批操作未生效，任务已停止。请核对后重新发起。",
+                "authorization_revoked": "任务所需授权已失效，未执行。请重新授权后再试。",
                 "interrupted": "后台任务因执行进程中断而停止，已保留执行记录，请检查后再继续。",
                 "token_budget_exceeded": "已达到 Token 上限，任务未完成。",
                 "cost_budget_exceeded": "已达到费用上限，任务未完成。",
@@ -257,6 +259,7 @@ class DeliveryOutboxManager:
             )
             if handoff:
                 summary += LastMileHandoffBuilder.render_markdown(handoff)
+        summary = preview(summary)
         header = f"[后台任务回执 | {task_id} | {state}]\n"
         receipt_text = header + summary
         if len(receipt_text) > 420:
@@ -322,7 +325,7 @@ class DeliveryOutboxManager:
             rec = DeliveryOutboxRecord(
                 delivery_id=delivery_id, tenant_id=ctx.tenant_id, user_id=ctx.user_id,
                 session_id=main_id, source_session_id=task_id, kind="task_result",
-                title=task["title"][:200], summary=summary[:300],
+                title=preview(task["title"])[:200], summary=summary[:300],
                 payload_json=json.dumps({**details, "node_id": node.id}, ensure_ascii=False),
                 status="DELIVERED_PRIMARY" if online else "FALLBACK_SECONDARY",
                 delivered_channel="primary" if online else "secondary", attempts=1,

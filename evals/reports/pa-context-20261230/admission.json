@@ -1,0 +1,4116 @@
+[
+  {
+    "transport": "ASGI",
+    "parallel": 1,
+    "first": {
+      "sample": 0,
+      "ms": 857.54,
+      "ok": true,
+      "route": "background",
+      "error": "",
+      "http_status": 200,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 2,
+      "http_ok": 1,
+      "http_errors": {
+        "500": 1
+      },
+      "route_retries": 0,
+      "http_retries": 1,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0
+    },
+    "published_including_first": 101,
+    "samples": 100,
+    "accepted": 100,
+    "errors": {},
+    "all": {
+      "n": 100,
+      "p50_ms": 697.84,
+      "p95_ms": 818.47
+    },
+    "success": {
+      "n": 100,
+      "p50_ms": 697.84,
+      "p95_ms": 818.47
+    },
+    "model": {
+      "model_calls": 100,
+      "product_calls": 100,
+      "http_attempts": 101,
+      "http_ok": 100,
+      "http_errors": {
+        "500": 1
+      },
+      "route_retries": 0,
+      "http_retries": 1,
+      "fallbacks": 100,
+      "tiers": {
+        "main": 100
+      },
+      "model_errors": 0
+    },
+    "rows": [
+      {
+        "sample": 1,
+        "ms": 662.39,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 2,
+        "ms": 700.53,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 3,
+        "ms": 698.63,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 4,
+        "ms": 708.16,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 5,
+        "ms": 695.49,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 6,
+        "ms": 694.28,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 7,
+        "ms": 695.62,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 8,
+        "ms": 719.16,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 9,
+        "ms": 673.58,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 10,
+        "ms": 662.67,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 11,
+        "ms": 661.48,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 12,
+        "ms": 660.2,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 13,
+        "ms": 685.56,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 14,
+        "ms": 703.58,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 15,
+        "ms": 669.27,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 16,
+        "ms": 699.03,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 17,
+        "ms": 712.71,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 18,
+        "ms": 808.69,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 19,
+        "ms": 747.75,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 20,
+        "ms": 1036.24,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 21,
+        "ms": 689.69,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 22,
+        "ms": 734.14,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 23,
+        "ms": 727.97,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 24,
+        "ms": 720.38,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 25,
+        "ms": 655.42,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 26,
+        "ms": 706.48,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 27,
+        "ms": 700.46,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 28,
+        "ms": 652.49,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 29,
+        "ms": 688.51,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 30,
+        "ms": 693.35,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 31,
+        "ms": 668.15,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 32,
+        "ms": 701.65,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 33,
+        "ms": 718.12,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 34,
+        "ms": 741.04,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 35,
+        "ms": 707.53,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 36,
+        "ms": 714.32,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 37,
+        "ms": 689.48,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 38,
+        "ms": 672.66,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 39,
+        "ms": 749.31,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 40,
+        "ms": 696.31,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 41,
+        "ms": 722.62,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 42,
+        "ms": 730.9,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 43,
+        "ms": 697.84,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 44,
+        "ms": 629.66,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 45,
+        "ms": 632.11,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 46,
+        "ms": 611.46,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 47,
+        "ms": 733.71,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 48,
+        "ms": 618.31,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 49,
+        "ms": 633.84,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 50,
+        "ms": 661.04,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 51,
+        "ms": 633.6,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 52,
+        "ms": 646.1,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 53,
+        "ms": 648.14,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 54,
+        "ms": 637.8,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 55,
+        "ms": 616.3,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 56,
+        "ms": 661.05,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 57,
+        "ms": 621.36,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 58,
+        "ms": 642.62,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 59,
+        "ms": 1234.49,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 60,
+        "ms": 713.95,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 61,
+        "ms": 734.25,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 62,
+        "ms": 693.41,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 63,
+        "ms": 689.46,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 64,
+        "ms": 691.36,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 65,
+        "ms": 818.47,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 66,
+        "ms": 710.16,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 67,
+        "ms": 715.71,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 68,
+        "ms": 726.1,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 69,
+        "ms": 726.67,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 70,
+        "ms": 699.69,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 71,
+        "ms": 688.98,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 72,
+        "ms": 703.51,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 73,
+        "ms": 708.77,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 74,
+        "ms": 721.3,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 75,
+        "ms": 1118.26,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 76,
+        "ms": 688.81,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 77,
+        "ms": 715.34,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 78,
+        "ms": 721.47,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 79,
+        "ms": 723.78,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 80,
+        "ms": 682.63,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 81,
+        "ms": 670.74,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 82,
+        "ms": 722.99,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 83,
+        "ms": 726.48,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 84,
+        "ms": 735.49,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 85,
+        "ms": 674.94,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 2,
+        "http_ok": 1,
+        "http_errors": {
+          "500": 1
+        },
+        "route_retries": 0,
+        "http_retries": 1,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 86,
+        "ms": 678.64,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 87,
+        "ms": 680.48,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 88,
+        "ms": 685.86,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 89,
+        "ms": 670.09,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 90,
+        "ms": 687.12,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 91,
+        "ms": 663.19,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 92,
+        "ms": 699.51,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 93,
+        "ms": 701.01,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 94,
+        "ms": 696.15,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 95,
+        "ms": 1006.99,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 96,
+        "ms": 675.22,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 97,
+        "ms": 744.56,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 98,
+        "ms": 702.1,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 99,
+        "ms": 884.45,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 100,
+        "ms": 703.32,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      }
+    ]
+  },
+  {
+    "transport": "ASGI",
+    "parallel": 2,
+    "first": {
+      "sample": 0,
+      "ms": 864.75,
+      "ok": true,
+      "route": "background",
+      "error": "",
+      "http_status": 200,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0
+    },
+    "published_including_first": 101,
+    "samples": 100,
+    "accepted": 100,
+    "errors": {},
+    "all": {
+      "n": 100,
+      "p50_ms": 789.13,
+      "p95_ms": 939.2
+    },
+    "success": {
+      "n": 100,
+      "p50_ms": 789.13,
+      "p95_ms": 939.2
+    },
+    "model": {
+      "model_calls": 100,
+      "product_calls": 100,
+      "http_attempts": 100,
+      "http_ok": 100,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 100,
+      "tiers": {
+        "main": 100
+      },
+      "model_errors": 0
+    },
+    "rows": [
+      {
+        "sample": 1,
+        "ms": 776.63,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 2,
+        "ms": 778.73,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 3,
+        "ms": 964.68,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 4,
+        "ms": 919.52,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 5,
+        "ms": 905.8,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 6,
+        "ms": 913.03,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 7,
+        "ms": 914.27,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 8,
+        "ms": 899.05,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 9,
+        "ms": 922.65,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 10,
+        "ms": 907.95,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 11,
+        "ms": 835.81,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 12,
+        "ms": 818.8,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 13,
+        "ms": 782.66,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 14,
+        "ms": 779.98,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 15,
+        "ms": 802.98,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 16,
+        "ms": 802.28,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 17,
+        "ms": 779.58,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 18,
+        "ms": 776.89,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 19,
+        "ms": 789.69,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 20,
+        "ms": 788.12,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 21,
+        "ms": 939.2,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 22,
+        "ms": 879.24,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 23,
+        "ms": 893.79,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 24,
+        "ms": 895.46,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 25,
+        "ms": 923.76,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 26,
+        "ms": 911.42,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 27,
+        "ms": 903.97,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 28,
+        "ms": 894.93,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 29,
+        "ms": 885.51,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 30,
+        "ms": 899.28,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 31,
+        "ms": 905.72,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 32,
+        "ms": 921.6,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 33,
+        "ms": 912.04,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 34,
+        "ms": 917.84,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 35,
+        "ms": 931.16,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 36,
+        "ms": 898.93,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 37,
+        "ms": 921.64,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 38,
+        "ms": 930.16,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 39,
+        "ms": 897.87,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 40,
+        "ms": 918.4,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 41,
+        "ms": 859.08,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 42,
+        "ms": 834.77,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 43,
+        "ms": 765.86,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 44,
+        "ms": 724.98,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 45,
+        "ms": 746.72,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 46,
+        "ms": 746.49,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 47,
+        "ms": 772.29,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 48,
+        "ms": 772.54,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 49,
+        "ms": 746.33,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 50,
+        "ms": 742.01,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 51,
+        "ms": 726.31,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 52,
+        "ms": 724.91,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 53,
+        "ms": 743.5,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 54,
+        "ms": 744.38,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 55,
+        "ms": 720.25,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 56,
+        "ms": 719.91,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 57,
+        "ms": 1097.9,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 58,
+        "ms": 1098.28,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 59,
+        "ms": 738.26,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 60,
+        "ms": 738.3,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 61,
+        "ms": 719.94,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 62,
+        "ms": 718.95,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 63,
+        "ms": 1109.65,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 64,
+        "ms": 1108.77,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 65,
+        "ms": 784.24,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 66,
+        "ms": 781.64,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 67,
+        "ms": 780.85,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 68,
+        "ms": 778.17,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 69,
+        "ms": 818.11,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 70,
+        "ms": 814.85,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 71,
+        "ms": 782.56,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 72,
+        "ms": 783.07,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 73,
+        "ms": 809.34,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 74,
+        "ms": 805.89,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 75,
+        "ms": 789.15,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 76,
+        "ms": 785.87,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 77,
+        "ms": 823.17,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 78,
+        "ms": 820.21,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 79,
+        "ms": 779.72,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 80,
+        "ms": 779.14,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 81,
+        "ms": 782.54,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 82,
+        "ms": 782.08,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 83,
+        "ms": 793.64,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 84,
+        "ms": 794.02,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 85,
+        "ms": 775.46,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 86,
+        "ms": 772.09,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 87,
+        "ms": 779.2,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 88,
+        "ms": 779.45,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 89,
+        "ms": 771.52,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 90,
+        "ms": 770.98,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 91,
+        "ms": 768.5,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 92,
+        "ms": 765.8,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 93,
+        "ms": 810.65,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 94,
+        "ms": 810.04,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 95,
+        "ms": 789.13,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 96,
+        "ms": 788.92,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 97,
+        "ms": 788.09,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 98,
+        "ms": 784.95,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 99,
+        "ms": 770.75,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      },
+      {
+        "sample": 100,
+        "ms": 767.5,
+        "ok": true,
+        "route": "background",
+        "error": "",
+        "http_status": 200,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 1,
+        "http_ok": 1,
+        "http_errors": {},
+        "route_retries": 0,
+        "http_retries": 0,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0
+      }
+    ]
+  }
+]

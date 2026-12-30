@@ -7,6 +7,7 @@ import re
 
 import httpx
 
+from aegis_pa.harness.facts import meeting_excerpt
 from aegis_pa.harness.safety import probe_injection_signals
 from aegis_pa.memory.assistant import WRITE
 from aegis_pa.memory.common import clean, parse_object
@@ -91,12 +92,7 @@ async def recall(state, turn, req):
         quote = parse_object(result.content)["quote"]
     except (ValueError, KeyError, TypeError):
         return empty, tokens
-    if (
-        not isinstance(quote, str)
-        or not quote.strip()
-        or len(quote) > 450
-        or quote not in data["transcript"]
-        or probe_injection_signals(quote)
-    ):
+    quote = meeting_excerpt(quote, data["transcript"]) if isinstance(quote, str) else ""
+    if not quote or probe_injection_signals(quote):
         return empty, tokens
     return ("本场会议原话：“" + quote + "”" if req.language.startswith("zh") else quote), tokens

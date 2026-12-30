@@ -206,6 +206,7 @@ class MemoryItemRecord(Base):
     fact_key: Mapped[str] = mapped_column(String(128), default="", index=True)
     content: Mapped[str] = mapped_column(Text)
     content_hash: Mapped[str] = mapped_column(String(64), index=True)
+    search_terms: Mapped[str | None] = mapped_column(Text)
     speaker: Mapped[str] = mapped_column(String(32), default="owner")  # owner | assistant | external
     provenance: Mapped[str] = mapped_column(String(48), default="owner_direct")
     tainted: Mapped[bool] = mapped_column(Boolean, default=False)

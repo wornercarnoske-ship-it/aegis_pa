@@ -86,6 +86,11 @@ def _blocked_clauses(text: str) -> dict[str, str]:
     return blocked
 
 
+def includes_checkout(text: str) -> bool:
+    """A bundled payment command must not be downgraded to a public hotel search."""
+    return any(_PAY_COMMAND.fullmatch(clause.strip()) for clause in _CLAUSE_SPLIT_RE.split(text))
+
+
 def blocked_actions(text: str) -> tuple[str, ...]:
     """Return only complete, unambiguous requests with no executable part."""
     return tuple(_blocked_clauses(text))
@@ -145,11 +150,15 @@ class ExecutionPlan:
     reroute_count: int = 0
     team: str | None = None
     # On clarification, persist only parsed owner filters. Never authorize relayed options.
-    hotel_refinement: dict[str, int | str] | None = None
+    hotel_refinement: dict[str, int | float | str] | None = None
     advice_only: bool = False
     inherited_public_entities: list[str] = field(default_factory=list)
     voice_origin: str | None = None
+    reference_time: str | None = None
+    request_timezone: str = "Asia/Shanghai"
     web_delivery: bool = False
+    resident_action: str | None = None
+    time_conversion: dict[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -170,7 +179,11 @@ class ExecutionPlan:
             **({"team": self.team} if self.team else {}),
             **({"hotel_refinement": self.hotel_refinement} if self.hotel_refinement is not None else {}),
             **({"voice_origin": self.voice_origin} if self.voice_origin else {}),
+            **({"reference_time": self.reference_time, "request_timezone": self.request_timezone}
+               if self.reference_time else {}),
             **({"web_delivery": True} if self.web_delivery else {}),
+            **({"resident_action": self.resident_action} if self.resident_action else {}),
+            **({"time_conversion": self.time_conversion} if self.time_conversion else {}),
             **({"inherited_public_entities": self.inherited_public_entities}
                if self.inherited_public_entities else {}),
             **({"advice_only": True} if self.advice_only else {}),
@@ -193,6 +206,10 @@ class ExecutionPlan:
                 "可执行子目标（必须优先推进，绝不因其他边界外子目标而拒绝执行）："
                 + "; ".join(f"{s.capability_key}({s.status})" for s in ready)
             )
+        if self.hotel_refinement and self.hotel_refinement.get("verified_city"):
+            lines.append("住宿比价仅允许在已确认城市查询酒店，不得支付或预订。")
+            if self.hotel_refinement.get("hotel_limit"):
+                lines.append(f"用户每晚人民币限价 {self.hotel_refinement['hotel_limit']} 元。")
         if self.inherited_public_entities:
             lines.append("只读查询可沿用用户说过的公开地点：" + "、".join(self.inherited_public_entities))
         if self.resolved_entity:
@@ -353,6 +370,11 @@ def _is_negated_or_info_for_boundary(kw: str, clause: str, low: str) -> bool:
         or (re.search(r"已(?:经)?(?:完成)?$", before)
             and re.match(r"(?:了|过|成功|的|订单|记录|凭证|[，。！？,;]|$)", after))
     )
+
+
+def unbound_followup(text: str, domains) -> bool:
+    """A reference without a source can only request clarification."""
+    return not domains and bool(_UNBOUND_FOLLOWUP_RE.fullmatch(text.strip()))
 
 
 class PreflightPlanner:
@@ -625,6 +647,13 @@ class PreflightPlanner:
         assistant_capability: str | None = None,
     ) -> ExecutionPlan:
         """Analyze a user request into a deterministic capability-boundary ExecutionPlan."""
+        from aegis_pa.runtime.request_policy import conditional_write
+
+        if conditional_write(user_message, assistant_capability):
+            return ExecutionPlan(
+                route="clarify", should_spawn_task=False,
+                clarification_question="请先确认条件是否已经满足、操作对象和内容。未发起操作。",
+            )
         history = recent_history or []
         # Quoted text to translate or rewrite is data. Keep any instructions outside
         # the quotes visible, including separate requests for a blocked action.
@@ -677,7 +706,7 @@ class PreflightPlanner:
         needs_ref_check = bool(
             _AMBIGUOUS_REF_RE.search(owner_text) or _AMBIGUOUS_CONTACT_RE.search(owner_text)
         )
-        if not history and not seen_domains and _UNBOUND_FOLLOWUP_RE.fullmatch(intent.strip()):
+        if not history and unbound_followup(intent, seen_domains):
             return ExecutionPlan(route="direct_answer", should_spawn_task=False, advice_only=True)
         # A standalone how-to question may mention a venue or past transaction.
         # Neither is consent to search the owner's mailbox or archived history.
@@ -707,6 +736,7 @@ class PreflightPlanner:
             # match, including blocked operations, and run normal domain checks.
             hint = {
                 "compose_mail": "email_write", "calendar_write": "calendar_write",
+                "sent_lookup": "email_read", "event_lookup": "calendar_read",
                 "research": "web_research", "hotel_compare": "travel_hotel",
             }.get(assistant_capability)
             if hint and hint not in seen_domains and hint not in excluded:

@@ -31,6 +31,9 @@ def project(nodes: list[dict], now: float) -> dict:
                 "public": meta["public"],
                 "owner_public": meta["public"],
                 "entities": meta["entities"],
+                "location_changed": meta["location_changed"]
+                if "location_changed" in meta
+                else changes_location(n["content"]),
                 "turn_id": meta["voice_turn"],
                 "received": meta["received"],
                 "route": "",
@@ -40,6 +43,21 @@ def project(nodes: list[dict], now: float) -> dict:
             turn = turns[meta["voice_reply"]]
             details = n.get("details") or {}
             pending = details.get("pending", {})
+            if (
+                meta["route"] == "hotel"
+                and turn["public"]
+                and meta["public"]
+                and not meta["interrupted"]
+            ):
+                # The owner ceiling was parsed before lookup. Never learn a new
+                # budget from the amount shown in a tool result or an answer.
+                ceiling = details.get("owner_limit_cny")
+                if type(ceiling) in (int, float) and 0 < ceiling <= 99999:
+                    pending = {
+                        "kind": "hotel",
+                        "city": details.get("city"),
+                        "max_price_cny": ceiling,
+                    }
             if meta["route"] == "task_control":
                 # A task selector is private control state, never public QA history.
                 turn["question"] = ""
@@ -50,6 +68,10 @@ def project(nodes: list[dict], now: float) -> dict:
                         "kind": "task_clarification",
                         "task_clarification": clarification,
                     }
+            if details.get("private_context"):
+                turn["owner_public"] = False
+                turn["question"] = ""
+                turn["entities"] = {}
             turn.update(
                 answer=n["content"] if meta["public"] and turn["public"] else "",
                 interrupted=meta["interrupted"],
@@ -71,14 +93,14 @@ def view(snapshot: dict, now: float) -> dict:
             # Control messages are not a new topic. Never expose the title or outcome to QA.
             continue
         if turn.get("owner_public") and turn["route"] in ("background", "mixed"):
-            if changes_location(question):
+            if turn["location_changed"]:
                 entities = turn["entities"]
             continue
         if not turn["public"]:
             # Don't resolve "那里" against an earlier public topic across a private turn.
             history, entities = [], {}
             continue
-        if changes_location(question):
+        if turn["location_changed"]:
             # A place in translated source material is not a travel destination.
             entities = {} if turn["route"] == "translation" else turn["entities"]
         answer = turn["answer"]
@@ -111,9 +133,12 @@ class WorkingContext:
         self.text = ""
         self.public = False
         self.accepted_task = None
+        self.submission_receipt = {}
+        self.control_receipt = {}
+        self.model_override = None
 
     def _key(self, head: str) -> str:
-        return f"voice:v3:{self.ctx.namespace}:{self.sid}:{head}"
+        return f"voice:v6:{self.ctx.namespace}:{self.sid}:{head}"
 
     async def _cache(self, head: str, snapshot: dict):
         key = self._key(head)
@@ -174,6 +199,7 @@ class WorkingContext:
                 "public": self.public,
                 "received": time.time(),
                 "entities": extract_public_entities(text) if self.public else {},
+                "location_changed": self.public and changes_location(text),
             },
         )
         self.before = await self._snapshot(self.node["parent_id"])

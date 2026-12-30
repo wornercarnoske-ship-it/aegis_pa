@@ -1,0 +1,160 @@
+{
+  "dataset": "synthetic-term-pairs",
+  "encoder": "deterministic-ngram-fallback-v2",
+  "documents": 400,
+  "queries": 400,
+  "languages": {
+    "zh": {
+      "n": 50,
+      "empty_rate": 0.0,
+      "lexical": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "vector": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "hybrid_rrf": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      }
+    },
+    "ja": {
+      "n": 50,
+      "empty_rate": 0.0,
+      "lexical": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "vector": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "hybrid_rrf": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      }
+    },
+    "ko": {
+      "n": 50,
+      "empty_rate": 0.0,
+      "lexical": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "vector": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "hybrid_rrf": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      }
+    },
+    "ar": {
+      "n": 50,
+      "empty_rate": 0.0,
+      "lexical": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "vector": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "hybrid_rrf": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      }
+    },
+    "ru": {
+      "n": 50,
+      "empty_rate": 0.0,
+      "lexical": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "vector": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "hybrid_rrf": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      }
+    },
+    "fr": {
+      "n": 50,
+      "empty_rate": 0.0,
+      "lexical": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "vector": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "hybrid_rrf": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      }
+    },
+    "es": {
+      "n": 50,
+      "empty_rate": 0.0,
+      "lexical": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "vector": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "hybrid_rrf": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      }
+    },
+    "en": {
+      "n": 50,
+      "empty_rate": 0.0,
+      "lexical": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "vector": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      },
+      "hybrid_rrf": {
+        "Recall@5": 1.0,
+        "MRR@5": 1.0,
+        "missed": []
+      }
+    }
+  }
+}

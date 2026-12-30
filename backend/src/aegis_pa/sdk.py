@@ -166,6 +166,14 @@ class AegisHarness:
         self.artifact_store = artifact_store
         self.task_broker = task_broker
         self._owns_router = isinstance(llm_router, LLMRouter)
+        from aegis_pa.security.vault import CredentialVault
+        from aegis_pa.memory.journal import Journal
+        from aegis_pa.llm.embeddings import LocalEmbeddingService
+
+        self.vault = CredentialVault(settings.aegis_vault_master_key or settings.aegis_session_secret)
+        self.journal = Journal(db, self.vault, LocalEmbeddingService(enable_onnx=False),
+                               settings, llm_router, tool_registry, redis_cp)
+        self.runtime.journal = self.journal
 
     @classmethod
     async def create(
@@ -367,6 +375,20 @@ class AegisHarness:
 
     async def send_main(self, user_message: str, **kwargs: Any) -> dict[str, Any]:
         """Closed-loop Resident Main Session entry (message_id dedup + task spawning + capability handoff)."""
+        from functools import partial
+        from aegis_pa.api.assistant import workbench_reply
+
+        # An explicitly injected runtime-only router need not implement the QA contract.
+        # Embedded callers can explicitly supply their own planner or disable
+        # generation. Do not silently make additional upstream requests in either case.
+        from aegis_pa.intent import local_decision
+        if self._owns_router and self.preflight_planner.llm_router is self.llm_router and (
+            self.settings.harness_max_tokens_per_run or local_decision(user_message, {})
+        ):
+            kwargs["assistant_handler"] = partial(
+                workbench_reply, self, source_id=kwargs.get("message_id"),
+                model_override=kwargs.get("model_override"),
+            )
         return await self.orchestrator.handle_main_turn(user_message=user_message, **kwargs)
 
     async def resume_auth(self, granted_capabilities: list[str]) -> list[dict[str, Any]]:
@@ -388,6 +410,24 @@ class AegisHarness:
         )
         out = dict(res["action"])
         out["idempotent_replay"] = res["idempotent_replay"]
+        if out["idempotent_replay"] and out["tool_name"] in {"email_send", "calendar_create_event"}:
+            # The stored receipt describes the original operation, not this click.
+            # Keep that immutable payload separate from the replay presentation.
+            original = out.get("result")
+            out["original_result"] = original
+            mail = out["tool_name"] == "email_send"
+            prior = {
+                "SUCCEEDED": "邮件此前已发送" if mail else "日程此前已创建",
+                "REJECTED": "原申请已拒绝或取消",
+                "UNDONE": "原操作已撤销",
+                "EXECUTING": "原操作仍在执行",
+                "FAILED": "原操作失败",
+                "FAILED_NEEDS_REVIEW": "原操作结果待核对",
+            }.get(out["status"], "原申请状态未改变")
+            message = f"{prior}，本次没有再次发送邮件。" if mail else f"{prior}，本次没有再次创建日程。"
+            out["result"] = {**(original or {}), "content": message}
+            if (original or {}).get("reason"):
+                out["result"]["reason"] = message
         out["tool_result_node"] = res["tool_result_node"]
         out["pending_remaining"] = res["pending_remaining"]
         if res["resumed_run"] is not None:

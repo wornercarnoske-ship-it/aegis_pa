@@ -17,6 +17,7 @@ from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.public_search import PublicScope, approved_terms
 from aegis_pa.runtime.read_evidence import ReadFact, limited_request
+from aegis_pa.runtime.receipt_evidence import PriceFact
 from aegis_pa.runtime.run_results import read_run
 from aegis_pa.runtime.session_tree import SessionTreeStore
 
@@ -47,13 +48,17 @@ class TurnState:
     grounding_retries: int = 0
     evidence_retries: int = 0
     formatting_retry: bool = False
+    protocol_retry: bool = False
     empty_searches: int = 0
     empty_hotel_search: bool = False
+    superseded_hotel: bool = False
+    receipt_answer: str = ""
     blocked_counts: dict[str, int] = field(default_factory=dict)
     successful: set[str] = field(default_factory=set)
     lookup_retry: str | None = None
     snippets: list[str] = field(default_factory=list)
     receipt_lines: list[tuple[str, str]] = field(default_factory=list)
+    prices: list[PriceFact] = field(default_factory=list)
     search_records: list[str] = field(default_factory=list)
     failed_notes: list[str] = field(default_factory=list)
     read_facts: list[ReadFact] = field(default_factory=list)
@@ -161,6 +166,7 @@ class RunState:
     approvals: list[dict[str, Any]] = field(default_factory=list)
     evidence: dict[str, Any] = field(default_factory=lambda: {"status": "skipped"})
     steering_scope: PublicScope | None = None
+    steering_turn: TurnState | None = None
 
     @property
     def session_id(self) -> str:
@@ -214,7 +220,7 @@ class RunState:
         elif isinstance(result, Exception):
             await self.emit("compaction_failed", reason=type(result).__name__)
 
-    async def append(self, *, announce: bool = False, **fields: Any) -> dict[str, Any]:
+    async def append(self, *, announce: bool = False, guard_steering: bool = False, **fields: Any) -> dict[str, Any]:
         async with self.head_lock:
             await self.settle_compaction()
             if fields.get("role") in {"assistant", "tool"}:
@@ -229,7 +235,7 @@ class RunState:
             await require_delivery()
             node = await self.tree.append_node(
                 session_id=self.session_id, parent_id=self.head, advance_head=True,
-                guarded_run=self.run_id if fields.get("role") == "assistant" else None, **fields,
+                guarded_run=self.run_id if guard_steering or fields.get("role") == "assistant" else None, **fields,
             )
             self.head = node["id"]
         if announce:
@@ -259,6 +265,20 @@ class RunState:
             await self.replan([v for v in updated if v not in steps])
             await self.emit("task_progress", plan_steps=self.session["plan_steps"])
 
+    def replay_hotel_change(self, scope: PublicScope, node: dict) -> None:
+        """Only replay this run's durable owner corrections on the active task branch."""
+        meta = node.get("meta") or {}
+        if (node.get("session_id") != self.session_id or node.get("role") != "user"
+                or node.get("provenance") != "owner_direct" or not meta.get("steering")
+                or meta.get("run_id") != self.run_id):
+            return
+        raw = node["content"].removeprefix("[用户实时插话 / Steering] ")
+        # One owner turn can include newlines. Preserve the stored boundaries.
+        start = 0
+        for size in meta["lengths"]:
+            scope.refine_hotel(raw[start:start + size])
+            start += size + 1
+
     async def apply_steering(self) -> bool:
         messages = []
         queue = self.controller.steering_queue
@@ -277,7 +297,17 @@ class RunState:
             pending = [s for s in steps if s["status"] in {"running", "pending", "failed"}]
             text = node["content"]
             if self.steering_scope and node.get("provenance") == "owner_direct":
-                self.steering_scope.refine_hotel(text.removeprefix("[用户实时插话 / Steering] "))
+                old_revision = self.steering_scope.hotel_revision
+                self.replay_hotel_change(self.steering_scope, node)
+                if self.steering_turn and self.steering_scope.hotel_revision != old_revision:
+                    turn = self.steering_turn
+                    turn.superseded_hotel |= "hotel_search" in turn.successful
+                    turn.successful.discard("hotel_search")
+                    turn.completed_reads = {pair for pair in turn.completed_reads if pair[0] != "hotel_search"}
+                    turn.snippets = [s for s in turn.snippets if not s.startswith("[hotel_search]")]
+                    turn.receipt_lines = [pair for pair in turn.receipt_lines if pair[0] != "hotel_search"]
+                    turn.prices = [fact for fact in turn.prices if fact.kind != "hotel_search"]
+                    turn.empty_hotel_search = False
             def relevance(step):
                 title = step["title"]
                 return sum(title[i:i+2] in text for i in range(len(title)-1)), step["status"] == "running"

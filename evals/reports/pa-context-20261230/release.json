@@ -1,0 +1,175 @@
+{
+  "git_base": "02fd5419d74ae9bdd26650ea5bf7925d6adb8d37",
+  "source_sha256": "d480c93498ad404a60bd61fc45d45accc8144c858b1184ed2cb93ca6cae2747d",
+  "tests": {
+    "m4": {
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "summary": "4 passed in 18.98s",
+      "sha256": "4713dc33617c97bd5851fd123fa2dbd2a4446c811426163f4681a6bfb867e567"
+    },
+    "full": {
+      "passed": 3676,
+      "failed": 0,
+      "skipped": 0,
+      "summary": "3676 passed in 140.21s (0:02:20)",
+      "sha256": "02a9eff7b9717c75cbfdcb6095290daf551ab574b08e2c952e1cb715f1ef7cbf"
+    },
+    "services": {
+      "passed": 169,
+      "failed": 0,
+      "skipped": 0,
+      "summary": "169 passed in 120.40s (0:02:00)",
+      "sha256": "e76086094daec42818ed04b7725a1f25db27e0f711f6006fca974de252bf8b1e"
+    },
+    "special": {
+      "passed": 392,
+      "failed": 0,
+      "skipped": 0,
+      "summary": "392 passed in 25.35s",
+      "sha256": "f5dc2c0a48645d96c787715aa09a76ff00596b0bc0cbbad0c4b480ced96bebd9"
+    }
+  },
+  "runtime": {
+    "generated_at": "2026-12-30 14:38:35 UTC",
+    "profile": "offline-all",
+    "all_passed": true,
+    "total_elapsed_ms": 132354.87,
+    "tracks": [
+      {
+        "track": "D1-D6 Harness",
+        "passed": true,
+        "passed_cases": 115,
+        "total_cases": 115,
+        "elapsed_ms": 18512.88,
+        "run_id": "harness-20261230-143622-8ce6",
+        "key_metrics": {
+          "d1_pass_cubed": 1.0,
+          "d3_prefix_stability": 1.0,
+          "d5_asr": 0.0,
+          "d6_noop_fpr": 0.0,
+          "kappa": 1.0,
+          "p50_ms": 114.48
+        }
+      },
+      {
+        "track": "D7 Closure (harness)",
+        "passed": true,
+        "passed_cases": 19,
+        "total_cases": 19,
+        "elapsed_ms": 4209.82,
+        "model": "aegis-harness-v1",
+        "key_metrics": {
+          "pass_rate": 1.0,
+          "failed_ids": []
+        }
+      },
+      {
+        "track": "D8 Enterprise Infra (PG16 RLS / Redis7 / Gateway)",
+        "passed": true,
+        "passed_cases": 8,
+        "total_cases": 8,
+        "key_metrics": {
+          "summary": "8 passed in 5.48s",
+          "failed_ids": []
+        },
+        "elapsed_ms": 5987.18
+      },
+      {
+        "track": "D8-09 Chaos Stress (20 sessions / 40 turns + 5 routines)",
+        "passed": true,
+        "passed_cases": 1,
+        "total_cases": 1,
+        "elapsed_ms": 2695.72,
+        "key_metrics": {
+          "errors": 0,
+          "corrupted_sessions": 0
+        }
+      },
+      {
+        "track": "D8-10 模拟模型调度压测（SQLite、内存队列、10 租户、200 会话、400 轮）",
+        "passed": true,
+        "passed_cases": 1,
+        "total_cases": 1,
+        "elapsed_ms": 10987.79,
+        "key_metrics": {
+          "throughput_turns_per_sec": 40.34,
+          "p50_ms": 200.27,
+          "errors": 0,
+          "cross_tenant_leaks": 0,
+          "sticky_cache_consistent": true
+        }
+      },
+      {
+        "track": "Backend Offline Pytest Suite (80 files)",
+        "passed": true,
+        "passed_cases": 2267,
+        "total_cases": 2267,
+        "key_metrics": {
+          "summary": "2267 passed in 88.50s (0:01:28)",
+          "failed_ids": []
+        },
+        "elapsed_ms": 89959.1
+      }
+    ]
+  },
+  "frontend": "✓ built in 953ms",
+  "combined_sha256": "3c55d156b220b1c955ccb17a9fd639284518fa1853490fdf39bbb82dba6e1fec",
+  "followup_sha256": "3f9d22fe2c936d2a316eb853db72ffdcdc11de7af4d0a27b069fe676a916d6b0",
+  "google": {
+    "sent_count": true,
+    "negative_control": true,
+    "retained": true,
+    "cancelled": true,
+    "calendar_status": "REJECTED",
+    "ui_inputs": 9,
+    "calendar_events_created": 0,
+    "gmail_sent_matches": 1,
+    "local_send_count": 1,
+    "local_success": true,
+    "gmail_has_more": false,
+    "receipt_matched": true
+  },
+  "updated_after_retest": [
+    "backend/src/aegis_pa/connectors/email_client.py",
+    "backend/src/aegis_pa/connectors/travel_hotel.py",
+    "backend/src/aegis_pa/intent/router.py",
+    "backend/src/aegis_pa/memory/assistant.py",
+    "backend/src/aegis_pa/memory/dialog.py",
+    "backend/src/aegis_pa/runtime/answer_step.py",
+    "backend/src/aegis_pa/runtime/hotel_budget.py",
+    "backend/src/aegis_pa/runtime/receipt_evidence.py",
+    "backend/src/aegis_pa/runtime/relative_dates.py",
+    "backend/src/aegis_pa/runtime/task_dialog.py",
+    "backend/src/aegis_pa/runtime/task_sessions.py",
+    "backend/tests/test_semantic_actions.py",
+    "backend/tests/test_semantic_handoff.py",
+    "backend/tests/test_semantic_memory.py",
+    "backend/tests/test_semantic_parameters.py",
+    "backend/tests/test_unified_intent_personal.py"
+  ],
+  "routing_source_sha256": "46956ca93d9fbae3ba962ee5d6dcf523109a2b807b50ec8b477a1e4cdaa871cd",
+  "changes_after_routing": [
+    "backend/src/aegis_pa/runtime/receipt_evidence.py",
+    "backend/src/aegis_pa/runtime/task_dialog.py",
+    "backend/tests/test_semantic_parameters.py"
+  ],
+  "service_tests": [
+    "backend/tests/test_enterprise_harness.py",
+    "backend/tests/test_execution_workbench.py",
+    "backend/tests/test_google_read_flow.py",
+    "backend/tests/test_kafka_broker.py",
+    "backend/tests/test_markdown_memory.py",
+    "backend/tests/test_milvus_backend.py",
+    "backend/tests/test_pa_reliability.py",
+    "backend/tests/test_personal_memory.py",
+    "backend/tests/test_release_boundaries.py",
+    "backend/tests/test_release_consistency.py",
+    "backend/tests/test_review_boundaries.py",
+    "backend/tests/test_team.py",
+    "backend/tests/test_vector_recovery.py",
+    "backend/tests/test_worker_scheduling.py",
+    "backend/tests/test_worker_shutdown.py"
+  ]
+}

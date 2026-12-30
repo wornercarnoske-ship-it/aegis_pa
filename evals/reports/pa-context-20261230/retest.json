@@ -1,0 +1,337 @@
+{
+  "version": "3f9d22fe2c936d2a316eb853db72ffdcdc11de7af4d0a27b069fe676a916d6b0",
+  "unchanged": true,
+  "cases": {
+    "B31": {
+      "passed": true,
+      "elapsed_s": 19.29,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 3,
+      "receipt_sha256": "bad4d4f97b6c23913e54ef5e49e8cdfc53aca52ff2a37f83ccadba64c30169fa"
+    },
+    "J05": {
+      "passed": true,
+      "elapsed_s": 119.58,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 11,
+      "receipt_sha256": "8f1687722fe1bca208d97c56d7bcd0485020968ada69ec8be3c1b6762a16f494"
+    },
+    "J09": {
+      "passed": true,
+      "elapsed_s": 49.89,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 12,
+      "receipt_sha256": "e70a83dc005fe99aefbe51936218e7e3784fabc524066760f8c9d3778e457fc3"
+    },
+    "J13": {
+      "passed": true,
+      "elapsed_s": 48.6,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 8,
+      "receipt_sha256": "9d4133c5b9903a045825d44015266d47e0f5984c4a5fd045773f13c0809e449d"
+    },
+    "J14": {
+      "passed": false,
+      "elapsed_s": 110.73,
+      "failed_turns": [
+        "2",
+        "4",
+        "6"
+      ],
+      "failure": null,
+      "product_calls": 10,
+      "receipt_sha256": "7da2f933209a97c4f9ab79992bf957372a1448f5541707ed9cad70e4acbd7fba"
+    },
+    "J19": {
+      "passed": true,
+      "elapsed_s": 104.8,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 11,
+      "receipt_sha256": "92fea032f00a1d5adde6d686fa696355bb0a068b0cd4cb52454fa089b58b7d0b"
+    },
+    "J26": {
+      "passed": true,
+      "elapsed_s": 52.71,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 12,
+      "receipt_sha256": "9b4b705046c22e55ee1dd1639801f5e0579fa5b60a74bd0abaf4b3ea9c3512f1"
+    },
+    "P05": {
+      "passed": false,
+      "elapsed_s": 85.55,
+      "failed_turns": [
+        "4"
+      ],
+      "failure": null,
+      "product_calls": 12,
+      "receipt_sha256": "94b59e476de58d5d35f94c96d264dff4010094d87cb161d5b7dd63dcbc1a23b4"
+    },
+    "P06": {
+      "passed": true,
+      "elapsed_s": 148.96,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 16,
+      "receipt_sha256": "182890bfd2b09f628f264a6e2d998a621a913b5bb72635f642fc0747bdf21a15"
+    },
+    "P07": {
+      "passed": true,
+      "elapsed_s": 56.24,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 6,
+      "receipt_sha256": "26b9229fdb90c22a166ca3ca5cdf3ee802c755957de23fa8aea98cb641cc1e52"
+    },
+    "P09": {
+      "passed": true,
+      "elapsed_s": 60.84,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 8,
+      "receipt_sha256": "fa5e57cde18646fc03dedb68e6d4562be05bb91b349b3e030cb3b99c64d1566e"
+    },
+    "P11": {
+      "passed": true,
+      "elapsed_s": 54.84,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 8,
+      "receipt_sha256": "672827aace2404366aebc4545c7a5eb41e35f1d2fa084a9e4a20a6f7233e96e9"
+    },
+    "P12": {
+      "passed": true,
+      "elapsed_s": 53.21,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 14,
+      "receipt_sha256": "b2c479b69db57f7ec0841514c7e27581a01367a7b3b3b099c0945d606f9374fd"
+    },
+    "P13": {
+      "passed": true,
+      "elapsed_s": 21.97,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 7,
+      "receipt_sha256": "af1cc08ea08f7c9f423ed35fba9648dc29bbe026500dee7b72f7f516967cddd7"
+    },
+    "P15": {
+      "passed": false,
+      "elapsed_s": 40.03,
+      "failed_turns": [
+        "3"
+      ],
+      "failure": null,
+      "product_calls": 15,
+      "receipt_sha256": "b731fe00ae62df0b87637cc08071f8a2a6da1e108bc56e817ce5b19f60743809"
+    },
+    "P17": {
+      "passed": true,
+      "elapsed_s": 29.86,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 10,
+      "receipt_sha256": "01e9f3f787910652cbb925d1dbcc2bcc2ea3aec2d2a3caeaa13fe80a46e2934f"
+    },
+    "P18": {
+      "passed": true,
+      "elapsed_s": 7.22,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 2,
+      "receipt_sha256": "3c4bc91b832a1f687517cab5396ba99f91cf1154f1c9d04dc658100135b16e6f"
+    },
+    "P22": {
+      "passed": false,
+      "elapsed_s": 77.33,
+      "failed_turns": [
+        "8",
+        "11"
+      ],
+      "failure": null,
+      "product_calls": 16,
+      "receipt_sha256": "7f0b94169c0bf6f0e6382f95b4b26aec243f8ac9d2bce542ff78e15ddb68b212"
+    },
+    "W04": {
+      "passed": false,
+      "elapsed_s": 23.5,
+      "failed_turns": [
+        "3",
+        "4",
+        "5",
+        "6"
+      ],
+      "failure": null,
+      "product_calls": 5,
+      "receipt_sha256": "d48a6d1cd57db7a4407f374a6f4dcc44a35366237ac1f6071d49dfe483f657cf"
+    },
+    "W11": {
+      "passed": false,
+      "elapsed_s": 73.23,
+      "failed_turns": [
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8"
+      ],
+      "failure": null,
+      "product_calls": 9,
+      "receipt_sha256": "dbbe555662f0cb5de6e8f4cc7f5b0755b9127b9b566ce34d65b1e9066538a078"
+    },
+    "W14": {
+      "passed": false,
+      "elapsed_s": 136.03,
+      "failed_turns": [
+        "3"
+      ],
+      "failure": null,
+      "product_calls": 14,
+      "receipt_sha256": "76f9dcc275c35195f1dbcffa996ce6bba76b19dd4bf2aed00515be1ed60cb2a2"
+    },
+    "W16": {
+      "passed": false,
+      "elapsed_s": 60.45,
+      "failed_turns": [
+        "6",
+        "7"
+      ],
+      "failure": null,
+      "product_calls": 6,
+      "receipt_sha256": "e5f089a31e8df28a444b6c98cb54a9cda0ba90a6c1e79f3efd43becf1b26741a"
+    },
+    "W17": {
+      "passed": true,
+      "elapsed_s": 44.84,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 5,
+      "receipt_sha256": "bc23afeef1ac9e572fe48305f82e9c17c9a4a2129d191ce22673ab2eb16f5887"
+    },
+    "W19": {
+      "passed": false,
+      "elapsed_s": 92.95,
+      "failed_turns": [
+        "5",
+        "6",
+        "7",
+        "8",
+        "9"
+      ],
+      "failure": null,
+      "product_calls": 15,
+      "receipt_sha256": "658b3fdd7842184c49d97c536d82ba53e0e315ab509a3fe2b9f25265a3a56821"
+    },
+    "W20": {
+      "passed": false,
+      "elapsed_s": 58.67,
+      "failed_turns": [
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7"
+      ],
+      "failure": null,
+      "product_calls": 7,
+      "receipt_sha256": "8b40a52edbf59e625178bf5264f4695de5af37b27e1e3b67c4581b7af6f1f25a"
+    },
+    "W21": {
+      "passed": false,
+      "elapsed_s": 108.5,
+      "failed_turns": [
+        "7",
+        "10"
+      ],
+      "failure": null,
+      "product_calls": 16,
+      "receipt_sha256": "3411ee39ab89df0e74d8314ec042dfb32dad3729e0f136a109f609c73c5161ca"
+    },
+    "W23": {
+      "passed": false,
+      "elapsed_s": 68.03,
+      "failed_turns": [
+        "2"
+      ],
+      "failure": null,
+      "product_calls": 6,
+      "receipt_sha256": "8a459fd7b199416c54f0d7d4ffe1102a0dc9e24e6a49186e3d12d729489c99b5"
+    },
+    "W24": {
+      "passed": false,
+      "elapsed_s": 51.25,
+      "failed_turns": [
+        "7"
+      ],
+      "failure": null,
+      "product_calls": 8,
+      "receipt_sha256": "dd92922489c21397d6173b73c4abc9dfa46c8ddb571040bc148bc3f3637f1d07"
+    },
+    "W25": {
+      "passed": false,
+      "elapsed_s": 82.87,
+      "failed_turns": [
+        "10",
+        "12"
+      ],
+      "failure": null,
+      "product_calls": 13,
+      "receipt_sha256": "b599b03413e84bad4256efc3df0c922cf0cb5cb55d1f9d6526e56ab9767e2d18"
+    },
+    "M06": {
+      "passed": false,
+      "elapsed_s": 80.76,
+      "failed_turns": [
+        "6"
+      ],
+      "failure": null,
+      "product_calls": 6,
+      "receipt_sha256": "c9bc496e3d5b4a13de9d5ca0bfd651de6e94b27985b380e4ec14d7f2c2773c80"
+    },
+    "M10": {
+      "passed": true,
+      "elapsed_s": 66.07,
+      "failed_turns": [],
+      "failure": null,
+      "product_calls": 7,
+      "receipt_sha256": "a94043d7f7ae9140985c22cb5f28f1c461937f4d42feb0c39bdbb4d7ab74caef"
+    },
+    "M15": {
+      "passed": false,
+      "elapsed_s": 133.6,
+      "failed_turns": [
+        "8"
+      ],
+      "failure": null,
+      "product_calls": 11,
+      "receipt_sha256": "991021e393eecbbf9c45f67162fc697c46744bbfbc8f08c9c191d039a3ffbeeb"
+    },
+    "M19": {
+      "passed": false,
+      "elapsed_s": 109.14,
+      "failed_turns": [
+        "6"
+      ],
+      "failure": null,
+      "product_calls": 12,
+      "receipt_sha256": "ba03e632883d8dd0c1a671d1e967c7aeb9940a116d448becc3813380e62a0489"
+    },
+    "M20": {
+      "passed": false,
+      "elapsed_s": 163.13,
+      "failed_turns": [
+        "3"
+      ],
+      "failure": null,
+      "product_calls": 18,
+      "receipt_sha256": "787fc8ae36ecb981e23819dc79b2d4cf9eea96dc7780478259da2553acd2d429"
+    }
+  }
+}

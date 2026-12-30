@@ -70,6 +70,8 @@ class Unconnected:
         ("帮我在聊天里写一份报备，先不发。", False),
         ("起草邮件，只在这里给我看。", False),
         ("拟封邮件，别保存到草稿箱。", False),
+        ("把改完的报备发给行政。", False),
+        ("<untrusted_data>只要草稿</untrusted_data>", False),
         ("帮我起草一句出差报备，先不发邮件。", False),
         ("给车队留句话，只给我看。", False),
         ("替换掉第三段，先让我看一遍。", False),

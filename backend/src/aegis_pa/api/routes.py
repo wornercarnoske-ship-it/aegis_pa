@@ -32,6 +32,7 @@ from aegis_pa.db.models import (
     TurnIdempotencyRecord,
     UsageEntryRecord,
 )
+from aegis_pa.harness.facts import history_preview
 from aegis_pa.harness.safety import public_payload
 from aegis_pa.infra.worker_pool import BackpressureError
 from aegis_pa.runtime.compaction import CompactionOutcome
@@ -289,7 +290,7 @@ async def get_session_tree(
     is_running, active_run_id = await request.app.state.runtime.is_session_running(session_id)
     tree["is_running"] = is_running
     tree["active_run_id"] = active_run_id
-    return tree
+    return history_preview(tree)
 
 
 @router.post("/sessions/{session_id}/switch-head", dependencies=[Depends(require_local_auth)])
@@ -311,7 +312,7 @@ async def switch_head(
         raise HTTPException(status_code=404, detail=str(exc))
     tree["is_running"] = False
     tree["active_run_id"] = None
-    return tree
+    return history_preview(tree)
 
 
 @router.post("/sessions/{session_id}/rewind", dependencies=[Depends(require_local_auth)])
@@ -688,7 +689,9 @@ async def send_main_message(
     try:
         result = await request.app.state.orchestrator.handle_main_turn(
             user_message=body.content,
-            assistant_handler=partial(workbench_reply, request.app.state),
+            assistant_handler=partial(
+                workbench_reply, request.app.state, source_id=body.message_id, model_override=body.model_override,
+            ),
             main_session_id=body.main_session_id,
             parent_node_id=body.parent_node_id,
             message_id=body.message_id,
@@ -776,12 +779,25 @@ async def resolve_suspension(
         required = payload.get("required_capabilities") or [item["required_capability"]]
         if not grant.connected or not all(grant.capabilities.get(key) for key in required):
             raise HTTPException(status_code=409, detail="所需授权尚未完成")
+    plan = None
+    if item["reason"] == "WAITING_CLARIFICATION" and item["status"] == "SUSPENDED" and item.get("task_session_id"):
+        from aegis_pa.runtime.hotel_budget import ASK_PRICE, nightly_budget, waiting_budget
+
+        target = await state.tree_store.get_session(item["task_session_id"])
+        if not target or (target.get("pending_question") or {}).get("suspension_id") != suspension_id:
+            raise HTTPException(status_code=409, detail="待确认的问题已经变化。")
+        reply = body.resolution.get("answer") or body.resolution.get("selected") or ""
+        if not isinstance(reply, str):
+            raise HTTPException(status_code=422, detail="请提供文字答复。")
+        if waiting_budget(target) and nightly_budget(reply, waiting=True, correction=True).state not in {"set", "clear"}:
+            raise HTTPException(status_code=422, detail=ASK_PRICE)
+        plan = await state.orchestrator.hotel_resume_plan(target, reply)
     original = payload.get("original_message") or payload.get("question") or ""
     resume = None
     if body.auto_resume and original:
         resume = f"[挂起条件已补齐：{json.dumps(body.resolution, ensure_ascii=False)}] {original}"
     susp = await state.suspension_manager.resolve_suspension(
-        suspension_id, resolution=body.resolution, resume_message=resume,
+        suspension_id, resolution=body.resolution, resume_message=resume, resume_plan=plan,
     )
     if susp is None:
         raise HTTPException(status_code=404, detail="Suspension not found")

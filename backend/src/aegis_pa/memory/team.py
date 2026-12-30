@@ -16,6 +16,7 @@ from aegis_pa.memory.team_plan import eligible, make_plan
 from aegis_pa.memory.team_readers import LABELS, UNSAFE, citation_ids, units
 from aegis_pa.runtime.agent_pool import READER_ERRORS
 from aegis_pa.runtime.deadline import Deadline
+from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -330,23 +331,33 @@ async def synthesize(j, kind, request, docs, metrics, *, repair=0):
     return text, refs
 
 
-async def _compose(j, kind, p, docs, metrics, calls, clock):
+async def checked_grant(j, key):
+    if key and await j.redis.cache_get(key) != get_tenant_context().to_dict():
+        raise PermissionError("User grant expired")
+
+
+def synthesis_timeout(clock, *, reserve_retry):
+    """长请求给一次只读重试留时间，短请求和最后一次调用共用原时限。"""
+    window = clock.remaining_ms - 140
+    if reserve_retry and window >= 9000:
+        window = window * 3 // 5
+    return clock.capped(window).timeout()
+
+
+async def _compose(j, kind, p, docs, metrics, calls, clock, *, grant_key=""):
     # Decision repairs regenerate both text and citations. Never exceed the
     # original per-request call budget or the remaining wall-clock deadline.
     for attempt in range(3 if kind == "decision" else 2):
         if not docs or metrics["calls"] >= calls or clock.remaining_ms < (2500 if attempt else 450):
             break
+        await checked_grant(j, grant_key)
+        if attempt and grant_key:
+            await still_visible(j, docs)
         try:
-            # Reserve time for a concise retry when a search summary stalls mid-stream.
-            window = clock.remaining_ms - 140
-            if (
-                kind == "research"
-                and not attempt
-                and metrics["calls"] + 1 < calls
-                and window >= 9000
-            ):
-                window = window * 3 // 5
-            async with clock.capped(window).timeout():
+            retry = (
+                kind in ("research", "decision") and not attempt and metrics["calls"] + 1 < calls
+            )
+            async with synthesis_timeout(clock, reserve_retry=retry):
                 metrics["calls"] += 1
                 text, refs = await synthesize(j, kind, p, docs, metrics, repair=attempt)
                 metrics["repaired"] = bool(attempt)
@@ -376,7 +387,7 @@ async def _compose(j, kind, p, docs, metrics, calls, clock):
                 )
         except TimeoutError:
             metrics["reason"] = "TimeoutError"
-            if kind != "research":
+            if not retry:
                 break
         except READER_ERRORS as exc:
             metrics["reason"] = type(exc).__name__
@@ -548,7 +559,8 @@ async def answer_team(
     # Prefer one extract per subject to avoid dropping the last competitor in raw responses.
     if kind == "research":
         docs.sort(key=lambda doc: doc["priority"])
-    text, refs, fused = await _compose(j, kind, p, docs, metrics, calls, clock)
+    text, refs, fused = await _compose(j, kind, p, docs, metrics, calls, clock, grant_key=grant_key)
+    await checked_grant(j, grant_key)
     if docs and calls and not fused:
         incomplete = True
     if not docs:

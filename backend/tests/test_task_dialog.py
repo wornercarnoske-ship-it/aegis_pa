@@ -1500,3 +1500,91 @@ async def test_forecast_word_alone_does_not_skip_task_routing(message):
     router = Router(route="add", target=1)
     await review(router, [task("拟一份活动方案", 1)], message)
     assert router.calls
+
+
+async def test_focus_binds_only_the_displayed_pending_version():
+    a = task("甲地酒店", 1, "几号入住？")
+    b = task("乙地酒店", 2, "哪天入住？")
+    a["pending_question"]["suspension_id"] = "first"
+    b["pending_question"]["suspension_id"] = "second"
+    router = Router(route="clarify")
+    visible = await review(router, [a, b], "乙地还缺什么？")
+    assert visible["pending_focus"] == {"id":b["id"], "suspension_id":"second"}
+    history = [{"role":"assistant", "content":visible["status_reply"],
+                "details":{"pending_focus":visible["pending_focus"]}}]
+    reply = await review(router, [b, a], "2027年7月2日住一晚。", history)
+    assert reply["kind"]=="answer_task_question" and reply["target_task"] is b
+    assert not router.calls
+    for text in ("2027年2月30日", "2027年7月2日住一晚，另外取消任务"):
+        assert not (await review(router,[a,b],text,history)).get("target_task")
+    b["pending_question"]["suspension_id"] = "next"
+    assert not (await review(router,[a,b],"2027年7月2日",history)).get("target_task")
+
+
+async def test_city_followup_bound_to_last_actual_time_receipt(tmp_path):
+    from unittest.mock import AsyncMock
+    from workbench import workbench
+    from aegis_pa.llm.router import LLMResponse
+    from aegis_pa.runtime.time_questions import conversion_followup
+
+    receipt = {"role":"tool","node_type":"tool_result","provenance":"trusted_local",
+        "tool_name":"datetime_calc","meta":{"ok":True},
+        "details":{"source_time":"2027-03-08T10:00:00+08:00",
+                   "timezone":"Asia/Shanghai","target_timezone":"Asia/Tokyo"}}
+    previous = {"role":"assistant","content":"东京十一点"}
+    for wrong in (receipt|{"provenance":"public_web"}, receipt|{"meta":{"ok":False}}):
+        assert conversion_followup("那新加坡呢？",[wrong,previous]) is None
+    assert conversion_followup("那新加坡呢？",[receipt,{"role":"user"},previous]) is None
+    assert conversion_followup("翻译那新加坡呢",[receipt,previous]) is None
+    params=conversion_followup("那新加坡呢？",[receipt,previous])
+    assert params["target_timezone"]=="Asia/Singapore"
+    assert params["time_of_day"]=="10:00:00"
+    app=workbench(tmp_path, HARNESS_MAX_TOKENS_PER_RUN=20000)
+    async with app.router.lifespan_context(app):
+        state=app.state
+        sid=(await state.orchestrator.get_or_create_main_session())["id"]
+        last=None
+        for n in (receipt,previous):
+            row=await state.tree_store.append_node(session_id=sid,parent_id=last,**({"node_type":"assistant","content":"时间"}|n))
+            last=row["id"]
+        tool=state.tool_registry.builtin("datetime_calc")
+        tool.handler=AsyncMock(wraps=tool.handler)
+        state.llm_router.stream_chat=AsyncMock(return_value=LLMResponse(content="新加坡当地时间 10:00。"))
+        result=await state.orchestrator.handle_main_turn(user_message="那新加坡呢？")
+        assert result["status"]=="completed"
+        tool.handler.assert_awaited_once_with(params)
+
+
+async def test_inspecting_waiting_field_does_not_consume_previous_selector():
+    a = task("昆明民宿", 1, "几号入住？")
+    b = task("海口机票", 2, "几号出发？")
+    a["pending_question"]["suspension_id"] = "stay"
+    prior = {"kind":"cancel_task","candidates":[b["id"],a["id"]],"message":"取消一个"}
+    h = [{"role":"assistant","content":"请选一个", "details":{"task_clarification":prior}}]
+    router=Router(route="cancel",target=1)
+    result=await review(router,[a,b],"昆明还缺什么？",h)
+    assert result["pending_focus"]["id"]==a["id"] and "入住" in result["status_reply"]
+    assert result["kind"]=="new_question" and not router.calls
+
+
+async def test_question_cannot_resume_a_waiting_field_even_if_model_suggests_reply(tmp_path):
+    async with await AegisHarness.create(workspace_dir=tmp_path,run_recovery_on_start=False) as h:
+        main=(await h.orchestrator.get_or_create_main_session())["id"]
+        target=await h.tree_store.create_session("厦门行程",parent_session_id=main,
+            task_goal="厦门行程",session_kind="task",task_status="RUNNING")
+        await h.orchestrator.ask_user_from_task(task_session_id=target["id"],question="收件人怎么称呼？")
+        h.preflight_planner.llm_router=Router(route="reply",target=1)
+        reply=await h.send_main("另一项呢？")
+        assert "称呼" in reply["content"]
+        assert (await h.tree_store.get_session(target["id"]))["task_status"]=="WAITING_USER"
+        assert len(await h.suspension_manager.list_suspensions())==1
+
+
+async def test_clarified_constraint_uses_named_task_even_without_model():
+    a=task("厦门酒店比价，含早",1,"每晚预算是多少？")
+    b=task("青岛酒店比价，含早",2,"每晚预算是多少？")
+    ctx={"role":"assistant","content":"选择一项","details":{"task_clarification":{
+         "message":"取消含早。","kind":"supplement_correction","candidates":[a["id"],b["id"]]}}}
+    chosen=await review(UnavailableRouter(),[b,a],"厦门那边。",[ctx])
+    assert chosen["kind"]=="supplement_correction" and chosen["target_task"] is a
+    assert "取消含早" in chosen["task_message"]

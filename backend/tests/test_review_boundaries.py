@@ -120,6 +120,17 @@ async def test_risk_edit_and_w1_claim(tmp_path):
         with pytest.raises(KeyError):
             await manager.approve_and_execute(aid)
         draft = ToolCallItem("draft", "email_draft", json.dumps(args))
+        # The fixture only requests a mail check. Neither that nor the pending
+        # send above authorizes writing a mailbox draft.
+        await step.execute(run, turn, LLMResponse(tool_calls=[draft]))
+        async with h.db.session() as db:
+            assert not await db.scalar(select(LocalEmailRecord).filter_by(folder="DRAFTS"))
+        # Check the original W1 single-claim invariant with an authorized write.
+        from aegis_pa.runtime.run_state import TurnState
+
+        run.step += 1
+        turn = TurnState("请把复盘邮件保存到草稿箱。", None, [])
+        await h.runtime._open_turn(run, turn)
         await step.execute(run, turn, LLMResponse(tool_calls=[draft, ToolCallItem("other", draft.name, draft.arguments)]))
         async with h.db.session() as db:
             drafts = await db.scalars(select(LocalEmailRecord).filter_by(folder="DRAFTS", subject="复盘"))

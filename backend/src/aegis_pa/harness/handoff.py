@@ -13,6 +13,7 @@ from aegis_pa.db.models import CapabilityGapRecord, SessionRecord, TaskSuspensio
 from aegis_pa.runtime.continuations import stage_continuation
 from aegis_pa.harness.safety import scrub_pii_for_memory
 from aegis_pa.runtime.capabilities import HOTEL_COMPARISON_LINK, PAYMENT_MERCHANTS, blocked_reply
+from aegis_pa.runtime.hotel_budget import budget_question
 from aegis_pa.runtime.preflight import ExecutionPlan, SubtaskItem
 from aegis_pa.tenancy import TenantContext, get_tenant_context
 
@@ -215,6 +216,7 @@ class TaskSuspensionManager:
                     task_status="WAITING_USER",
                     pending_question_json=json.dumps({
                         "suspension_id": sid, "question": prompt_to_user,
+                        **({"waiting_field": "nightly_budget"} if budget_question(prompt_to_user) else {}),
                         "options": options or [], "task_session_id": task_session_id,
                     }, ensure_ascii=False),
                 ))

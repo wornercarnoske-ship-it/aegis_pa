@@ -359,7 +359,7 @@ async def test_dreaming_hybrid_longtail_extractor_and_half_life_time_decay(tmp_p
         projector = ContextProjector(workspace_dir=ws)
         mem = MemoryStore(db=db, workspace_dir=ws, embeddings=emb, llm_router=None)
 
-        # 过敏能由本人原话核实，模型单独提取的税号只作为待确认候选。
+        # 模型需返回精确引用。过敏与城市也必须经本人确认。
         router = _StubRouter(
             [
                 LLMResponse(
@@ -376,7 +376,7 @@ async def test_dreaming_hybrid_longtail_extractor_and_half_life_time_decay(tmp_p
                                 "fact_key": "work.invoice_tax_id",
                                 "category": "fact",
                                 "layer": "L1_PROFILE",
-                                "content": "公司开票税号 91310000MA1K99887X",
+                                "content": "公司开票税号是 91310000MA1K99887X",
                                 "node_index": 1,
                             },
                         ],
@@ -412,7 +412,13 @@ async def test_dreaming_hybrid_longtail_extractor_and_half_life_time_decay(tmp_p
 
         report = await dreaming.run_consolidation(use_llm_extractor=True)
         assert report["llm_extracted_count"] == 2
-        assert report["promoted_count"] >= 2
+        assert report["promoted_count"] == 0 and report["candidate_count"] == 3
+        assert not await mem.profile_service.list()
+        for key in ("dietary.allergy", "user.city"):
+            candidate, = await mem.profile_service.list(history=True, key=key)
+            await mem.profile_service.confirm(candidate["id"])
+        verified = await dreaming.run_consolidation()
+        assert verified["promoted_count"] == 2
         assert report["blocked_tainted"] >= 1
         # Verify LLM prompt never saw poisoned text and had tools=None
         assert router.calls[0]["tools"] is None

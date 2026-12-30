@@ -238,7 +238,8 @@ async def test_mixed_turn_keeps_one_task_and_only_the_public_city(tmp_path):
         ("台州天气怎么样？", None),
         ("西宁天气呢？", None),
         ("明天天气如何？", "上海"),
-        ("What is the weather in Oslo?", None),
+        ("What is the weather in Oslo?", "Oslo"),
+        ("What is the weather in Nonesuchville?", None),
         ("上海和北京天气怎么样？", None),
     ],
 )

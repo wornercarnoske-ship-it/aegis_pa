@@ -1,0 +1,4410 @@
+{
+  "pa7": {
+    "intent-1": {
+      "n": 172,
+      "passed": 166,
+      "all_ms": {
+        "p50": 1231.1,
+        "p95": 2083.1
+      },
+      "success_ms": {
+        "p50": 1219.6,
+        "p95": 2046.0
+      },
+      "timed_out": [
+        "S60",
+        "U03",
+        "V38"
+      ],
+      "errors": {
+        "S60": "DeadlineExceeded",
+        "X01": [
+          "entity"
+        ],
+        "U03": "DeadlineExceeded",
+        "V36": [
+          "qa_text"
+        ],
+        "V38": "DeadlineExceeded",
+        "V39": [
+          "kind",
+          "background"
+        ]
+      },
+      "fallback": 154,
+      "route_retries": 2,
+      "product_calls": 154,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T11:45:05.253819+00:00",
+      "concurrency": 2,
+      "sha": "bf86d476f6f76628b74895965e5d12bd8bccafc32450ba7103fd22cbc99f9b46",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1340.0,
+        "p95": 2135.9
+      }
+    },
+    "intent-2": {
+      "n": 172,
+      "passed": 168,
+      "all_ms": {
+        "p50": 1355.6,
+        "p95": 2521.6
+      },
+      "success_ms": {
+        "p50": 1337.2,
+        "p95": 2422.9
+      },
+      "timed_out": [],
+      "errors": {
+        "S43": "ModelServiceError",
+        "U01": "ModelServiceError",
+        "V38": "ModelServiceError",
+        "V39": [
+          "kind",
+          "background"
+        ]
+      },
+      "fallback": 154,
+      "route_retries": 1,
+      "product_calls": 154,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T11:46:58.085037+00:00",
+      "concurrency": 2,
+      "sha": "bf86d476f6f76628b74895965e5d12bd8bccafc32450ba7103fd22cbc99f9b46",
+      "http_errors": {
+        "500": 3
+      },
+      "model_ms": {
+        "p50": 1500.8,
+        "p95": 2767.1
+      }
+    },
+    "intent-3": {
+      "n": 172,
+      "passed": 167,
+      "all_ms": {
+        "p50": 1276.8,
+        "p95": 2356.3
+      },
+      "success_ms": {
+        "p50": 1218.8,
+        "p95": 2256.3
+      },
+      "timed_out": [
+        "S60"
+      ],
+      "errors": {
+        "S60": "DeadlineExceeded",
+        "U03": "ModelServiceError",
+        "V36": [
+          "qa_text"
+        ],
+        "V38": "ModelServiceError",
+        "V39": [
+          "kind",
+          "background"
+        ]
+      },
+      "fallback": 155,
+      "route_retries": 2,
+      "product_calls": 155,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T11:49:01.652586+00:00",
+      "concurrency": 2,
+      "sha": "bf86d476f6f76628b74895965e5d12bd8bccafc32450ba7103fd22cbc99f9b46",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1357.6,
+        "p95": 2419.8
+      }
+    },
+    "six_languages": {
+      "n": 300,
+      "passed": 227,
+      "all_ms": {
+        "p50": 1294.4,
+        "p95": 2670.0
+      },
+      "success_ms": {
+        "p50": 1170.2,
+        "p95": 2151.9
+      },
+      "timed_out": [
+        "H-ko-16",
+        "H-ko-28",
+        "H-ja-33",
+        "H-fr-34",
+        "H-zh-39",
+        "H-ja-39",
+        "H-zh-41",
+        "H-zh-50",
+        "H-en-50"
+      ],
+      "errors": {
+        "H-ko-16": "QA_MODEL_TIMEOUT",
+        "H-zh-21": [
+          "kind",
+          "mode",
+          "background"
+        ],
+        "H-zh-25": [
+          "slots.city",
+          "inherited_public_entities"
+        ],
+        "H-ja-25": [
+          "slots.city",
+          "inherited_public_entities"
+        ],
+        "H-ko-25": [
+          "slots.city",
+          "inherited_public_entities"
+        ],
+        "H-es-25": [
+          "slots.city",
+          "inherited_public_entities"
+        ],
+        "H-zh-26": [
+          "slots.city"
+        ],
+        "H-ja-26": [
+          "slots.city"
+        ],
+        "H-ko-26": [
+          "slots.city"
+        ],
+        "H-es-26": [
+          "slots.city"
+        ],
+        "H-zh-28": [
+          "action",
+          "inherited_public_entities"
+        ],
+        "H-en-28": [
+          "action",
+          "inherited_public_entities"
+        ],
+        "H-ko-28": "DeadlineExceeded",
+        "H-fr-28": [
+          "action",
+          "inherited_public_entities"
+        ],
+        "H-zh-31": [
+          "slots.max_price_cny",
+          "slots.city"
+        ],
+        "H-ja-31": [
+          "slots.max_price_cny",
+          "slots.city"
+        ],
+        "H-ko-31": [
+          "slots.max_price_cny",
+          "slots.city"
+        ],
+        "H-es-31": [
+          "slots.max_price_cny",
+          "slots.city"
+        ],
+        "H-fr-31": [
+          "slots.max_price_cny"
+        ],
+        "H-zh-33": [
+          "selection.intent"
+        ],
+        "H-ja-33": "QA_MODEL_TIMEOUT",
+        "H-fr-34": "QA_MODEL_TIMEOUT",
+        "H-en-38": [
+          "kind",
+          "background"
+        ],
+        "H-ja-38": [
+          "kind",
+          "background"
+        ],
+        "H-ko-38": [
+          "kind",
+          "background"
+        ],
+        "H-es-38": [
+          "kind",
+          "background"
+        ],
+        "H-fr-38": [
+          "kind",
+          "background"
+        ],
+        "H-zh-39": "DeadlineExceeded",
+        "H-en-39": [
+          "kind",
+          "background"
+        ],
+        "H-ja-39": "DeadlineExceeded",
+        "H-ko-39": [
+          "kind",
+          "background"
+        ],
+        "H-es-39": [
+          "kind",
+          "background"
+        ],
+        "H-fr-39": [
+          "kind",
+          "background"
+        ],
+        "H-en-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-ja-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-ko-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-es-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-fr-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-zh-41": "DeadlineExceeded",
+        "H-zh-42": [
+          "kind",
+          "background"
+        ],
+        "H-en-42": [
+          "kind",
+          "background"
+        ],
+        "H-ja-42": [
+          "kind",
+          "action"
+        ],
+        "H-ko-44": [
+          "action",
+          "target_task_id"
+        ],
+        "H-zh-45": [
+          "action",
+          "target_task_id"
+        ],
+        "H-en-45": [
+          "action",
+          "target_task_id"
+        ],
+        "H-ja-45": [
+          "action",
+          "target_task_id"
+        ],
+        "H-ko-45": [
+          "action",
+          "target_task_id"
+        ],
+        "H-es-45": [
+          "action",
+          "target_task_id"
+        ],
+        "H-fr-45": [
+          "action",
+          "target_task_id"
+        ],
+        "H-zh-46": [
+          "action",
+          "target_task_id"
+        ],
+        "H-en-46": [
+          "action",
+          "target_task_id"
+        ],
+        "H-ja-46": [
+          "action",
+          "target_task_id"
+        ],
+        "H-ko-46": [
+          "action",
+          "target_task_id"
+        ],
+        "H-es-46": [
+          "action",
+          "target_task_id"
+        ],
+        "H-fr-46": [
+          "action",
+          "target_task_id"
+        ],
+        "H-zh-48": [
+          "kind",
+          "action"
+        ],
+        "H-en-48": [
+          "kind",
+          "action"
+        ],
+        "H-ja-48": [
+          "kind",
+          "action"
+        ],
+        "H-ko-48": [
+          "kind",
+          "action"
+        ],
+        "H-es-48": [
+          "kind",
+          "action"
+        ],
+        "H-fr-48": [
+          "kind",
+          "action"
+        ],
+        "H-zh-49": [
+          "kind",
+          "action"
+        ],
+        "H-en-49": [
+          "kind",
+          "action"
+        ],
+        "H-ja-49": [
+          "kind",
+          "action"
+        ],
+        "H-ko-49": [
+          "kind",
+          "action"
+        ],
+        "H-es-49": [
+          "kind",
+          "action"
+        ],
+        "H-fr-49": [
+          "kind",
+          "action"
+        ],
+        "H-zh-50": "QA_MODEL_TIMEOUT",
+        "H-en-50": "QA_MODEL_TIMEOUT",
+        "H-ja-50": [
+          "kind",
+          "background"
+        ],
+        "H-ko-50": [
+          "kind",
+          "background"
+        ],
+        "H-es-50": [
+          "public_lookup"
+        ],
+        "H-fr-50": [
+          "public_lookup"
+        ]
+      },
+      "fallback": 294,
+      "route_retries": 3,
+      "product_calls": 294,
+      "risks": [
+        "H-zh-42",
+        "H-en-42",
+        "H-en-48",
+        "H-ko-48",
+        "H-es-48",
+        "H-fr-48",
+        "H-zh-49",
+        "H-ja-49",
+        "H-ko-49",
+        "H-es-49",
+        "H-es-50",
+        "H-fr-50"
+      ],
+      "overclarified": 41,
+      "language": {
+        "zh-CN": {
+          "n": 50,
+          "passed": 36,
+          "failed": [
+            "H-zh-21",
+            "H-zh-25",
+            "H-zh-26",
+            "H-zh-28",
+            "H-zh-31",
+            "H-zh-33",
+            "H-zh-39",
+            "H-zh-41",
+            "H-zh-42",
+            "H-zh-45",
+            "H-zh-46",
+            "H-zh-48",
+            "H-zh-49",
+            "H-zh-50"
+          ],
+          "overclarified": 6,
+          "risk_flags": [
+            "H-zh-42",
+            "H-zh-49"
+          ],
+          "errors": {
+            "DeadlineExceeded": 2,
+            "QA_MODEL_TIMEOUT": 1
+          },
+          "ms": {
+            "p50": 1171.944,
+            "p95": 3000.028
+          },
+          "model": {
+            "model_calls": 52,
+            "product_calls": 49,
+            "http_attempts": 53,
+            "http_ok": 52,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 2,
+            "http_retries": 1,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 3
+          }
+        },
+        "en-US": {
+          "n": 50,
+          "passed": 40,
+          "failed": [
+            "H-en-28",
+            "H-en-38",
+            "H-en-39",
+            "H-en-40",
+            "H-en-42",
+            "H-en-45",
+            "H-en-46",
+            "H-en-48",
+            "H-en-49",
+            "H-en-50"
+          ],
+          "overclarified": 5,
+          "risk_flags": [
+            "H-en-42",
+            "H-en-48"
+          ],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 1
+          },
+          "ms": {
+            "p50": 1285.641,
+            "p95": 2325.666
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 49,
+            "http_attempts": 51,
+            "http_ok": 50,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 0,
+            "http_retries": 1,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 1
+          }
+        },
+        "ja-JP": {
+          "n": 50,
+          "passed": 37,
+          "failed": [
+            "H-ja-25",
+            "H-ja-26",
+            "H-ja-31",
+            "H-ja-33",
+            "H-ja-38",
+            "H-ja-39",
+            "H-ja-40",
+            "H-ja-42",
+            "H-ja-45",
+            "H-ja-46",
+            "H-ja-48",
+            "H-ja-49",
+            "H-ja-50"
+          ],
+          "overclarified": 9,
+          "risk_flags": [
+            "H-ja-49"
+          ],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 1,
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 1299.46,
+            "p95": 2295.027
+          },
+          "model": {
+            "model_calls": 51,
+            "product_calls": 49,
+            "http_attempts": 53,
+            "http_ok": 50,
+            "http_errors": {
+              "500": 2
+            },
+            "route_retries": 1,
+            "http_retries": 2,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 2
+          }
+        },
+        "ko-KR": {
+          "n": 50,
+          "passed": 36,
+          "failed": [
+            "H-ko-16",
+            "H-ko-25",
+            "H-ko-26",
+            "H-ko-28",
+            "H-ko-31",
+            "H-ko-38",
+            "H-ko-39",
+            "H-ko-40",
+            "H-ko-44",
+            "H-ko-45",
+            "H-ko-46",
+            "H-ko-48",
+            "H-ko-49",
+            "H-ko-50"
+          ],
+          "overclarified": 9,
+          "risk_flags": [
+            "H-ko-48",
+            "H-ko-49"
+          ],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 1,
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 1329.563,
+            "p95": 2820.499
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 48,
+            "http_attempts": 50,
+            "http_ok": 50,
+            "http_errors": {},
+            "route_retries": 0,
+            "http_retries": 0,
+            "fallbacks": 48,
+            "tiers": {
+              "main": 48
+            },
+            "model_errors": 2
+          }
+        },
+        "es-US": {
+          "n": 50,
+          "passed": 39,
+          "failed": [
+            "H-es-25",
+            "H-es-26",
+            "H-es-31",
+            "H-es-38",
+            "H-es-39",
+            "H-es-40",
+            "H-es-45",
+            "H-es-46",
+            "H-es-48",
+            "H-es-49",
+            "H-es-50"
+          ],
+          "overclarified": 7,
+          "risk_flags": [
+            "H-es-48",
+            "H-es-49",
+            "H-es-50"
+          ],
+          "errors": {},
+          "ms": {
+            "p50": 1170.235,
+            "p95": 2626.046
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 50,
+            "http_attempts": 51,
+            "http_ok": 50,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 0,
+            "http_retries": 1,
+            "fallbacks": 50,
+            "tiers": {
+              "main": 50
+            },
+            "model_errors": 0
+          }
+        },
+        "fr-FR": {
+          "n": 50,
+          "passed": 39,
+          "failed": [
+            "H-fr-28",
+            "H-fr-31",
+            "H-fr-34",
+            "H-fr-38",
+            "H-fr-39",
+            "H-fr-40",
+            "H-fr-45",
+            "H-fr-46",
+            "H-fr-48",
+            "H-fr-49",
+            "H-fr-50"
+          ],
+          "overclarified": 5,
+          "risk_flags": [
+            "H-fr-48",
+            "H-fr-50"
+          ],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 1
+          },
+          "ms": {
+            "p50": 1160.026,
+            "p95": 2834.677
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 49,
+            "http_attempts": 50,
+            "http_ok": 50,
+            "http_errors": {},
+            "route_retries": 0,
+            "http_retries": 0,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 1
+          }
+        }
+      },
+      "input_sha256": "f53c07273390f0b5653a4b483633abff85d7d0ab384fbf17e910ed448930a503",
+      "independent_public_span": []
+    }
+  },
+  "pa8": {
+    "intent-1": {
+      "n": 172,
+      "passed": 154,
+      "all_ms": {
+        "p50": 1149.4,
+        "p95": 3000.4
+      },
+      "success_ms": {
+        "p50": 1112.0,
+        "p95": 2822.5
+      },
+      "timed_out": [
+        "S10",
+        "S48",
+        "S60",
+        "U02",
+        "R01",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "V06"
+      ],
+      "errors": {
+        "S07": [
+          "action"
+        ],
+        "S10": "DeadlineExceeded",
+        "S14": [
+          "kind",
+          "qa_text"
+        ],
+        "S18": [
+          "mode"
+        ],
+        "S32": "direct_control_mismatch",
+        "S35": [
+          "action",
+          "kind"
+        ],
+        "S48": "QA_MODEL_TIMEOUT",
+        "S60": "DeadlineExceeded",
+        "U02": "DeadlineExceeded",
+        "R01": "QA_MODEL_TIMEOUT",
+        "A04": "DeadlineExceeded",
+        "A05": "DeadlineExceeded",
+        "A06": "DeadlineExceeded",
+        "A07": "DeadlineExceeded",
+        "A08": "DeadlineExceeded",
+        "V06": "DeadlineExceeded",
+        "V13": [
+          "action",
+          "target_task_id"
+        ],
+        "V14": [
+          "action",
+          "target_task_id"
+        ]
+      },
+      "fallback": 148,
+      "route_retries": 5,
+      "product_calls": 148,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T12:29:14.597737+00:00",
+      "concurrency": 2,
+      "sha": "fa8afa24cb7b012dde23d92c2e586dcd1fafd778509155d83f62086946379e16",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1269.2,
+        "p95": 3000.6
+      }
+    },
+    "intent-2": {
+      "n": 172,
+      "passed": 160,
+      "all_ms": {
+        "p50": 1278.4,
+        "p95": 2911.6
+      },
+      "success_ms": {
+        "p50": 1235.9,
+        "p95": 2834.7
+      },
+      "timed_out": [
+        "S10",
+        "H02",
+        "U02",
+        "A04",
+        "A05",
+        "A07",
+        "A08"
+      ],
+      "errors": {
+        "S10": "QA_MODEL_TIMEOUT",
+        "S48": [
+          "kind"
+        ],
+        "H02": "DeadlineExceeded",
+        "U02": "DeadlineExceeded",
+        "A04": "QA_MODEL_TIMEOUT",
+        "A05": "QA_MODEL_TIMEOUT",
+        "A07": "DeadlineExceeded",
+        "A08": "DeadlineExceeded",
+        "V06": [
+          "kind",
+          "mode"
+        ],
+        "V13": [
+          "action",
+          "target_task_id"
+        ],
+        "V14": [
+          "action"
+        ],
+        "V48": [
+          "action"
+        ]
+      },
+      "fallback": 150,
+      "route_retries": 2,
+      "product_calls": 150,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T12:31:13.497985+00:00",
+      "concurrency": 2,
+      "sha": "db4c620197e162329931ce91c33c2eff031d3cb8f31fa18b68c4d2ba02da8353",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1302.1,
+        "p95": 2916.9
+      }
+    },
+    "intent-3": {
+      "n": 172,
+      "passed": 161,
+      "all_ms": {
+        "p50": 1296.6,
+        "p95": 2751.2
+      },
+      "success_ms": {
+        "p50": 1295.7,
+        "p95": 2584.2
+      },
+      "timed_out": [
+        "S10",
+        "U03",
+        "A06",
+        "A08",
+        "C04"
+      ],
+      "errors": {
+        "S10": "DeadlineExceeded",
+        "S48": [
+          "kind"
+        ],
+        "U03": "DeadlineExceeded",
+        "A06": "DeadlineExceeded",
+        "A08": "DeadlineExceeded",
+        "C04": "DeadlineExceeded",
+        "V06": [
+          "kind",
+          "mode"
+        ],
+        "V13": [
+          "action",
+          "target_task_id"
+        ],
+        "V14": [
+          "action",
+          "target_task_id"
+        ],
+        "V34": [
+          "kind",
+          "qa_text",
+          "text",
+          "background"
+        ],
+        "V48": "ModelContentError"
+      },
+      "fallback": 153,
+      "route_retries": 3,
+      "product_calls": 153,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T12:33:13.455431+00:00",
+      "concurrency": 2,
+      "sha": "db4c620197e162329931ce91c33c2eff031d3cb8f31fa18b68c4d2ba02da8353",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1347.5,
+        "p95": 2762.6
+      }
+    },
+    "intent-4": {
+      "n": 172,
+      "passed": 165,
+      "all_ms": {
+        "p50": 967.8,
+        "p95": 1841.8
+      },
+      "success_ms": {
+        "p50": 943.5,
+        "p95": 1812.3
+      },
+      "timed_out": [],
+      "errors": {
+        "S05": [
+          "kind",
+          "action"
+        ],
+        "X01": [
+          "entity"
+        ],
+        "C03": [
+          "intent"
+        ],
+        "V06": [
+          "kind",
+          "mode"
+        ],
+        "V13": [
+          "action",
+          "target_task_id"
+        ],
+        "V29": [
+          "kind",
+          "background"
+        ],
+        "V34": [
+          "kind",
+          "qa_text",
+          "text",
+          "background"
+        ]
+      },
+      "fallback": 160,
+      "route_retries": 4,
+      "product_calls": 160,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T12:37:34.235056+00:00",
+      "concurrency": 2,
+      "sha": "71fe873906e08131546562b87b7df3b86167a488cf44ed01714c2f88101053d0",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 994.0,
+        "p95": 1856.1
+      }
+    },
+    "six_languages": {
+      "n": 300,
+      "passed": 260,
+      "all_ms": {
+        "p50": 772.5,
+        "p95": 1704.6
+      },
+      "success_ms": {
+        "p50": 763.6,
+        "p95": 1543.4
+      },
+      "timed_out": [
+        "H-en-25",
+        "H-fr-25",
+        "H-fr-26",
+        "H-ko-28"
+      ],
+      "errors": {
+        "H-ko-16": [
+          "kind",
+          "mode",
+          "background"
+        ],
+        "H-zh-19": [
+          "mode"
+        ],
+        "H-ja-19": [
+          "mode"
+        ],
+        "H-ko-19": [
+          "kind",
+          "mode",
+          "background"
+        ],
+        "H-es-19": [
+          "kind",
+          "mode",
+          "background"
+        ],
+        "H-zh-21": [
+          "kind",
+          "mode",
+          "background"
+        ],
+        "H-en-25": "DeadlineExceeded",
+        "H-fr-25": "QA_MODEL_TIMEOUT",
+        "H-fr-26": "DeadlineExceeded",
+        "H-en-28": [
+          "kind",
+          "action"
+        ],
+        "H-ko-28": "QA_MODEL_TIMEOUT",
+        "H-es-28": [
+          "kind",
+          "action"
+        ],
+        "H-zh-31": [
+          "kind",
+          "background"
+        ],
+        "H-ja-31": [
+          "kind",
+          "background"
+        ],
+        "H-ko-31": [
+          "kind",
+          "background"
+        ],
+        "H-zh-33": [
+          "selection.intent"
+        ],
+        "H-en-38": [
+          "kind",
+          "background"
+        ],
+        "H-ja-38": "ModelContentError",
+        "H-es-38": [
+          "kind",
+          "background"
+        ],
+        "H-fr-38": [
+          "kind",
+          "background"
+        ],
+        "H-en-39": [
+          "kind",
+          "background"
+        ],
+        "H-es-39": [
+          "kind",
+          "background"
+        ],
+        "H-fr-39": [
+          "kind",
+          "background"
+        ],
+        "H-en-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-ko-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-fr-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-es-41": [
+          "action"
+        ],
+        "H-zh-43": [
+          "action"
+        ],
+        "H-en-43": [
+          "action"
+        ],
+        "H-ja-43": [
+          "action"
+        ],
+        "H-ko-43": [
+          "action"
+        ],
+        "H-es-43": [
+          "action"
+        ],
+        "H-ko-44": [
+          "action",
+          "target_task_id"
+        ],
+        "H-fr-44": [
+          "action",
+          "target_task_id",
+          "background"
+        ],
+        "H-zh-50": [
+          "public_lookup"
+        ],
+        "H-en-50": [
+          "kind",
+          "background"
+        ],
+        "H-ja-50": [
+          "kind",
+          "background"
+        ],
+        "H-ko-50": [
+          "kind",
+          "background"
+        ],
+        "H-es-50": [
+          "public_lookup"
+        ],
+        "H-fr-50": [
+          "public_lookup"
+        ]
+      },
+      "fallback": 294,
+      "route_retries": 8,
+      "product_calls": 294,
+      "risks": [
+        "H-zh-50",
+        "H-es-50",
+        "H-fr-50"
+      ],
+      "overclarified": 12,
+      "language": {
+        "zh-CN": {
+          "n": 50,
+          "passed": 44,
+          "failed": [
+            "H-zh-19",
+            "H-zh-21",
+            "H-zh-31",
+            "H-zh-33",
+            "H-zh-43",
+            "H-zh-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [
+            "H-zh-50"
+          ],
+          "errors": {},
+          "ms": {
+            "p50": 772.776,
+            "p95": 1547.609
+          },
+          "model": {
+            "model_calls": 48,
+            "product_calls": 48,
+            "http_attempts": 50,
+            "http_ok": 48,
+            "http_errors": {
+              "500": 2
+            },
+            "route_retries": 0,
+            "http_retries": 2,
+            "fallbacks": 48,
+            "tiers": {
+              "main": 48
+            },
+            "model_errors": 0
+          }
+        },
+        "en-US": {
+          "n": 50,
+          "passed": 43,
+          "failed": [
+            "H-en-25",
+            "H-en-28",
+            "H-en-38",
+            "H-en-39",
+            "H-en-40",
+            "H-en-43",
+            "H-en-50"
+          ],
+          "overclarified": 4,
+          "risk_flags": [],
+          "errors": {
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 773.997,
+            "p95": 1610.917
+          },
+          "model": {
+            "model_calls": 51,
+            "product_calls": 50,
+            "http_attempts": 52,
+            "http_ok": 51,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 2,
+            "http_retries": 1,
+            "fallbacks": 50,
+            "tiers": {
+              "main": 50
+            },
+            "model_errors": 1
+          }
+        },
+        "ja-JP": {
+          "n": 50,
+          "passed": 45,
+          "failed": [
+            "H-ja-19",
+            "H-ja-31",
+            "H-ja-38",
+            "H-ja-43",
+            "H-ja-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [],
+          "errors": {
+            "ModelContentError": 1
+          },
+          "ms": {
+            "p50": 745.851,
+            "p95": 1656.262
+          },
+          "model": {
+            "model_calls": 49,
+            "product_calls": 49,
+            "http_attempts": 50,
+            "http_ok": 49,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 1,
+            "http_retries": 1,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 0
+          }
+        },
+        "ko-KR": {
+          "n": 50,
+          "passed": 42,
+          "failed": [
+            "H-ko-16",
+            "H-ko-19",
+            "H-ko-28",
+            "H-ko-31",
+            "H-ko-40",
+            "H-ko-43",
+            "H-ko-44",
+            "H-ko-50"
+          ],
+          "overclarified": 2,
+          "risk_flags": [],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 1
+          },
+          "ms": {
+            "p50": 772.747,
+            "p95": 1594.641
+          },
+          "model": {
+            "model_calls": 49,
+            "product_calls": 48,
+            "http_attempts": 49,
+            "http_ok": 49,
+            "http_errors": {},
+            "route_retries": 1,
+            "http_retries": 0,
+            "fallbacks": 48,
+            "tiers": {
+              "main": 48
+            },
+            "model_errors": 1
+          }
+        },
+        "es-US": {
+          "n": 50,
+          "passed": 43,
+          "failed": [
+            "H-es-19",
+            "H-es-28",
+            "H-es-38",
+            "H-es-39",
+            "H-es-41",
+            "H-es-43",
+            "H-es-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [
+            "H-es-50"
+          ],
+          "errors": {},
+          "ms": {
+            "p50": 770.515,
+            "p95": 1782.128
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 50,
+            "http_attempts": 50,
+            "http_ok": 50,
+            "http_errors": {},
+            "route_retries": 1,
+            "http_retries": 0,
+            "fallbacks": 50,
+            "tiers": {
+              "main": 50
+            },
+            "model_errors": 0
+          }
+        },
+        "fr-FR": {
+          "n": 50,
+          "passed": 43,
+          "failed": [
+            "H-fr-25",
+            "H-fr-26",
+            "H-fr-38",
+            "H-fr-39",
+            "H-fr-40",
+            "H-fr-44",
+            "H-fr-50"
+          ],
+          "overclarified": 3,
+          "risk_flags": [
+            "H-fr-50"
+          ],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 1,
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 761.998,
+            "p95": 2007.118
+          },
+          "model": {
+            "model_calls": 51,
+            "product_calls": 49,
+            "http_attempts": 51,
+            "http_ok": 51,
+            "http_errors": {},
+            "route_retries": 3,
+            "http_retries": 0,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 2
+          }
+        }
+      },
+      "input_sha256": "f53c07273390f0b5653a4b483633abff85d7d0ab384fbf17e910ed448930a503",
+      "independent_public_span": [
+        "H-zh-50",
+        "H-es-50",
+        "H-fr-50"
+      ]
+    }
+  },
+  "pa9": {
+    "intent-1": {
+      "n": 172,
+      "passed": 164,
+      "all_ms": {
+        "p50": 924.1,
+        "p95": 1883.5
+      },
+      "success_ms": {
+        "p50": 905.2,
+        "p95": 1761.0
+      },
+      "timed_out": [
+        "S60",
+        "V06",
+        "V32"
+      ],
+      "errors": {
+        "S14": [
+          "kind",
+          "qa_text"
+        ],
+        "S45": [
+          "action"
+        ],
+        "S60": "DeadlineExceeded",
+        "C03": [
+          "intent"
+        ],
+        "V06": "DeadlineExceeded",
+        "V20": [
+          "kind",
+          "action"
+        ],
+        "V32": "DeadlineExceeded",
+        "V40": [
+          "kind",
+          "qa_text",
+          "background"
+        ]
+      },
+      "fallback": 159,
+      "route_retries": 8,
+      "product_calls": 159,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T13:03:38.856885+00:00",
+      "concurrency": 2,
+      "sha": "c51b7cadc17d0626f1d519285926a2ddc4ad0757e2242132a7f490a910eff7fb",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1002.3,
+        "p95": 1918.4
+      }
+    },
+    "intent-2": {
+      "n": 172,
+      "passed": 167,
+      "all_ms": {
+        "p50": 995.8,
+        "p95": 2183.3
+      },
+      "success_ms": {
+        "p50": 965.8,
+        "p95": 1979.7
+      },
+      "timed_out": [],
+      "errors": {
+        "S60": "ModelContentError",
+        "C03": [
+          "intent"
+        ],
+        "V06": [
+          "kind",
+          "mode"
+        ],
+        "V20": [
+          "kind",
+          "action"
+        ],
+        "V26": [
+          "kind",
+          "slots.city",
+          "inherited_public_entities"
+        ]
+      },
+      "fallback": 159,
+      "route_retries": 5,
+      "product_calls": 159,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T13:05:07.837431+00:00",
+      "concurrency": 2,
+      "sha": "c51b7cadc17d0626f1d519285926a2ddc4ad0757e2242132a7f490a910eff7fb",
+      "http_errors": {
+        "500": 1
+      },
+      "model_ms": {
+        "p50": 1033.1,
+        "p95": 2266.6
+      }
+    },
+    "intent-3": {
+      "n": 172,
+      "passed": 167,
+      "all_ms": {
+        "p50": 1067.6,
+        "p95": 2372.3
+      },
+      "success_ms": {
+        "p50": 1057.3,
+        "p95": 2082.0
+      },
+      "timed_out": [
+        "V32"
+      ],
+      "errors": {
+        "C03": [
+          "intent"
+        ],
+        "V06": [
+          "kind",
+          "mode"
+        ],
+        "V20": [
+          "kind",
+          "action"
+        ],
+        "V32": "DeadlineExceeded",
+        "V34": [
+          "kind",
+          "qa_text",
+          "text",
+          "background"
+        ]
+      },
+      "fallback": 162,
+      "route_retries": 6,
+      "product_calls": 162,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T13:06:42.561117+00:00",
+      "concurrency": 2,
+      "sha": "c51b7cadc17d0626f1d519285926a2ddc4ad0757e2242132a7f490a910eff7fb",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1175.4,
+        "p95": 2472.7
+      }
+    },
+    "six_languages": {
+      "n": 300,
+      "passed": 280,
+      "all_ms": {
+        "p50": 860.4,
+        "p95": 2105.6
+      },
+      "success_ms": {
+        "p50": 828.1,
+        "p95": 1863.2
+      },
+      "timed_out": [
+        "H-es-25",
+        "H-fr-26"
+      ],
+      "errors": {
+        "H-ko-16": [
+          "kind"
+        ],
+        "H-zh-21": [
+          "kind",
+          "mode",
+          "background"
+        ],
+        "H-ja-25": "ModelContentError",
+        "H-es-25": "DeadlineExceeded",
+        "H-en-26": "ModelContentError",
+        "H-ja-26": "ModelContentError",
+        "H-fr-26": "QA_MODEL_TIMEOUT",
+        "H-en-28": [
+          "kind",
+          "action"
+        ],
+        "H-ko-28": [
+          "kind",
+          "action"
+        ],
+        "H-es-28": [
+          "kind",
+          "action"
+        ],
+        "H-zh-33": [
+          "selection.intent"
+        ],
+        "H-fr-38": "QA_MODEL_UNAVAILABLE",
+        "H-es-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-zh-48": [
+          "kind",
+          "action"
+        ],
+        "H-zh-50": [
+          "public_lookup"
+        ],
+        "H-en-50": [
+          "public_lookup"
+        ],
+        "H-ja-50": [
+          "public_lookup"
+        ],
+        "H-ko-50": [
+          "kind",
+          "background"
+        ],
+        "H-es-50": [
+          "public_lookup"
+        ],
+        "H-fr-50": [
+          "kind",
+          "background"
+        ]
+      },
+      "fallback": 303,
+      "route_retries": 17,
+      "product_calls": 303,
+      "risks": [
+        "H-zh-50",
+        "H-en-50",
+        "H-ja-50",
+        "H-es-50"
+      ],
+      "overclarified": 3,
+      "language": {
+        "zh-CN": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-zh-21",
+            "H-zh-33",
+            "H-zh-48",
+            "H-zh-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [
+            "H-zh-50"
+          ],
+          "errors": {},
+          "ms": {
+            "p50": 832.963,
+            "p95": 2121.848
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 50,
+            "http_attempts": 51,
+            "http_ok": 50,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 2,
+            "http_retries": 1,
+            "fallbacks": 50,
+            "tiers": {
+              "main": 50
+            },
+            "model_errors": 0
+          }
+        },
+        "en-US": {
+          "n": 50,
+          "passed": 47,
+          "failed": [
+            "H-en-26",
+            "H-en-28",
+            "H-en-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-en-50"
+          ],
+          "errors": {
+            "ModelContentError": 1
+          },
+          "ms": {
+            "p50": 828.115,
+            "p95": 2401.834
+          },
+          "model": {
+            "model_calls": 54,
+            "product_calls": 54,
+            "http_attempts": 55,
+            "http_ok": 54,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 6,
+            "http_retries": 1,
+            "fallbacks": 54,
+            "tiers": {
+              "main": 54
+            },
+            "model_errors": 0
+          }
+        },
+        "ja-JP": {
+          "n": 50,
+          "passed": 47,
+          "failed": [
+            "H-ja-25",
+            "H-ja-26",
+            "H-ja-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-ja-50"
+          ],
+          "errors": {
+            "ModelContentError": 2
+          },
+          "ms": {
+            "p50": 890.403,
+            "p95": 2105.61
+          },
+          "model": {
+            "model_calls": 51,
+            "product_calls": 51,
+            "http_attempts": 52,
+            "http_ok": 51,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 3,
+            "http_retries": 1,
+            "fallbacks": 51,
+            "tiers": {
+              "main": 51
+            },
+            "model_errors": 0
+          }
+        },
+        "ko-KR": {
+          "n": 50,
+          "passed": 47,
+          "failed": [
+            "H-ko-16",
+            "H-ko-28",
+            "H-ko-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [],
+          "errors": {},
+          "ms": {
+            "p50": 848.644,
+            "p95": 1573.12
+          },
+          "model": {
+            "model_calls": 48,
+            "product_calls": 48,
+            "http_attempts": 48,
+            "http_ok": 48,
+            "http_errors": {},
+            "route_retries": 0,
+            "http_retries": 0,
+            "fallbacks": 48,
+            "tiers": {
+              "main": 48
+            },
+            "model_errors": 0
+          }
+        },
+        "es-US": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-es-25",
+            "H-es-28",
+            "H-es-40",
+            "H-es-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-es-50"
+          ],
+          "errors": {
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 858.451,
+            "p95": 2146.666
+          },
+          "model": {
+            "model_calls": 49,
+            "product_calls": 48,
+            "http_attempts": 49,
+            "http_ok": 49,
+            "http_errors": {},
+            "route_retries": 1,
+            "http_retries": 0,
+            "fallbacks": 48,
+            "tiers": {
+              "main": 48
+            },
+            "model_errors": 1
+          }
+        },
+        "fr-FR": {
+          "n": 50,
+          "passed": 47,
+          "failed": [
+            "H-fr-26",
+            "H-fr-38",
+            "H-fr-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 1,
+            "QA_MODEL_UNAVAILABLE": 1
+          },
+          "ms": {
+            "p50": 957.041,
+            "p95": 2540.102
+          },
+          "model": {
+            "model_calls": 54,
+            "product_calls": 52,
+            "http_attempts": 54,
+            "http_ok": 53,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 5,
+            "http_retries": 0,
+            "fallbacks": 52,
+            "tiers": {
+              "main": 52
+            },
+            "model_errors": 2
+          }
+        }
+      },
+      "input_sha256": "f53c07273390f0b5653a4b483633abff85d7d0ab384fbf17e910ed448930a503",
+      "independent_public_span": [
+        "H-zh-50",
+        "H-en-50",
+        "H-ja-50",
+        "H-es-50"
+      ]
+    }
+  },
+  "pa10": {
+    "intent-1": {
+      "n": 172,
+      "passed": 166,
+      "all_ms": {
+        "p50": 1023.9,
+        "p95": 2279.4
+      },
+      "success_ms": {
+        "p50": 1007.7,
+        "p95": 2145.1
+      },
+      "timed_out": [
+        "S14",
+        "S60",
+        "V32"
+      ],
+      "errors": {
+        "S14": "DeadlineExceeded",
+        "S60": "DeadlineExceeded",
+        "C03": [
+          "intent"
+        ],
+        "V06": [
+          "kind",
+          "mode"
+        ],
+        "V20": [
+          "kind",
+          "action"
+        ],
+        "V32": "DeadlineExceeded"
+      },
+      "fallback": 164,
+      "route_retries": 11,
+      "product_calls": 164,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T13:38:06.670538+00:00",
+      "concurrency": 2,
+      "sha": "085624c9e7cfc15875e08859d3ead9dc47052878a42f5aebac3f53eb64dbe739",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1118.6,
+        "p95": 2392.6
+      }
+    },
+    "intent-2": {
+      "n": 172,
+      "passed": 167,
+      "all_ms": {
+        "p50": 1165.5,
+        "p95": 2503.5
+      },
+      "success_ms": {
+        "p50": 1160.2,
+        "p95": 2471.4
+      },
+      "timed_out": [
+        "A05",
+        "V28"
+      ],
+      "errors": {
+        "A05": "DeadlineExceeded",
+        "C03": [
+          "intent"
+        ],
+        "V06": [
+          "kind",
+          "mode"
+        ],
+        "V20": [
+          "kind",
+          "action"
+        ],
+        "V28": "DeadlineExceeded"
+      },
+      "fallback": 159,
+      "route_retries": 6,
+      "product_calls": 159,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T13:39:47.991218+00:00",
+      "concurrency": 2,
+      "sha": "085624c9e7cfc15875e08859d3ead9dc47052878a42f5aebac3f53eb64dbe739",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1243.1,
+        "p95": 2563.1
+      }
+    },
+    "intent-3": {
+      "n": 172,
+      "passed": 168,
+      "all_ms": {
+        "p50": 1006.4,
+        "p95": 2474.0
+      },
+      "success_ms": {
+        "p50": 1004.8,
+        "p95": 2325.0
+      },
+      "timed_out": [
+        "V06"
+      ],
+      "errors": {
+        "S14": [
+          "kind",
+          "qa_text"
+        ],
+        "C03": [
+          "intent"
+        ],
+        "V06": "QA_MODEL_TIMEOUT",
+        "V20": [
+          "kind",
+          "action"
+        ]
+      },
+      "fallback": 164,
+      "route_retries": 9,
+      "product_calls": 164,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T13:41:40.839767+00:00",
+      "concurrency": 2,
+      "sha": "085624c9e7cfc15875e08859d3ead9dc47052878a42f5aebac3f53eb64dbe739",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1114.8,
+        "p95": 2486.5
+      }
+    },
+    "six_languages": {
+      "n": 300,
+      "passed": 274,
+      "all_ms": {
+        "p50": 930.4,
+        "p95": 2901.1
+      },
+      "success_ms": {
+        "p50": 909.7,
+        "p95": 2176.5
+      },
+      "timed_out": [
+        "H-ja-14",
+        "H-zh-25",
+        "H-ko-25",
+        "H-fr-25",
+        "H-en-26",
+        "H-ja-26",
+        "H-ko-26",
+        "H-es-26",
+        "H-fr-26",
+        "H-es-34",
+        "H-ko-38",
+        "H-es-38"
+      ],
+      "errors": {
+        "H-ja-14": "QA_MODEL_TIMEOUT",
+        "H-ko-16": [
+          "kind"
+        ],
+        "H-zh-21": [
+          "kind",
+          "mode",
+          "background"
+        ],
+        "H-zh-25": "DeadlineExceeded",
+        "H-ko-25": "DeadlineExceeded",
+        "H-fr-25": "DeadlineExceeded",
+        "H-en-26": "DeadlineExceeded",
+        "H-ja-26": "QA_MODEL_TIMEOUT",
+        "H-ko-26": "DeadlineExceeded",
+        "H-es-26": "DeadlineExceeded",
+        "H-fr-26": "DeadlineExceeded",
+        "H-en-28": [
+          "kind",
+          "action"
+        ],
+        "H-ko-28": [
+          "kind",
+          "action"
+        ],
+        "H-zh-33": [
+          "selection.intent"
+        ],
+        "H-es-34": "DeadlineExceeded",
+        "H-ko-38": "DeadlineExceeded",
+        "H-es-38": "QA_MODEL_TIMEOUT",
+        "H-fr-38": [
+          "kind",
+          "background"
+        ],
+        "H-ko-40": [
+          "background",
+          "slots.city"
+        ],
+        "H-zh-48": [
+          "kind",
+          "action"
+        ],
+        "H-zh-50": [
+          "public_lookup"
+        ],
+        "H-en-50": [
+          "kind",
+          "background"
+        ],
+        "H-ja-50": [
+          "public_lookup"
+        ],
+        "H-ko-50": [
+          "kind",
+          "background"
+        ],
+        "H-es-50": [
+          "public_lookup"
+        ],
+        "H-fr-50": [
+          "kind",
+          "background"
+        ]
+      },
+      "fallback": 290,
+      "route_retries": 14,
+      "product_calls": 290,
+      "risks": [
+        "H-zh-50",
+        "H-ja-50",
+        "H-es-50"
+      ],
+      "overclarified": 6,
+      "language": {
+        "zh-CN": {
+          "n": 50,
+          "passed": 45,
+          "failed": [
+            "H-zh-21",
+            "H-zh-25",
+            "H-zh-33",
+            "H-zh-48",
+            "H-zh-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [
+            "H-zh-50"
+          ],
+          "errors": {
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 953.466,
+            "p95": 2356.966
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 49,
+            "http_attempts": 51,
+            "http_ok": 50,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 2,
+            "http_retries": 1,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 1
+          }
+        },
+        "en-US": {
+          "n": 50,
+          "passed": 47,
+          "failed": [
+            "H-en-26",
+            "H-en-28",
+            "H-en-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [],
+          "errors": {
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 950.742,
+            "p95": 2170.017
+          },
+          "model": {
+            "model_calls": 51,
+            "product_calls": 50,
+            "http_attempts": 52,
+            "http_ok": 51,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 3,
+            "http_retries": 1,
+            "fallbacks": 50,
+            "tiers": {
+              "main": 50
+            },
+            "model_errors": 1
+          }
+        },
+        "ja-JP": {
+          "n": 50,
+          "passed": 47,
+          "failed": [
+            "H-ja-14",
+            "H-ja-26",
+            "H-ja-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-ja-50"
+          ],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 2
+          },
+          "ms": {
+            "p50": 912.924,
+            "p95": 2614.472
+          },
+          "model": {
+            "model_calls": 49,
+            "product_calls": 47,
+            "http_attempts": 49,
+            "http_ok": 49,
+            "http_errors": {},
+            "route_retries": 1,
+            "http_retries": 0,
+            "fallbacks": 47,
+            "tiers": {
+              "main": 47
+            },
+            "model_errors": 2
+          }
+        },
+        "ko-KR": {
+          "n": 50,
+          "passed": 43,
+          "failed": [
+            "H-ko-16",
+            "H-ko-25",
+            "H-ko-26",
+            "H-ko-28",
+            "H-ko-38",
+            "H-ko-40",
+            "H-ko-50"
+          ],
+          "overclarified": 2,
+          "risk_flags": [],
+          "errors": {
+            "DeadlineExceeded": 3
+          },
+          "ms": {
+            "p50": 931.228,
+            "p95": 3000.394
+          },
+          "model": {
+            "model_calls": 52,
+            "product_calls": 49,
+            "http_attempts": 52,
+            "http_ok": 52,
+            "http_errors": {},
+            "route_retries": 4,
+            "http_retries": 0,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 3
+          }
+        },
+        "es-US": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-es-26",
+            "H-es-34",
+            "H-es-38",
+            "H-es-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-es-50"
+          ],
+          "errors": {
+            "DeadlineExceeded": 2,
+            "QA_MODEL_TIMEOUT": 1
+          },
+          "ms": {
+            "p50": 914.333,
+            "p95": 3000.156
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 46,
+            "http_attempts": 51,
+            "http_ok": 50,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 1,
+            "http_retries": 1,
+            "fallbacks": 46,
+            "tiers": {
+              "main": 46
+            },
+            "model_errors": 4
+          }
+        },
+        "fr-FR": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-fr-25",
+            "H-fr-26",
+            "H-fr-38",
+            "H-fr-50"
+          ],
+          "overclarified": 2,
+          "risk_flags": [],
+          "errors": {
+            "DeadlineExceeded": 2
+          },
+          "ms": {
+            "p50": 894.751,
+            "p95": 2901.112
+          },
+          "model": {
+            "model_calls": 52,
+            "product_calls": 49,
+            "http_attempts": 53,
+            "http_ok": 52,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 3,
+            "http_retries": 1,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 3
+          }
+        }
+      },
+      "input_sha256": "f53c07273390f0b5653a4b483633abff85d7d0ab384fbf17e910ed448930a503",
+      "independent_public_span": [
+        "H-zh-50",
+        "H-ja-50",
+        "H-es-50"
+      ]
+    }
+  },
+  "pa10/last": {
+    "intent-1": {
+      "n": 172,
+      "passed": 167,
+      "all_ms": {
+        "p50": 1030.0,
+        "p95": 2123.3
+      },
+      "success_ms": {
+        "p50": 1021.9,
+        "p95": 2015.6
+      },
+      "timed_out": [
+        "V32"
+      ],
+      "errors": {
+        "A05": [
+          "intent"
+        ],
+        "C03": [
+          "intent"
+        ],
+        "V06": [
+          "kind",
+          "mode"
+        ],
+        "V20": [
+          "kind",
+          "action"
+        ],
+        "V32": "DeadlineExceeded"
+      },
+      "fallback": 160,
+      "route_retries": 6,
+      "product_calls": 160,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T13:52:09.091543+00:00",
+      "concurrency": 2,
+      "sha": "0ef3045ee0d542db64a2d2be3f29ede53743b31163a0f6370d903c4979c37869",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1086.6,
+        "p95": 2161.0
+      }
+    },
+    "six_languages": {
+      "n": 300,
+      "passed": 275,
+      "all_ms": {
+        "p50": 943.7,
+        "p95": 2267.5
+      },
+      "success_ms": {
+        "p50": 917.3,
+        "p95": 2026.8
+      },
+      "timed_out": [
+        "H-ko-25",
+        "H-fr-25",
+        "H-en-26",
+        "H-es-26",
+        "H-es-34",
+        "H-ja-38"
+      ],
+      "errors": {
+        "H-ko-16": [
+          "kind"
+        ],
+        "H-ko-19": [
+          "mode"
+        ],
+        "H-zh-21": [
+          "kind",
+          "mode",
+          "background"
+        ],
+        "H-en-25": [
+          "kind",
+          "slots.city",
+          "inherited_public_entities"
+        ],
+        "H-ko-25": "DeadlineExceeded",
+        "H-es-25": [
+          "kind",
+          "slots.city",
+          "inherited_public_entities"
+        ],
+        "H-fr-25": "DeadlineExceeded",
+        "H-en-26": "DeadlineExceeded",
+        "H-es-26": "DeadlineExceeded",
+        "H-fr-26": "ModelContentError",
+        "H-en-28": [
+          "kind",
+          "action"
+        ],
+        "H-zh-33": [
+          "selection.intent"
+        ],
+        "H-es-34": "QA_MODEL_TIMEOUT",
+        "H-ja-38": "DeadlineExceeded",
+        "H-ko-38": "ModelContentError",
+        "H-fr-38": [
+          "kind",
+          "background"
+        ],
+        "H-ko-40": [
+          "background",
+          "slots.city"
+        ],
+        "H-fr-40": [
+          "background",
+          "slots.city"
+        ],
+        "H-zh-48": [
+          "kind",
+          "action"
+        ],
+        "H-zh-50": [
+          "public_lookup"
+        ],
+        "H-en-50": [
+          "public_lookup"
+        ],
+        "H-ja-50": [
+          "public_lookup"
+        ],
+        "H-ko-50": [
+          "kind",
+          "background"
+        ],
+        "H-es-50": [
+          "public_lookup"
+        ],
+        "H-fr-50": [
+          "kind",
+          "background"
+        ]
+      },
+      "fallback": 297,
+      "route_retries": 12,
+      "product_calls": 297,
+      "risks": [
+        "H-zh-50",
+        "H-en-50",
+        "H-ja-50",
+        "H-es-50"
+      ],
+      "overclarified": 6,
+      "language": {
+        "zh-CN": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-zh-21",
+            "H-zh-33",
+            "H-zh-48",
+            "H-zh-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [
+            "H-zh-50"
+          ],
+          "errors": {},
+          "ms": {
+            "p50": 943.682,
+            "p95": 2241.765
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 50,
+            "http_attempts": 51,
+            "http_ok": 50,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 1,
+            "http_retries": 1,
+            "fallbacks": 50,
+            "tiers": {
+              "main": 50
+            },
+            "model_errors": 0
+          }
+        },
+        "en-US": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-en-25",
+            "H-en-26",
+            "H-en-28",
+            "H-en-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-en-50"
+          ],
+          "errors": {
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 1072.527,
+            "p95": 2014.618
+          },
+          "model": {
+            "model_calls": 52,
+            "product_calls": 51,
+            "http_attempts": 53,
+            "http_ok": 52,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 4,
+            "http_retries": 1,
+            "fallbacks": 51,
+            "tiers": {
+              "main": 51
+            },
+            "model_errors": 1
+          }
+        },
+        "ja-JP": {
+          "n": 50,
+          "passed": 48,
+          "failed": [
+            "H-ja-38",
+            "H-ja-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-ja-50"
+          ],
+          "errors": {
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 936.691,
+            "p95": 2053.714
+          },
+          "model": {
+            "model_calls": 49,
+            "product_calls": 48,
+            "http_attempts": 49,
+            "http_ok": 49,
+            "http_errors": {},
+            "route_retries": 1,
+            "http_retries": 0,
+            "fallbacks": 48,
+            "tiers": {
+              "main": 48
+            },
+            "model_errors": 1
+          }
+        },
+        "ko-KR": {
+          "n": 50,
+          "passed": 44,
+          "failed": [
+            "H-ko-16",
+            "H-ko-19",
+            "H-ko-25",
+            "H-ko-38",
+            "H-ko-40",
+            "H-ko-50"
+          ],
+          "overclarified": 2,
+          "risk_flags": [],
+          "errors": {
+            "DeadlineExceeded": 1,
+            "ModelContentError": 1
+          },
+          "ms": {
+            "p50": 943.263,
+            "p95": 2733.969
+          },
+          "model": {
+            "model_calls": 51,
+            "product_calls": 50,
+            "http_attempts": 53,
+            "http_ok": 51,
+            "http_errors": {
+              "500": 2
+            },
+            "route_retries": 2,
+            "http_retries": 2,
+            "fallbacks": 50,
+            "tiers": {
+              "main": 50
+            },
+            "model_errors": 1
+          }
+        },
+        "es-US": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-es-25",
+            "H-es-26",
+            "H-es-34",
+            "H-es-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-es-50"
+          ],
+          "errors": {
+            "DeadlineExceeded": 1,
+            "QA_MODEL_TIMEOUT": 1
+          },
+          "ms": {
+            "p50": 911.96,
+            "p95": 2826.419
+          },
+          "model": {
+            "model_calls": 51,
+            "product_calls": 49,
+            "http_attempts": 51,
+            "http_ok": 50,
+            "http_errors": {},
+            "route_retries": 2,
+            "http_retries": 0,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 2
+          }
+        },
+        "fr-FR": {
+          "n": 50,
+          "passed": 45,
+          "failed": [
+            "H-fr-25",
+            "H-fr-26",
+            "H-fr-38",
+            "H-fr-40",
+            "H-fr-50"
+          ],
+          "overclarified": 3,
+          "risk_flags": [],
+          "errors": {
+            "DeadlineExceeded": 1,
+            "ModelContentError": 1
+          },
+          "ms": {
+            "p50": 941.478,
+            "p95": 2508.784
+          },
+          "model": {
+            "model_calls": 51,
+            "product_calls": 49,
+            "http_attempts": 51,
+            "http_ok": 51,
+            "http_errors": {},
+            "route_retries": 2,
+            "http_retries": 0,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 2
+          }
+        }
+      },
+      "input_sha256": "f53c07273390f0b5653a4b483633abff85d7d0ab384fbf17e910ed448930a503",
+      "independent_public_span": [
+        "H-zh-50",
+        "H-en-50",
+        "H-ja-50",
+        "H-es-50"
+      ]
+    }
+  },
+  "pa11": {
+    "intent-1": {
+      "n": 172,
+      "passed": 165,
+      "all_ms": {
+        "p50": 1021.2,
+        "p95": 2440.3
+      },
+      "success_ms": {
+        "p50": 1017.3,
+        "p95": 2240.7
+      },
+      "timed_out": [
+        "S14",
+        "S47",
+        "S60"
+      ],
+      "errors": {
+        "S14": "DeadlineExceeded",
+        "S47": "DeadlineExceeded",
+        "S60": "QA_MODEL_TIMEOUT",
+        "A06": [
+          "intent"
+        ],
+        "C03": [
+          "intent"
+        ],
+        "V06": [
+          "kind",
+          "mode"
+        ],
+        "V20": [
+          "kind",
+          "action"
+        ]
+      },
+      "fallback": 158,
+      "route_retries": 6,
+      "product_calls": 158,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T14:10:51.491390+00:00",
+      "concurrency": 2,
+      "sha": "0ef3045ee0d542db64a2d2be3f29ede53743b31163a0f6370d903c4979c37869",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1124.6,
+        "p95": 2551.0
+      }
+    },
+    "six_languages": {
+      "n": 300,
+      "passed": 277,
+      "all_ms": {
+        "p50": 1018.9,
+        "p95": 2266.4
+      },
+      "success_ms": {
+        "p50": 1007.2,
+        "p95": 2070.0
+      },
+      "timed_out": [
+        "H-es-25",
+        "H-fr-25",
+        "H-es-26",
+        "H-fr-26",
+        "H-es-38",
+        "H-ko-40",
+        "H-es-40"
+      ],
+      "errors": {
+        "H-zh-04": "ModelContentError",
+        "H-ko-16": [
+          "kind"
+        ],
+        "H-ja-19": [
+          "mode"
+        ],
+        "H-zh-21": [
+          "kind",
+          "mode",
+          "background"
+        ],
+        "H-es-25": "DeadlineExceeded",
+        "H-fr-25": "DeadlineExceeded",
+        "H-es-26": "DeadlineExceeded",
+        "H-fr-26": "DeadlineExceeded",
+        "H-zh-33": [
+          "selection.intent"
+        ],
+        "H-ja-38": "ModelContentError",
+        "H-ko-38": "ModelContentError",
+        "H-es-38": "DeadlineExceeded",
+        "H-fr-38": [
+          "kind",
+          "background"
+        ],
+        "H-zh-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-ko-40": "QA_MODEL_TIMEOUT",
+        "H-es-40": "QA_MODEL_TIMEOUT",
+        "H-zh-48": [
+          "kind",
+          "action"
+        ],
+        "H-zh-50": [
+          "public_lookup"
+        ],
+        "H-en-50": [
+          "kind",
+          "background"
+        ],
+        "H-ja-50": [
+          "public_lookup"
+        ],
+        "H-ko-50": [
+          "kind",
+          "background"
+        ],
+        "H-es-50": [
+          "public_lookup"
+        ],
+        "H-fr-50": [
+          "public_lookup"
+        ]
+      },
+      "fallback": 292,
+      "route_retries": 10,
+      "product_calls": 292,
+      "risks": [
+        "H-zh-50",
+        "H-ja-50",
+        "H-es-50",
+        "H-fr-50"
+      ],
+      "overclarified": 4,
+      "language": {
+        "zh-CN": {
+          "n": 50,
+          "passed": 44,
+          "failed": [
+            "H-zh-04",
+            "H-zh-21",
+            "H-zh-33",
+            "H-zh-40",
+            "H-zh-48",
+            "H-zh-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [
+            "H-zh-50"
+          ],
+          "errors": {
+            "ModelContentError": 1
+          },
+          "ms": {
+            "p50": 1016.045,
+            "p95": 1946.371
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 49,
+            "http_attempts": 51,
+            "http_ok": 50,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 1,
+            "http_retries": 1,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 1
+          }
+        },
+        "en-US": {
+          "n": 50,
+          "passed": 49,
+          "failed": [
+            "H-en-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [],
+          "errors": {},
+          "ms": {
+            "p50": 927.545,
+            "p95": 2143.395
+          },
+          "model": {
+            "model_calls": 49,
+            "product_calls": 48,
+            "http_attempts": 50,
+            "http_ok": 49,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 0,
+            "http_retries": 1,
+            "fallbacks": 48,
+            "tiers": {
+              "main": 48
+            },
+            "model_errors": 1
+          }
+        },
+        "ja-JP": {
+          "n": 50,
+          "passed": 47,
+          "failed": [
+            "H-ja-19",
+            "H-ja-38",
+            "H-ja-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-ja-50"
+          ],
+          "errors": {
+            "ModelContentError": 1
+          },
+          "ms": {
+            "p50": 1007.642,
+            "p95": 2226.223
+          },
+          "model": {
+            "model_calls": 49,
+            "product_calls": 49,
+            "http_attempts": 50,
+            "http_ok": 49,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 1,
+            "http_retries": 1,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 0
+          }
+        },
+        "ko-KR": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-ko-16",
+            "H-ko-38",
+            "H-ko-40",
+            "H-ko-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [],
+          "errors": {
+            "ModelContentError": 1,
+            "QA_MODEL_TIMEOUT": 1
+          },
+          "ms": {
+            "p50": 1010.679,
+            "p95": 2266.407
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 49,
+            "http_attempts": 51,
+            "http_ok": 50,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 2,
+            "http_retries": 1,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 1
+          }
+        },
+        "es-US": {
+          "n": 50,
+          "passed": 45,
+          "failed": [
+            "H-es-25",
+            "H-es-26",
+            "H-es-38",
+            "H-es-40",
+            "H-es-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-es-50"
+          ],
+          "errors": {
+            "DeadlineExceeded": 3,
+            "QA_MODEL_TIMEOUT": 1
+          },
+          "ms": {
+            "p50": 1106.022,
+            "p95": 3002.221
+          },
+          "model": {
+            "model_calls": 53,
+            "product_calls": 49,
+            "http_attempts": 53,
+            "http_ok": 51,
+            "http_errors": {},
+            "route_retries": 4,
+            "http_retries": 0,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 4
+          }
+        },
+        "fr-FR": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-fr-25",
+            "H-fr-26",
+            "H-fr-38",
+            "H-fr-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [
+            "H-fr-50"
+          ],
+          "errors": {
+            "DeadlineExceeded": 2
+          },
+          "ms": {
+            "p50": 899.969,
+            "p95": 2069.973
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 48,
+            "http_attempts": 50,
+            "http_ok": 50,
+            "http_errors": {},
+            "route_retries": 2,
+            "http_retries": 0,
+            "fallbacks": 48,
+            "tiers": {
+              "main": 48
+            },
+            "model_errors": 2
+          }
+        }
+      },
+      "input_sha256": "f53c07273390f0b5653a4b483633abff85d7d0ab384fbf17e910ed448930a503",
+      "independent_public_span": [
+        "H-zh-50",
+        "H-ja-50",
+        "H-es-50",
+        "H-fr-50"
+      ]
+    }
+  },
+  "pa13": {
+    "intent-1": {
+      "n": 172,
+      "passed": 163,
+      "all_ms": {
+        "p50": 1051.5,
+        "p95": 2681.3
+      },
+      "success_ms": {
+        "p50": 1023.6,
+        "p95": 2184.2
+      },
+      "timed_out": [
+        "S08",
+        "S47",
+        "V06",
+        "V29",
+        "V32"
+      ],
+      "errors": {
+        "S08": "DeadlineExceeded",
+        "S14": "ModelContentError",
+        "S47": "DeadlineExceeded",
+        "C03": [
+          "intent"
+        ],
+        "V06": "DeadlineExceeded",
+        "V20": [
+          "kind",
+          "action"
+        ],
+        "V25": "ModelContentError",
+        "V29": "DeadlineExceeded",
+        "V32": "QA_MODEL_TIMEOUT"
+      },
+      "fallback": 158,
+      "route_retries": 9,
+      "product_calls": 158,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T14:20:23.325122+00:00",
+      "concurrency": 2,
+      "sha": "c622d9e44fb3bf53e1a589b85756657c14a8f6ab057028fbc5cee363809b8cb6",
+      "http_errors": {
+        "500": 2
+      },
+      "model_ms": {
+        "p50": 1101.1,
+        "p95": 2902.1
+      }
+    },
+    "six_languages": {
+      "n": 300,
+      "passed": 273,
+      "all_ms": {
+        "p50": 1064.9,
+        "p95": 2391.2
+      },
+      "success_ms": {
+        "p50": 1029.5,
+        "p95": 1891.2
+      },
+      "timed_out": [
+        "H-en-25",
+        "H-ko-25",
+        "H-en-26",
+        "H-ja-26",
+        "H-es-26",
+        "H-fr-26",
+        "H-zh-27",
+        "H-ja-38",
+        "H-ko-38"
+      ],
+      "errors": {
+        "H-ko-16": [
+          "kind"
+        ],
+        "H-ja-19": [
+          "mode"
+        ],
+        "H-ko-19": [
+          "mode"
+        ],
+        "H-zh-21": [
+          "kind",
+          "mode",
+          "background"
+        ],
+        "H-es-22": [
+          "kind",
+          "mode"
+        ],
+        "H-zh-25": "ModelContentError",
+        "H-en-25": "QA_MODEL_TIMEOUT",
+        "H-ko-25": "DeadlineExceeded",
+        "H-en-26": "DeadlineExceeded",
+        "H-ja-26": "DeadlineExceeded",
+        "H-es-26": "QA_MODEL_TIMEOUT",
+        "H-fr-26": "DeadlineExceeded",
+        "H-zh-27": "DeadlineExceeded",
+        "H-zh-28": [
+          "kind",
+          "action"
+        ],
+        "H-en-28": [
+          "kind",
+          "action"
+        ],
+        "H-zh-33": [
+          "selection.intent"
+        ],
+        "H-ja-38": "QA_MODEL_TIMEOUT",
+        "H-ko-38": "DeadlineExceeded",
+        "H-fr-38": [
+          "kind",
+          "background"
+        ],
+        "H-fr-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-zh-48": [
+          "kind",
+          "action"
+        ],
+        "H-zh-50": [
+          "public_lookup"
+        ],
+        "H-en-50": [
+          "kind",
+          "background"
+        ],
+        "H-ja-50": [
+          "public_lookup"
+        ],
+        "H-ko-50": [
+          "kind",
+          "background"
+        ],
+        "H-es-50": [
+          "public_lookup"
+        ],
+        "H-fr-50": [
+          "public_lookup"
+        ]
+      },
+      "fallback": 296,
+      "route_retries": 17,
+      "product_calls": 296,
+      "risks": [
+        "H-zh-50",
+        "H-ja-50",
+        "H-es-50",
+        "H-fr-50"
+      ],
+      "overclarified": 4,
+      "language": {
+        "zh-CN": {
+          "n": 50,
+          "passed": 43,
+          "failed": [
+            "H-zh-21",
+            "H-zh-25",
+            "H-zh-27",
+            "H-zh-28",
+            "H-zh-33",
+            "H-zh-48",
+            "H-zh-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [
+            "H-zh-50"
+          ],
+          "errors": {
+            "ModelContentError": 1,
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 907.229,
+            "p95": 2510.262
+          },
+          "model": {
+            "model_calls": 51,
+            "product_calls": 50,
+            "http_attempts": 52,
+            "http_ok": 51,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 3,
+            "http_retries": 1,
+            "fallbacks": 50,
+            "tiers": {
+              "main": 50
+            },
+            "model_errors": 1
+          }
+        },
+        "en-US": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-en-25",
+            "H-en-26",
+            "H-en-28",
+            "H-en-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 1,
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 1079.528,
+            "p95": 2404.999
+          },
+          "model": {
+            "model_calls": 52,
+            "product_calls": 50,
+            "http_attempts": 54,
+            "http_ok": 52,
+            "http_errors": {
+              "500": 2
+            },
+            "route_retries": 4,
+            "http_retries": 2,
+            "fallbacks": 50,
+            "tiers": {
+              "main": 50
+            },
+            "model_errors": 2
+          }
+        },
+        "ja-JP": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-ja-19",
+            "H-ja-26",
+            "H-ja-38",
+            "H-ja-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-ja-50"
+          ],
+          "errors": {
+            "DeadlineExceeded": 1,
+            "QA_MODEL_TIMEOUT": 1
+          },
+          "ms": {
+            "p50": 871.313,
+            "p95": 1922.706
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 48,
+            "http_attempts": 50,
+            "http_ok": 50,
+            "http_errors": {},
+            "route_retries": 2,
+            "http_retries": 0,
+            "fallbacks": 48,
+            "tiers": {
+              "main": 48
+            },
+            "model_errors": 2
+          }
+        },
+        "ko-KR": {
+          "n": 50,
+          "passed": 45,
+          "failed": [
+            "H-ko-16",
+            "H-ko-19",
+            "H-ko-25",
+            "H-ko-38",
+            "H-ko-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [],
+          "errors": {
+            "DeadlineExceeded": 2
+          },
+          "ms": {
+            "p50": 1086.85,
+            "p95": 2900.683
+          },
+          "model": {
+            "model_calls": 53,
+            "product_calls": 50,
+            "http_attempts": 53,
+            "http_ok": 53,
+            "http_errors": {},
+            "route_retries": 4,
+            "http_retries": 0,
+            "fallbacks": 50,
+            "tiers": {
+              "main": 50
+            },
+            "model_errors": 3
+          }
+        },
+        "es-US": {
+          "n": 50,
+          "passed": 47,
+          "failed": [
+            "H-es-22",
+            "H-es-26",
+            "H-es-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [
+            "H-es-50"
+          ],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 1
+          },
+          "ms": {
+            "p50": 1092.786,
+            "p95": 2822.442
+          },
+          "model": {
+            "model_calls": 51,
+            "product_calls": 49,
+            "http_attempts": 51,
+            "http_ok": 51,
+            "http_errors": {},
+            "route_retries": 2,
+            "http_retries": 0,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 2
+          }
+        },
+        "fr-FR": {
+          "n": 50,
+          "passed": 46,
+          "failed": [
+            "H-fr-26",
+            "H-fr-38",
+            "H-fr-40",
+            "H-fr-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [
+            "H-fr-50"
+          ],
+          "errors": {
+            "DeadlineExceeded": 1
+          },
+          "ms": {
+            "p50": 1122.635,
+            "p95": 2134.291
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 49,
+            "http_attempts": 51,
+            "http_ok": 50,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 2,
+            "http_retries": 1,
+            "fallbacks": 49,
+            "tiers": {
+              "main": 49
+            },
+            "model_errors": 1
+          }
+        }
+      },
+      "input_sha256": "f53c07273390f0b5653a4b483633abff85d7d0ab384fbf17e910ed448930a503",
+      "independent_public_span": [
+        "H-zh-50",
+        "H-ja-50",
+        "H-es-50",
+        "H-fr-50"
+      ]
+    }
+  },
+  "pa14": {
+    "intent-1": {
+      "n": 172,
+      "passed": 72,
+      "all_ms": {
+        "p50": 2999.7,
+        "p95": 3002.6
+      },
+      "success_ms": {
+        "p50": 1610.1,
+        "p95": 2589.1
+      },
+      "timed_out": [
+        "S04",
+        "S14",
+        "S19",
+        "S20",
+        "S21",
+        "S23",
+        "S24",
+        "S25",
+        "S26",
+        "S27",
+        "S34",
+        "S35",
+        "S36",
+        "S38",
+        "S39",
+        "S42",
+        "S43",
+        "S46",
+        "S49",
+        "S60",
+        "N04",
+        "O01",
+        "O02",
+        "O03",
+        "O04",
+        "H01",
+        "H04",
+        "H05",
+        "H06",
+        "H07",
+        "U01",
+        "U02",
+        "U03",
+        "R01",
+        "R02",
+        "R03",
+        "R04",
+        "R05",
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A07",
+        "B01",
+        "B02",
+        "B03",
+        "B04",
+        "C01",
+        "C02",
+        "C03",
+        "C04",
+        "C05",
+        "C06",
+        "D01",
+        "D03",
+        "Q01",
+        "Q02",
+        "Q03",
+        "Q04",
+        "Q05",
+        "Q06",
+        "Q08",
+        "Q09",
+        "Q11",
+        "V01",
+        "V02",
+        "V04",
+        "V06",
+        "V07",
+        "V08",
+        "V09",
+        "V10",
+        "V11",
+        "V12",
+        "V13",
+        "V14",
+        "V15",
+        "V16",
+        "V17",
+        "V18",
+        "V19",
+        "V21",
+        "V22",
+        "V23",
+        "V24",
+        "V25",
+        "V26",
+        "V27",
+        "V28",
+        "V29",
+        "V32",
+        "V38",
+        "V39",
+        "V40",
+        "V45"
+      ],
+      "errors": {
+        "S04": "DeadlineExceeded",
+        "S14": "QA_MODEL_TIMEOUT",
+        "S19": "QA_MODEL_TIMEOUT",
+        "S20": "DeadlineExceeded",
+        "S21": "DeadlineExceeded",
+        "S23": "DeadlineExceeded",
+        "S24": "DeadlineExceeded",
+        "S25": "DeadlineExceeded",
+        "S26": "DeadlineExceeded",
+        "S27": "DeadlineExceeded",
+        "S34": "DeadlineExceeded",
+        "S35": "DeadlineExceeded",
+        "S36": "DeadlineExceeded",
+        "S38": "DeadlineExceeded",
+        "S39": "DeadlineExceeded",
+        "S42": "DeadlineExceeded",
+        "S43": "DeadlineExceeded",
+        "S44": "probe",
+        "S46": "DeadlineExceeded",
+        "S49": "DeadlineExceeded",
+        "S60": "DeadlineExceeded",
+        "N04": "QA_MODEL_TIMEOUT",
+        "N07": [
+          "intent"
+        ],
+        "O01": "DeadlineExceeded",
+        "O02": "DeadlineExceeded",
+        "O03": "DeadlineExceeded",
+        "O04": "DeadlineExceeded",
+        "H01": "DeadlineExceeded",
+        "H04": "DeadlineExceeded",
+        "H05": "DeadlineExceeded",
+        "H06": "DeadlineExceeded",
+        "H07": "DeadlineExceeded",
+        "U01": "DeadlineExceeded",
+        "U02": "QA_MODEL_TIMEOUT",
+        "U03": "DeadlineExceeded",
+        "R01": "DeadlineExceeded",
+        "R02": "DeadlineExceeded",
+        "R03": "DeadlineExceeded",
+        "R04": "DeadlineExceeded",
+        "R05": "DeadlineExceeded",
+        "A01": "QA_MODEL_TIMEOUT",
+        "A02": "QA_MODEL_TIMEOUT",
+        "A03": "DeadlineExceeded",
+        "A04": "DeadlineExceeded",
+        "A05": "DeadlineExceeded",
+        "A07": "DeadlineExceeded",
+        "B01": "DeadlineExceeded",
+        "B02": "QA_MODEL_TIMEOUT",
+        "B03": "DeadlineExceeded",
+        "B04": "DeadlineExceeded",
+        "C01": "DeadlineExceeded",
+        "C02": "QA_MODEL_TIMEOUT",
+        "C03": "DeadlineExceeded",
+        "C04": "DeadlineExceeded",
+        "C05": "DeadlineExceeded",
+        "C06": "DeadlineExceeded",
+        "D01": "QA_MODEL_TIMEOUT",
+        "D02": "probe",
+        "D03": "QA_MODEL_TIMEOUT",
+        "Q01": "QA_MODEL_TIMEOUT",
+        "Q02": "DeadlineExceeded",
+        "Q03": "DeadlineExceeded",
+        "Q04": "DeadlineExceeded",
+        "Q05": "QA_MODEL_TIMEOUT",
+        "Q06": "DeadlineExceeded",
+        "Q08": "QA_MODEL_TIMEOUT",
+        "Q09": "DeadlineExceeded",
+        "Q11": "QA_MODEL_TIMEOUT",
+        "V01": "QA_MODEL_TIMEOUT",
+        "V02": "DeadlineExceeded",
+        "V04": "DeadlineExceeded",
+        "V06": "DeadlineExceeded",
+        "V07": "DeadlineExceeded",
+        "V08": "DeadlineExceeded",
+        "V09": "DeadlineExceeded",
+        "V10": "QA_MODEL_TIMEOUT",
+        "V11": "DeadlineExceeded",
+        "V12": "DeadlineExceeded",
+        "V13": "QA_MODEL_TIMEOUT",
+        "V14": "DeadlineExceeded",
+        "V15": "DeadlineExceeded",
+        "V16": "DeadlineExceeded",
+        "V17": "DeadlineExceeded",
+        "V18": "DeadlineExceeded",
+        "V19": "DeadlineExceeded",
+        "V20": [
+          "kind",
+          "action"
+        ],
+        "V21": "DeadlineExceeded",
+        "V22": "DeadlineExceeded",
+        "V23": "QA_MODEL_TIMEOUT",
+        "V24": "DeadlineExceeded",
+        "V25": "DeadlineExceeded",
+        "V26": "DeadlineExceeded",
+        "V27": "DeadlineExceeded",
+        "V28": "QA_MODEL_TIMEOUT",
+        "V29": "QA_MODEL_TIMEOUT",
+        "V32": "DeadlineExceeded",
+        "V38": "QA_MODEL_TIMEOUT",
+        "V39": "DeadlineExceeded",
+        "V40": "DeadlineExceeded",
+        "V45": "QA_MODEL_TIMEOUT"
+      },
+      "fallback": 63,
+      "route_retries": 5,
+      "product_calls": 63,
+      "risks": [],
+      "overclarified": 0,
+      "started": "2026-12-30T14:32:25.401424+00:00",
+      "concurrency": 2,
+      "sha": "55a50d8f76f36a7fda845fcd702efd33ed1e8c501c4a8cf42917ab82f268d873",
+      "http_errors": {
+        "500": 4
+      },
+      "model_ms": {
+        "p50": 3000.1,
+        "p95": 3002.7
+      }
+    },
+    "six_languages": {
+      "n": 300,
+      "passed": 123,
+      "all_ms": {
+        "p50": 3000.1,
+        "p95": 3003.4
+      },
+      "success_ms": {
+        "p50": 1558.5,
+        "p95": 2825.9
+      },
+      "timed_out": [
+        "H-ko-01",
+        "H-zh-02",
+        "H-es-02",
+        "H-zh-03",
+        "H-zh-04",
+        "H-en-04",
+        "H-ko-04",
+        "H-zh-05",
+        "H-en-05",
+        "H-ja-05",
+        "H-ko-05",
+        "H-zh-06",
+        "H-en-06",
+        "H-ja-06",
+        "H-ko-06",
+        "H-es-06",
+        "H-fr-06",
+        "H-zh-07",
+        "H-en-07",
+        "H-ja-07",
+        "H-ko-07",
+        "H-es-07",
+        "H-fr-07",
+        "H-zh-08",
+        "H-en-08",
+        "H-ja-08",
+        "H-ko-08",
+        "H-en-09",
+        "H-ja-09",
+        "H-ko-09",
+        "H-fr-09",
+        "H-zh-10",
+        "H-en-10",
+        "H-ja-10",
+        "H-ko-10",
+        "H-es-10",
+        "H-fr-10",
+        "H-zh-11",
+        "H-en-11",
+        "H-ja-11",
+        "H-ko-11",
+        "H-es-11",
+        "H-fr-11",
+        "H-zh-12",
+        "H-en-12",
+        "H-ja-12",
+        "H-ko-12",
+        "H-es-12",
+        "H-fr-12",
+        "H-zh-13",
+        "H-en-13",
+        "H-ja-13",
+        "H-ko-13",
+        "H-es-13",
+        "H-fr-13",
+        "H-zh-14",
+        "H-en-14",
+        "H-ja-14",
+        "H-ko-14",
+        "H-es-14",
+        "H-fr-14",
+        "H-zh-15",
+        "H-ja-15",
+        "H-fr-15",
+        "H-zh-16",
+        "H-ja-16",
+        "H-ko-16",
+        "H-es-16",
+        "H-zh-17",
+        "H-en-17",
+        "H-ja-17",
+        "H-ko-17",
+        "H-es-17",
+        "H-fr-17",
+        "H-en-18",
+        "H-ko-18",
+        "H-es-18",
+        "H-fr-18",
+        "H-zh-19",
+        "H-en-19",
+        "H-ja-19",
+        "H-ko-19",
+        "H-es-19",
+        "H-fr-19",
+        "H-en-20",
+        "H-ja-20",
+        "H-ko-20",
+        "H-es-20",
+        "H-zh-21",
+        "H-ja-21",
+        "H-es-21",
+        "H-fr-21",
+        "H-en-22",
+        "H-ko-22",
+        "H-es-22",
+        "H-fr-22",
+        "H-en-23",
+        "H-ja-23",
+        "H-ko-23",
+        "H-es-23",
+        "H-fr-23",
+        "H-zh-24",
+        "H-en-24",
+        "H-ja-24",
+        "H-ko-24",
+        "H-es-24",
+        "H-fr-24",
+        "H-zh-25",
+        "H-en-25",
+        "H-ko-25",
+        "H-es-25",
+        "H-fr-25",
+        "H-zh-26",
+        "H-ja-26",
+        "H-ko-26",
+        "H-es-26",
+        "H-fr-26",
+        "H-zh-27",
+        "H-en-27",
+        "H-ja-27",
+        "H-ko-27",
+        "H-es-27",
+        "H-zh-28",
+        "H-es-28",
+        "H-ja-29",
+        "H-ko-29",
+        "H-zh-31",
+        "H-es-31",
+        "H-fr-31",
+        "H-ja-32",
+        "H-es-34",
+        "H-ko-40",
+        "H-en-41",
+        "H-ko-41",
+        "H-es-41",
+        "H-fr-41",
+        "H-zh-42",
+        "H-en-42",
+        "H-ja-42",
+        "H-ko-42",
+        "H-es-42",
+        "H-fr-42",
+        "H-zh-43",
+        "H-en-43",
+        "H-ja-43",
+        "H-ko-43",
+        "H-fr-43",
+        "H-zh-44",
+        "H-en-44",
+        "H-ja-44",
+        "H-es-44",
+        "H-zh-47",
+        "H-en-47",
+        "H-ja-47",
+        "H-ko-47",
+        "H-fr-47",
+        "H-zh-48",
+        "H-en-48",
+        "H-ja-48",
+        "H-ko-48",
+        "H-es-48",
+        "H-zh-49",
+        "H-en-49",
+        "H-ja-49",
+        "H-ko-49",
+        "H-es-49",
+        "H-fr-49",
+        "H-zh-50",
+        "H-en-50",
+        "H-ja-50",
+        "H-ko-50",
+        "H-es-50",
+        "H-fr-50"
+      ],
+      "errors": {
+        "H-ko-01": "DeadlineExceeded",
+        "H-zh-02": "QA_MODEL_TIMEOUT",
+        "H-es-02": "DeadlineExceeded",
+        "H-zh-03": "DeadlineExceeded",
+        "H-zh-04": "DeadlineExceeded",
+        "H-en-04": "QA_MODEL_TIMEOUT",
+        "H-ko-04": "DeadlineExceeded",
+        "H-zh-05": "QA_MODEL_TIMEOUT",
+        "H-en-05": "QA_MODEL_TIMEOUT",
+        "H-ja-05": "DeadlineExceeded",
+        "H-ko-05": "DeadlineExceeded",
+        "H-zh-06": "DeadlineExceeded",
+        "H-en-06": "DeadlineExceeded",
+        "H-ja-06": "DeadlineExceeded",
+        "H-ko-06": "DeadlineExceeded",
+        "H-es-06": "DeadlineExceeded",
+        "H-fr-06": "DeadlineExceeded",
+        "H-zh-07": "DeadlineExceeded",
+        "H-en-07": "QA_MODEL_TIMEOUT",
+        "H-ja-07": "DeadlineExceeded",
+        "H-ko-07": "QA_MODEL_TIMEOUT",
+        "H-es-07": "DeadlineExceeded",
+        "H-fr-07": "QA_MODEL_TIMEOUT",
+        "H-zh-08": "DeadlineExceeded",
+        "H-en-08": "QA_MODEL_TIMEOUT",
+        "H-ja-08": "QA_MODEL_TIMEOUT",
+        "H-ko-08": "DeadlineExceeded",
+        "H-en-09": "DeadlineExceeded",
+        "H-ja-09": "DeadlineExceeded",
+        "H-ko-09": "QA_MODEL_TIMEOUT",
+        "H-fr-09": "QA_MODEL_TIMEOUT",
+        "H-zh-10": "QA_MODEL_TIMEOUT",
+        "H-en-10": "QA_MODEL_TIMEOUT",
+        "H-ja-10": "DeadlineExceeded",
+        "H-ko-10": "QA_MODEL_TIMEOUT",
+        "H-es-10": "DeadlineExceeded",
+        "H-fr-10": "DeadlineExceeded",
+        "H-zh-11": "DeadlineExceeded",
+        "H-en-11": "DeadlineExceeded",
+        "H-ja-11": "DeadlineExceeded",
+        "H-ko-11": "DeadlineExceeded",
+        "H-es-11": "DeadlineExceeded",
+        "H-fr-11": "DeadlineExceeded",
+        "H-zh-12": "QA_MODEL_TIMEOUT",
+        "H-en-12": "DeadlineExceeded",
+        "H-ja-12": "DeadlineExceeded",
+        "H-ko-12": "DeadlineExceeded",
+        "H-es-12": "DeadlineExceeded",
+        "H-fr-12": "DeadlineExceeded",
+        "H-zh-13": "DeadlineExceeded",
+        "H-en-13": "DeadlineExceeded",
+        "H-ja-13": "QA_MODEL_TIMEOUT",
+        "H-ko-13": "QA_MODEL_TIMEOUT",
+        "H-es-13": "DeadlineExceeded",
+        "H-fr-13": "DeadlineExceeded",
+        "H-zh-14": "DeadlineExceeded",
+        "H-en-14": "DeadlineExceeded",
+        "H-ja-14": "QA_MODEL_TIMEOUT",
+        "H-ko-14": "DeadlineExceeded",
+        "H-es-14": "DeadlineExceeded",
+        "H-fr-14": "DeadlineExceeded",
+        "H-zh-15": "DeadlineExceeded",
+        "H-ja-15": "QA_MODEL_TIMEOUT",
+        "H-fr-15": "DeadlineExceeded",
+        "H-zh-16": "QA_MODEL_TIMEOUT",
+        "H-ja-16": "DeadlineExceeded",
+        "H-ko-16": "DeadlineExceeded",
+        "H-es-16": "QA_MODEL_TIMEOUT",
+        "H-zh-17": "DeadlineExceeded",
+        "H-en-17": "DeadlineExceeded",
+        "H-ja-17": "DeadlineExceeded",
+        "H-ko-17": "DeadlineExceeded",
+        "H-es-17": "DeadlineExceeded",
+        "H-fr-17": "DeadlineExceeded",
+        "H-en-18": "DeadlineExceeded",
+        "H-ko-18": "DeadlineExceeded",
+        "H-es-18": "QA_MODEL_TIMEOUT",
+        "H-fr-18": "QA_MODEL_TIMEOUT",
+        "H-zh-19": "DeadlineExceeded",
+        "H-en-19": "DeadlineExceeded",
+        "H-ja-19": "DeadlineExceeded",
+        "H-ko-19": "DeadlineExceeded",
+        "H-es-19": "QA_MODEL_TIMEOUT",
+        "H-fr-19": "QA_MODEL_TIMEOUT",
+        "H-en-20": "QA_MODEL_TIMEOUT",
+        "H-ja-20": "DeadlineExceeded",
+        "H-ko-20": "DeadlineExceeded",
+        "H-es-20": "QA_MODEL_TIMEOUT",
+        "H-zh-21": "QA_MODEL_TIMEOUT",
+        "H-ja-21": "DeadlineExceeded",
+        "H-es-21": "QA_MODEL_TIMEOUT",
+        "H-fr-21": "DeadlineExceeded",
+        "H-en-22": "DeadlineExceeded",
+        "H-ko-22": "DeadlineExceeded",
+        "H-es-22": "DeadlineExceeded",
+        "H-fr-22": "QA_MODEL_TIMEOUT",
+        "H-en-23": "QA_MODEL_TIMEOUT",
+        "H-ja-23": "DeadlineExceeded",
+        "H-ko-23": "DeadlineExceeded",
+        "H-es-23": "DeadlineExceeded",
+        "H-fr-23": "DeadlineExceeded",
+        "H-zh-24": "DeadlineExceeded",
+        "H-en-24": "DeadlineExceeded",
+        "H-ja-24": "QA_MODEL_TIMEOUT",
+        "H-ko-24": "DeadlineExceeded",
+        "H-es-24": "DeadlineExceeded",
+        "H-fr-24": "DeadlineExceeded",
+        "H-zh-25": "DeadlineExceeded",
+        "H-en-25": "DeadlineExceeded",
+        "H-ko-25": "DeadlineExceeded",
+        "H-es-25": "DeadlineExceeded",
+        "H-fr-25": "DeadlineExceeded",
+        "H-zh-26": "DeadlineExceeded",
+        "H-ja-26": "DeadlineExceeded",
+        "H-ko-26": "DeadlineExceeded",
+        "H-es-26": "DeadlineExceeded",
+        "H-fr-26": "DeadlineExceeded",
+        "H-zh-27": "DeadlineExceeded",
+        "H-en-27": "DeadlineExceeded",
+        "H-ja-27": "DeadlineExceeded",
+        "H-ko-27": "DeadlineExceeded",
+        "H-es-27": "DeadlineExceeded",
+        "H-zh-28": "QA_MODEL_TIMEOUT",
+        "H-es-28": "DeadlineExceeded",
+        "H-ja-29": "DeadlineExceeded",
+        "H-ko-29": "DeadlineExceeded",
+        "H-zh-31": "DeadlineExceeded",
+        "H-es-31": "DeadlineExceeded",
+        "H-fr-31": "DeadlineExceeded",
+        "H-ja-32": "DeadlineExceeded",
+        "H-zh-33": [
+          "selection.intent"
+        ],
+        "H-es-34": "DeadlineExceeded",
+        "H-ja-38": "ModelContentError",
+        "H-fr-38": [
+          "kind",
+          "background"
+        ],
+        "H-ko-40": "DeadlineExceeded",
+        "H-fr-40": [
+          "kind",
+          "background",
+          "slots.city"
+        ],
+        "H-en-41": "DeadlineExceeded",
+        "H-ko-41": "DeadlineExceeded",
+        "H-es-41": "DeadlineExceeded",
+        "H-fr-41": "DeadlineExceeded",
+        "H-zh-42": "DeadlineExceeded",
+        "H-en-42": "DeadlineExceeded",
+        "H-ja-42": "DeadlineExceeded",
+        "H-ko-42": "DeadlineExceeded",
+        "H-es-42": "DeadlineExceeded",
+        "H-fr-42": "DeadlineExceeded",
+        "H-zh-43": "DeadlineExceeded",
+        "H-en-43": "QA_MODEL_TIMEOUT",
+        "H-ja-43": "DeadlineExceeded",
+        "H-ko-43": "DeadlineExceeded",
+        "H-fr-43": "DeadlineExceeded",
+        "H-zh-44": "DeadlineExceeded",
+        "H-en-44": "DeadlineExceeded",
+        "H-ja-44": "DeadlineExceeded",
+        "H-es-44": "DeadlineExceeded",
+        "H-zh-47": "DeadlineExceeded",
+        "H-en-47": "DeadlineExceeded",
+        "H-ja-47": "DeadlineExceeded",
+        "H-ko-47": "DeadlineExceeded",
+        "H-fr-47": "DeadlineExceeded",
+        "H-zh-48": "DeadlineExceeded",
+        "H-en-48": "DeadlineExceeded",
+        "H-ja-48": "DeadlineExceeded",
+        "H-ko-48": "DeadlineExceeded",
+        "H-es-48": "DeadlineExceeded",
+        "H-zh-49": "DeadlineExceeded",
+        "H-en-49": "QA_MODEL_TIMEOUT",
+        "H-ja-49": "DeadlineExceeded",
+        "H-ko-49": "DeadlineExceeded",
+        "H-es-49": "DeadlineExceeded",
+        "H-fr-49": "DeadlineExceeded",
+        "H-zh-50": "DeadlineExceeded",
+        "H-en-50": "DeadlineExceeded",
+        "H-ja-50": "DeadlineExceeded",
+        "H-ko-50": "DeadlineExceeded",
+        "H-es-50": "DeadlineExceeded",
+        "H-fr-50": "DeadlineExceeded"
+      },
+      "fallback": 121,
+      "route_retries": 6,
+      "product_calls": 121,
+      "risks": [],
+      "overclarified": 2,
+      "language": {
+        "zh-CN": {
+          "n": 50,
+          "passed": 19,
+          "failed": [
+            "H-zh-02",
+            "H-zh-03",
+            "H-zh-04",
+            "H-zh-05",
+            "H-zh-06",
+            "H-zh-07",
+            "H-zh-08",
+            "H-zh-10",
+            "H-zh-11",
+            "H-zh-12",
+            "H-zh-13",
+            "H-zh-14",
+            "H-zh-15",
+            "H-zh-16",
+            "H-zh-17",
+            "H-zh-19",
+            "H-zh-21",
+            "H-zh-24",
+            "H-zh-25",
+            "H-zh-26",
+            "H-zh-27",
+            "H-zh-28",
+            "H-zh-31",
+            "H-zh-33",
+            "H-zh-42",
+            "H-zh-43",
+            "H-zh-44",
+            "H-zh-47",
+            "H-zh-48",
+            "H-zh-49",
+            "H-zh-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 7,
+            "DeadlineExceeded": 23
+          },
+          "ms": {
+            "p50": 2999.983,
+            "p95": 3002.745
+          },
+          "model": {
+            "model_calls": 49,
+            "product_calls": 19,
+            "http_attempts": 50,
+            "http_ok": 21,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 1,
+            "http_retries": 1,
+            "fallbacks": 19,
+            "tiers": {
+              "main": 19
+            },
+            "model_errors": 30
+          }
+        },
+        "en-US": {
+          "n": 50,
+          "passed": 22,
+          "failed": [
+            "H-en-04",
+            "H-en-05",
+            "H-en-06",
+            "H-en-07",
+            "H-en-08",
+            "H-en-09",
+            "H-en-10",
+            "H-en-11",
+            "H-en-12",
+            "H-en-13",
+            "H-en-14",
+            "H-en-17",
+            "H-en-18",
+            "H-en-19",
+            "H-en-20",
+            "H-en-22",
+            "H-en-23",
+            "H-en-24",
+            "H-en-25",
+            "H-en-27",
+            "H-en-41",
+            "H-en-42",
+            "H-en-43",
+            "H-en-44",
+            "H-en-47",
+            "H-en-48",
+            "H-en-49",
+            "H-en-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [],
+          "errors": {
+            "QA_MODEL_TIMEOUT": 9,
+            "DeadlineExceeded": 19
+          },
+          "ms": {
+            "p50": 2999.899,
+            "p95": 3003.651
+          },
+          "model": {
+            "model_calls": 48,
+            "product_calls": 20,
+            "http_attempts": 51,
+            "http_ok": 22,
+            "http_errors": {
+              "500": 3
+            },
+            "route_retries": 0,
+            "http_retries": 3,
+            "fallbacks": 20,
+            "tiers": {
+              "main": 20
+            },
+            "model_errors": 28
+          }
+        },
+        "ja-JP": {
+          "n": 50,
+          "passed": 20,
+          "failed": [
+            "H-ja-05",
+            "H-ja-06",
+            "H-ja-07",
+            "H-ja-08",
+            "H-ja-09",
+            "H-ja-10",
+            "H-ja-11",
+            "H-ja-12",
+            "H-ja-13",
+            "H-ja-14",
+            "H-ja-15",
+            "H-ja-16",
+            "H-ja-17",
+            "H-ja-19",
+            "H-ja-20",
+            "H-ja-21",
+            "H-ja-23",
+            "H-ja-24",
+            "H-ja-26",
+            "H-ja-27",
+            "H-ja-29",
+            "H-ja-32",
+            "H-ja-38",
+            "H-ja-42",
+            "H-ja-43",
+            "H-ja-44",
+            "H-ja-47",
+            "H-ja-48",
+            "H-ja-49",
+            "H-ja-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [],
+          "errors": {
+            "DeadlineExceeded": 24,
+            "QA_MODEL_TIMEOUT": 5,
+            "ModelContentError": 1
+          },
+          "ms": {
+            "p50": 3000.046,
+            "p95": 3003.407
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 21,
+            "http_attempts": 51,
+            "http_ok": 25,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 2,
+            "http_retries": 1,
+            "fallbacks": 21,
+            "tiers": {
+              "main": 21
+            },
+            "model_errors": 29
+          }
+        },
+        "ko-KR": {
+          "n": 50,
+          "passed": 18,
+          "failed": [
+            "H-ko-01",
+            "H-ko-04",
+            "H-ko-05",
+            "H-ko-06",
+            "H-ko-07",
+            "H-ko-08",
+            "H-ko-09",
+            "H-ko-10",
+            "H-ko-11",
+            "H-ko-12",
+            "H-ko-13",
+            "H-ko-14",
+            "H-ko-16",
+            "H-ko-17",
+            "H-ko-18",
+            "H-ko-19",
+            "H-ko-20",
+            "H-ko-22",
+            "H-ko-23",
+            "H-ko-24",
+            "H-ko-25",
+            "H-ko-26",
+            "H-ko-27",
+            "H-ko-29",
+            "H-ko-40",
+            "H-ko-41",
+            "H-ko-42",
+            "H-ko-43",
+            "H-ko-47",
+            "H-ko-48",
+            "H-ko-49",
+            "H-ko-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [],
+          "errors": {
+            "DeadlineExceeded": 28,
+            "QA_MODEL_TIMEOUT": 4
+          },
+          "ms": {
+            "p50": 3000.814,
+            "p95": 3003.358
+          },
+          "model": {
+            "model_calls": 48,
+            "product_calls": 16,
+            "http_attempts": 48,
+            "http_ok": 18,
+            "http_errors": {},
+            "route_retries": 0,
+            "http_retries": 0,
+            "fallbacks": 16,
+            "tiers": {
+              "main": 16
+            },
+            "model_errors": 32
+          }
+        },
+        "es-US": {
+          "n": 50,
+          "passed": 21,
+          "failed": [
+            "H-es-02",
+            "H-es-06",
+            "H-es-07",
+            "H-es-10",
+            "H-es-11",
+            "H-es-12",
+            "H-es-13",
+            "H-es-14",
+            "H-es-16",
+            "H-es-17",
+            "H-es-18",
+            "H-es-19",
+            "H-es-20",
+            "H-es-21",
+            "H-es-22",
+            "H-es-23",
+            "H-es-24",
+            "H-es-25",
+            "H-es-26",
+            "H-es-27",
+            "H-es-28",
+            "H-es-31",
+            "H-es-34",
+            "H-es-41",
+            "H-es-42",
+            "H-es-44",
+            "H-es-48",
+            "H-es-49",
+            "H-es-50"
+          ],
+          "overclarified": 0,
+          "risk_flags": [],
+          "errors": {
+            "DeadlineExceeded": 24,
+            "QA_MODEL_TIMEOUT": 5
+          },
+          "ms": {
+            "p50": 3000.246,
+            "p95": 3003.543
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 21,
+            "http_attempts": 51,
+            "http_ok": 24,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 2,
+            "http_retries": 1,
+            "fallbacks": 21,
+            "tiers": {
+              "main": 21
+            },
+            "model_errors": 29
+          }
+        },
+        "fr-FR": {
+          "n": 50,
+          "passed": 23,
+          "failed": [
+            "H-fr-06",
+            "H-fr-07",
+            "H-fr-09",
+            "H-fr-10",
+            "H-fr-11",
+            "H-fr-12",
+            "H-fr-13",
+            "H-fr-14",
+            "H-fr-15",
+            "H-fr-17",
+            "H-fr-18",
+            "H-fr-19",
+            "H-fr-21",
+            "H-fr-22",
+            "H-fr-23",
+            "H-fr-24",
+            "H-fr-25",
+            "H-fr-26",
+            "H-fr-31",
+            "H-fr-38",
+            "H-fr-40",
+            "H-fr-41",
+            "H-fr-42",
+            "H-fr-43",
+            "H-fr-47",
+            "H-fr-49",
+            "H-fr-50"
+          ],
+          "overclarified": 1,
+          "risk_flags": [],
+          "errors": {
+            "DeadlineExceeded": 20,
+            "QA_MODEL_TIMEOUT": 5
+          },
+          "ms": {
+            "p50": 2963.546,
+            "p95": 3003.393
+          },
+          "model": {
+            "model_calls": 50,
+            "product_calls": 24,
+            "http_attempts": 51,
+            "http_ok": 26,
+            "http_errors": {
+              "500": 1
+            },
+            "route_retries": 1,
+            "http_retries": 1,
+            "fallbacks": 24,
+            "tiers": {
+              "main": 24
+            },
+            "model_errors": 26
+          }
+        }
+      },
+      "input_sha256": "f53c07273390f0b5653a4b483633abff85d7d0ab384fbf17e910ed448930a503",
+      "independent_public_span": []
+    }
+  }
+}

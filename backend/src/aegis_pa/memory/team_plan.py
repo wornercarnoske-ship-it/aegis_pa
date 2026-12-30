@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import re
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from aegis_pa.db.memory import now
 from aegis_pa.runtime.public_search import public_text
-from aegis_pa.memory.assistant import WRITE, ZONE, interval
+from aegis_pa.memory.assistant import WRITE, interval
 from aegis_pa.memory.contracts import PersonalRequest
 
 SCENARIOS = (
@@ -61,7 +62,11 @@ def eligible(query: str) -> str | None:
         re.IGNORECASE,
     ):
         return None
-    return scenario(query)
+    kind = scenario(query)
+    # A general travel or comparison request is not a list of public research topics.
+    if kind == "research" and "深度调研" in query and public_text(query) and not subjects(query):
+        return None
+    return kind
 
 
 ROLES = {
@@ -134,8 +139,8 @@ def make_plan(p: PersonalRequest):
             {"role": "research", "topic": n, "question": n, "kind": kind} for n in subjects(p.query)
         ]
     topic = subject(p.query) or p.project
-    start, end = (p.start, p.end) if p.start or p.end else interval(p.query)
-    local = now().astimezone(ZONE)
+    start, end = (p.start, p.end) if p.start or p.end else interval(p.query, p.reference_time, p.timezone)
+    local = (p.reference_time or now()).astimezone(ZoneInfo(p.timezone))
     if m := re.search(
         r"(?:最近|过去|近)\s*([一二两三四五六七八九十]|\d{1,2})\s*(天|周|个月)", p.query
     ):
@@ -147,7 +152,7 @@ def make_plan(p: PersonalRequest):
         start = local - timedelta(days=val * {"天": 1, "周": 7, "个月": 30}[m[2]])
         end = local
     # A meeting date designates the upcoming calendar event, not the history to search.
-    day = (start or local).astimezone(ZONE).date()
+    day = (start or local).astimezone(local.tzinfo).date()
     if kind in ("meeting", "brief"):
         start, end = None, None
     if not start and kind in ("retro", "audit"):
@@ -160,6 +165,7 @@ def make_plan(p: PersonalRequest):
             "topic": topic,
             "project": p.project,
             "day": day.isoformat(),
+            "timezone": p.timezone,
             "start": start.isoformat() if start else None,
             "end": end.isoformat() if end else None,
         }

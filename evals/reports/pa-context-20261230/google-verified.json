@@ -1,0 +1,14 @@
+{
+  "sent_count": true,
+  "negative_control": true,
+  "retained": true,
+  "cancelled": true,
+  "calendar_status": "REJECTED",
+  "ui_inputs": 9,
+  "calendar_events_created": 0,
+  "gmail_sent_matches": 1,
+  "local_send_count": 1,
+  "local_success": true,
+  "gmail_has_more": false,
+  "receipt_matched": true
+}

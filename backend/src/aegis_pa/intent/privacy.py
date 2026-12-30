@@ -49,3 +49,26 @@ def is_public_question(text: str) -> bool:
         # Voice queries can include pasted credentials in those URLs.
         and not ("://" in normalized and ("@" in normalized or scrub_pii_for_memory(normalized)[1]))
     )
+
+
+# A request for wording is not an account-read grant. This deny-only
+# check can narrow a model proposal, never select an account or a tool.
+def needs_private_source(text: str) -> bool:
+    value = unicodedata.normalize("NFKC", text).casefold()
+    transforms = (
+        "翻译",
+        "翻成",
+        "怎么说",
+        "如何表达",
+        "translate",
+        "translation",
+        "how do you say",
+        "翻訳",
+        "訳して",
+        "번역",
+        "traduc",
+        "traduire",
+        "traduis",
+        "traduction",
+    )
+    return any(token in value for token in transforms) and not is_public_question(value)

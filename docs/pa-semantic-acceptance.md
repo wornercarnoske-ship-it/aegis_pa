@@ -1,6 +1,6 @@
 # PA 修复验收清单
 
-这份清单配套[修复方案](pa-semantic-remediation.md)。下列 56 组场景是拟新增的回归要求。每组可以展开为多个输入，尚未转成自动化测试，不能计入通过数。先用同一组数据复现旧行为，再验收改造后的结果。
+这份清单配套[修复方案](pa-semantic-remediation.md)。下列 56 组场景均有带编号的自动化断言。部分使用隔离账号、模拟工具和故障注入，测试范围及在线失败项见[实测报告](../evals/reports/pa-context-20261230/review.md)。场景覆盖、执行通过及真机验证分别记录。
 
 ## 1. 运行条件与证据
 
@@ -121,7 +121,7 @@
 
 ## 4. 实施后的复跑步骤
 
-从 PA 仓库根目录执行。以下是项目现有命令，新增的 56 组场景需要先接入对应测试。独立 PostgreSQL、Redis、Kafka、Milvus 和测试模型的配置方式见[工作台验收记录](../evals/reports/workbench-20261230/review.md)。运行前检查依赖，未运行和跳过的集成测试单列。每个命令保留退出码和独立报告，不在原报告上覆盖。
+从 PA 仓库根目录执行。专项回归的单测入口如下。隔离 PostgreSQL、Redis、Kafka、Milvus 和测试模型的配置方式见[工作台验收记录](../evals/reports/workbench-20261230/review.md)。运行前检查依赖，未运行和跳过的集成测试单列。每个命令保留退出码和独立报告，不在原报告上覆盖。
 
 ### 本地与隔离服务
 
@@ -130,7 +130,11 @@ export PYTHONPATH="$PWD/backend/src:$PWD"
 py=backend/.venv/bin/python
 run=$(mktemp -d)
 
-"$py" -m pytest -q backend/tests --ignore-glob='*test_live*' evals/test_combined.py
+"$py" -m pytest -q backend/tests/test_semantic_{actions,handoff,memory,parameters}.py \
+  backend/tests/test_{memory_migration,resident_actions,public_excerpts}.py
+"$py" -m pytest -q backend/tests --ignore-glob='*test_live*' evals/test_combined.py evals/product
+"$py" backend/scripts/preview_semantic_memory.py > "$run/preview.json"
+"$py" -m evals.memory_retrieval --output "$run/retrieval.json"
 "$py" evals/run_suite.py --profile offline-all --report-dir "$run/offline" --ledger "$run/ledger.db"
 "$py" -m evals.intent --report "$run/intent-local.json"
 (cd frontend && npm run build)
@@ -148,6 +152,7 @@ for batch in 1 2 3
 do
   "$py" -m evals.intent --live --concurrency 2 --report "$run/intent-$batch.json"
 done
+"$py" -m evals.intent.holdout --report "$run/multilingual.json"
 "$py" -m evals.combined --configured --out "$run/batch"
 "$py" -m evals.combined_report "$run/batch" --out "$run/report"
 AEGIS_TEST_LIVE_VOICE=1 "$py" -m pytest -q backend/tests/test_live_voice_intent.py

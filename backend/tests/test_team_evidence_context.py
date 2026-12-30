@@ -292,3 +292,12 @@ async def test_decision_team_distinguishes_valid_repair_from_excerpt_fallback(tm
         else:
             assert result["status"] == "partial" and result["data"]["fallback"] == "Invalid answer"
             assert "会议原文" in result["answer"]
+
+
+async def test_decision_timeout_keeps_one_bounded_synthesis_attempt():
+    answer = "虽然可以缩短排队时间，但夜班缺人。"
+    result, metrics, calls = await _compose_decision([TimeoutError(), _summary(answer, [1, 2])])
+    assert result == (answer, [1, 2], True) and len(calls) == 2
+    assert metrics["reason"] == "TimeoutError"
+    (_, _, ok), metrics, calls = await _compose_decision([TimeoutError(), TimeoutError()])
+    assert not ok and len(calls) == 2 and metrics["calls"] == 4

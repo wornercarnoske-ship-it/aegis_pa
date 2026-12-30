@@ -235,6 +235,11 @@ async def test_speaker_taint_echo_and_ownership(h):
     assert (
         result["blocked_non_owner"] and result["blocked_tainted"] and result["blocked_recall_echo"]
     )
+    assert "无烟房" not in await h.artifact_store.get_text(USER)
+    candidate, = await h.journal.profiles.list(history=True, key="travel.room_pref")
+    assert candidate["status"] == "candidate" and candidate["evidence_id"]
+    await h.journal.profiles.confirm(candidate["id"])
+    await h.dreaming.run_consolidation()
     for _ in range(2):
         profile = await h.artifact_store.get_text(USER)
         assert "无烟房" in profile
@@ -671,6 +676,11 @@ async def test_explicit_value_scrubbed_and_scoped_source(h):
 async def test_late_taint_and_candidate_cannot_restore_profile(h):
     sid = (await h.tree_store.create_session())["id"]
     origin = await user(h, sid, "我常驻北京")
+    await h.dreaming.run_consolidation()
+    candidate, = await h.journal.profiles.list(history=True, key="user.city")
+    assert candidate["status"] == "candidate"
+    assert "北京" not in await h.artifact_store.get_text(USER)
+    await h.journal.profiles.confirm(candidate["id"])
     await h.dreaming.run_consolidation()
     assert "北京" in await h.artifact_store.get_text(USER)
     await h.tree_store.append_node(

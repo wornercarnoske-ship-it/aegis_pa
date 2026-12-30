@@ -16,6 +16,7 @@ from aegis_pa.config import Settings
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import LocalCalendarEventRecord
 from aegis_pa.harness.safety import sanitize_html_to_text
+from aegis_pa.runtime.relative_dates import event_span, local_wall
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
 from aegis_pa.security.google_oauth import SCOPE_CAL_READ, GoogleOAuthManager
 from aegis_pa.tenancy import get_tenant_context
@@ -37,6 +38,13 @@ def _parse_iso_dt(value: str) -> datetime:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=TZ_CN)
     return dt.astimezone(TZ_CN)
+
+
+def _local_events(events, zone):
+    return [
+        {**event, **{key: _parse_iso_dt(event[key]).astimezone(zone).isoformat() for key in ("start", "end")}}
+        for event in events
+    ]
 
 
 def _window_label(start: str, end: str) -> str:
@@ -243,13 +251,20 @@ def register_calendar_tools(
         raise PermissionError("尚未绑定 Google Calendar，且未启用本地日历。")
 
     async def calendar_list(args: dict[str, Any]) -> ToolOutcome:
-        now = datetime.now(TZ_CN)
+        zone = ZoneInfo(args.get("timezone") or TZ_CN.key)
+        now = datetime.now(zone)
         start_date = str(args.get("start_date") or now.date().isoformat()).strip()
         end_date = str(args.get("end_date") or (now.date() + timedelta(days=7)).isoformat()).strip()
-        start_iso = f"{start_date}T00:00:00+08:00" if len(start_date) == 10 else start_date
-        end_iso = (_parse_iso_dt(end_date) + timedelta(days=1)).isoformat() if len(end_date) == 10 else end_date
+        start_iso = local_wall(datetime.fromisoformat(start_date), zone).isoformat()
+        # Only date-only end labels are inclusive. Step to the next local
+        # midnight, preserving 23- and 25-hour days across DST transitions.
+        ending = datetime.fromisoformat(end_date)
+        if len(end_date) == 10:
+            ending += timedelta(days=1)
+        end_iso = local_wall(ending, zone).isoformat()
         scope = args.get("calendar_scope", "visible")
         source, events, has_ext, count = await _fetch_events_in_window(start_iso, end_iso, scope)
+        events = _local_events(events, zone)
         details = {"card_type": "calendar_list", "source": source, "events": events,
                    "calendar_count": count, "calendar_scope": scope}
         provenance = "untrusted_calendar" if has_ext else "private_calendar"
@@ -274,15 +289,16 @@ def register_calendar_tools(
             provenance=provenance,
         )
 
-    async def _detect_conflicts_impl(start_iso: str, end_iso: str, scope: str = "visible") -> dict[str, Any]:
-        st_dt = _parse_iso_dt(start_iso)
-        en_dt = _parse_iso_dt(end_iso)
-        if en_dt <= st_dt:
-            raise ValueError("结束时间必须晚于开始时间")
+    async def _detect_conflicts_impl(
+        start_iso: str, end_iso: str, scope: str = "visible", zone: str = TZ_CN.key,
+    ) -> dict[str, Any]:
+        st_dt, en_dt = event_span({"start_time": start_iso, "end_time": end_iso, "timezone": zone})
         day_start = st_dt.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-        day_end = (en_dt.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).isoformat()
+        end_midnight = en_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = (end_midnight + timedelta(days=int(en_dt != end_midnight))).isoformat()
         source, day_events, has_ext, count = await _fetch_events_in_window(day_start, day_end, scope)
 
+        day_events = _local_events(day_events, st_dt.tzinfo)
         conflicts = []
         for ev in day_events:
             es = _parse_iso_dt(ev["start"])
@@ -308,7 +324,9 @@ def register_calendar_tools(
         if not start_iso or not end_iso:
             return ToolOutcome(content="请提供 ISO 格式的 start_time 和 end_time（如 2026-12-16T09:30:00+08:00）。", ok=False)
 
-        info = await _detect_conflicts_impl(start_iso, end_iso, args.get("calendar_scope", "visible"))
+        info = await _detect_conflicts_impl(
+            start_iso, end_iso, args.get("calendar_scope", "visible"), args.get("timezone") or TZ_CN.key
+        )
         if info["has_conflict"]:
             lines = [
                 f"【冲突预警】目标时段 {_window_label(info['requested_start'], info['requested_end'])} 与以下 {len(info['conflicts'])} 条日程冲突："
@@ -335,12 +353,13 @@ def register_calendar_tools(
         end_iso = str(args.get("end_time") or "").strip()
         attendees = args.get("attendees") or []
         conflict_info: dict[str, Any] = {}
+        zone = args.get("timezone") or TZ_CN.key
         if start_iso and end_iso:
             try:
-                conflict_info = await _detect_conflicts_impl(start_iso, end_iso)
+                conflict_info = await _detect_conflicts_impl(start_iso, end_iso, zone=zone)
             except PermissionError:
                 try:
-                    conflict_info = await _detect_conflicts_impl(start_iso, end_iso, "primary")
+                    conflict_info = await _detect_conflicts_impl(start_iso, end_iso, "primary", zone)
                 except (ValueError, PermissionError, ConnectionError, httpx.HTTPError, KeyError):
                     conflict_info = {"error": "未能完整核对日历，无法判断冲突"}
             except (ValueError, ConnectionError, httpx.HTTPError, KeyError):
@@ -375,10 +394,10 @@ def register_calendar_tools(
         if not summary or not start_iso or not end_iso:
             return ToolOutcome(content="创建日程需要提供 summary、start_time 和 end_time。", ok=False)
 
-        st_dt = _parse_iso_dt(start_iso)
-        en_dt = _parse_iso_dt(end_iso)
-        if en_dt <= st_dt:
-            return ToolOutcome(content="结束时间必须晚于开始时间。", ok=False)
+        try:
+            st_dt, en_dt = event_span(args)
+        except ValueError as exc:
+            return ToolOutcome(content=str(exc), ok=False)
 
         backend = await _gcal_backend(need_write=True)
         if backend == "gcal":
@@ -387,8 +406,8 @@ def register_calendar_tools(
                 "summary": summary,
                 "location": location,
                 "description": description,
-                "start": {"dateTime": st_dt.isoformat(), "timeZone": "Asia/Shanghai"},
-                "end": {"dateTime": en_dt.isoformat(), "timeZone": "Asia/Shanghai"},
+                "start": {"dateTime": st_dt.isoformat(), "timeZone": st_dt.tzinfo.key},
+                "end": {"dateTime": en_dt.isoformat(), "timeZone": st_dt.tzinfo.key},
             }
             if attendees:
                 body["attendees"] = [{"email": em} for em in attendees]
@@ -557,10 +576,11 @@ def register_calendar_tools(
     registry.register(
         ToolSpec(
             name="calendar_list",
-            description="查询指定日期范围内的日历日程（支持 Google Calendar 与本地内置日历，自动展开重复事件并按北京时间输出）。",
+            description="查询指定日期范围内的日历日程（支持 Google Calendar 与本地内置日历，自动展开重复事件，默认按北京时间输出）。",
             parameters={
                 "type": "object",
                 "properties": {
+                    "timezone": {"type": "string", "description": "IANA 时区，如 America/New_York"},
                     "calendar_scope": _SCOPE,
                     "start_date": {"type": "string", "description": "起始日期 YYYY-MM-DD（默认今天）"},
                     "end_date": {"type": "string", "description": "结束日期 YYYY-MM-DD（默认未来 7 天）"},
@@ -581,6 +601,7 @@ def register_calendar_tools(
             parameters={
                 "type": "object",
                 "properties": {
+                    "timezone": {"type": "string", "description": "IANA 时区，如 America/New_York"},
                     "calendar_scope": _SCOPE,
                     "start_time": {"type": "string", "description": "开始时间 ISO8601，如 2026-12-16T09:30:00+08:00"},
                     "end_time": {"type": "string", "description": "结束时间 ISO8601，如 2026-12-16T11:50:00+08:00"},
@@ -602,6 +623,7 @@ def register_calendar_tools(
             parameters={
                 "type": "object",
                 "properties": {
+                    "timezone": {"type": "string", "description": "当地 IANA 时区，未提供时按请求时区解释"},
                     "summary": {"type": "string", "description": "日程标题"},
                     "start_time": {"type": "string", "description": "开始时间 ISO8601，如 2026-12-16T09:30:00+08:00"},
                     "end_time": {"type": "string", "description": "结束时间 ISO8601，如 2026-12-16T11:50:00+08:00"},

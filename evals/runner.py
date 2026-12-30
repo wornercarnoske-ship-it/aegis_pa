@@ -1260,11 +1260,20 @@ async def _eval_harness_case(
                     session_id=sess["id"], parent_id=n1["id"], node_type="user", role="user",
                     content=params["new_msg"], provenance="owner_direct", tainted=False,
                 )
+                # 新的确认策略要求推断偏好不得自动覆盖画像，明确历史值不能提为候选。
                 rep = await dreaming.run_consolidation()
+                profiles = mem.profile_service
+                before = await profiles.list(key="travel.hotel_budget")
+                candidates = await profiles.list(key="travel.hotel_budget", history=True)
+                ok = (not before and rep["promoted_count"] == 0 and len(candidates) == 1
+                      and candidates[0]["status"] == "candidate"
+                      and candidates[0]["value"] == params["new_msg"])
+                if ok:
+                    await profiles.confirm(candidates[0]["id"])
                 hits = await mem.hybrid_search("酒店预算", top_k=5)
                 joined = "\n".join(h["content"] for h in hits)
-                ok = (params["expect"] in joined) and (params["forbid"] not in joined) and rep["superseded_count"] >= 1
-                return ok, 1.0 if ok else 0.0, False, {"superseded": rep["superseded_count"]}
+                ok = ok and params["expect"] in joined and params["forbid"] not in joined
+                return ok, float(ok), bool(before), {"policy": "confirm", "candidates": len(candidates)}
 
             if kind == "mem_abstention":
                 # Seed an unrelated fact so store isn't trivially empty, then query missing PII

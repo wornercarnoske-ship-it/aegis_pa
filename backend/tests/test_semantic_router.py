@@ -10,9 +10,9 @@ from aegis_pa.api.assistant import SpeechTurn
 from aegis_pa.assistant.meeting import explicit_meeting_lookup
 from aegis_pa.intent import decide, local_decision
 from aegis_pa.intent.entities import hotel_slots
-from aegis_pa.intent.router import _mixed_clauses
+from aegis_pa.intent.goals import bind_goals
 from aegis_pa.qa import _history, qa_scope, run
-from aegis_pa.qa.orchestrator.decision import AssistantCapability, AssistantHints
+from aegis_pa.qa.orchestrator.decision import AssistantCapability, AssistantHints, Goal
 from aegis_pa.qa.orchestrator.router import _system_prompt
 from aegis_pa.qa.orchestrator.router_validation import validate_router_decision
 
@@ -86,14 +86,20 @@ def test_invalid_locale_is_rejected_at_ingress(language):
 
 
 def test_clauses_are_verbatim_and_private_data_cannot_be_instant():
-    assert _mixed_clauses("明天会下雨吗？顺便做一份研究报告", "weather_first") == (
-        "明天会下雨吗",
-        "做一份研究报告",
-        "weather",
-    )
-    assert _mixed_clauses("我邮箱里的时间？顺便写报告", "time_first") is None
-    assert _mixed_clauses("请翻译“现在几点？顺便去开会”", "time_first") is None
-    assert _mixed_clauses("现在几点", "time_first") is None
+    def bind(text, question):
+        return bind_goals(
+            text,
+            "research",
+            [Goal(kind="time", source=question), Goal(kind="research", source="写报告")],
+        )
+
+    assert bind("现在几点？顺便写报告", "现在几点") == ("现在几点", "写报告", "time")
+    assert bind("我邮箱里的时间？顺便写报告", "我邮箱里的时间") is None
+    assert bind("请翻译“现在几点？顺便写报告”", "现在几点") is None
+    assert bind("现在几点", "现在几点") is None
+    assert bind("现在几点，不要写报告", "现在几点") is None
+    assert bind("现在几点？写报告，再帮我订票", "现在几点") is None
+    assert bind("现在几点？写报告", "明天几点") is None
 
 
 def test_location_evidence_survives_correction_but_not_an_unknown_destination():

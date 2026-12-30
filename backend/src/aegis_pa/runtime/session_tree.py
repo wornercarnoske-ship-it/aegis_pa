@@ -278,7 +278,10 @@ class SessionTreeStore:
                 parent_id=session.active_head_id or head, node_type="user", role="user",
                 content="[用户实时插话 / Steering] " + "\n".join(v["content"] for v in entries),
                 turn_index=step, provenance="owner_direct",
-                meta_json=json.dumps({"steering": True, "ids": [v["id"] for v in entries]}),
+                meta_json=json.dumps({
+                    "steering": True, "run_id": run_id, "ids": [v["id"] for v in entries],
+                    "lengths": [len(v["content"]) for v in entries],
+                }),
             )
             await self.persist_node(db, node)
             await db.flush()
