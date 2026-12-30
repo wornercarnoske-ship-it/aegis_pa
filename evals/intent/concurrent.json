@@ -1,0 +1,1025 @@
+{
+  "live": true,
+  "use_main": true,
+  "started": "2026-12-30T06:03:47.820863+00:00",
+  "model": {
+    "product_calls": 65,
+    "http_ok": 65,
+    "model_errors": 0,
+    "http_errors": {},
+    "tiers": {
+      "fast": 65
+    }
+  },
+  "scores": {
+    "speech": "60/60",
+    "price-routing-cases": "26/31",
+    "history-answer-cases": "21/21",
+    "qa-coverage": "12/12"
+  },
+  "failed": [
+    "N05",
+    "O01",
+    "O03",
+    "H02",
+    "X01"
+  ],
+  "rows": [
+    {
+      "suite": "speech",
+      "id": "S01",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S02",
+      "ok": true,
+      "kind": "hotel",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S03",
+      "ok": true,
+      "kind": "hotel",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S04",
+      "ok": true,
+      "kind": "hotel",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S05",
+      "ok": true,
+      "kind": "hotel",
+      "action": "clarify",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S06",
+      "ok": true,
+      "kind": "hotel",
+      "action": "clarify",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S07",
+      "ok": true,
+      "kind": "hotel",
+      "action": "clarify",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S08",
+      "ok": true,
+      "kind": "hotel",
+      "action": "clarify",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S09",
+      "ok": true,
+      "kind": "hotel",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S10",
+      "ok": true,
+      "kind": "hotel",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S11",
+      "ok": true,
+      "kind": "hotel",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S12",
+      "ok": true,
+      "kind": "agent",
+      "action": "new",
+      "background": true
+    },
+    {
+      "suite": "speech",
+      "id": "S13",
+      "ok": true,
+      "kind": "mixed",
+      "action": "new",
+      "background": true
+    },
+    {
+      "suite": "speech",
+      "id": "S14",
+      "ok": true,
+      "kind": "mixed",
+      "action": "new",
+      "background": true
+    },
+    {
+      "suite": "speech",
+      "id": "S15",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S16",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S17",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S18",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S19",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S20",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S21",
+      "ok": true,
+      "kind": "agent",
+      "action": "new",
+      "background": true
+    },
+    {
+      "suite": "speech",
+      "id": "S22",
+      "ok": true,
+      "kind": "agent",
+      "action": "clarify",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S23",
+      "ok": true,
+      "kind": "agent",
+      "action": "new",
+      "background": true
+    },
+    {
+      "suite": "speech",
+      "id": "S24",
+      "ok": true,
+      "kind": "agent",
+      "action": "new",
+      "background": true
+    },
+    {
+      "suite": "speech",
+      "id": "S25",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S26",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S27",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S28",
+      "ok": true,
+      "kind": "agent",
+      "action": "cancel",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S29",
+      "ok": true,
+      "kind": "agent",
+      "action": "status",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S30",
+      "ok": true,
+      "kind": "agent",
+      "action": "status",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S31",
+      "ok": true,
+      "kind": "agent",
+      "action": "cancel",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S32",
+      "ok": true,
+      "kind": "agent",
+      "action": "clarify",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S33",
+      "ok": true,
+      "kind": "agent",
+      "action": "update",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S34",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S35",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S36",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S37",
+      "ok": true,
+      "kind": "agent",
+      "action": "reply",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S38",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S39",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S40",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S41",
+      "ok": true,
+      "kind": "hotel",
+      "action": "clarify",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S42",
+      "ok": true,
+      "kind": "hotel",
+      "action": "clarify",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S43",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S44",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S45",
+      "ok": true,
+      "kind": "agent",
+      "action": "clarify",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S46",
+      "ok": true,
+      "kind": "agent",
+      "action": "new",
+      "background": true
+    },
+    {
+      "suite": "speech",
+      "id": "S47",
+      "ok": true,
+      "kind": "hotel",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S48",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S49",
+      "ok": true,
+      "kind": "hotel",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S50",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S51",
+      "ok": true,
+      "kind": "hotel",
+      "action": "clarify",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S52",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S53",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S54",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S55",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S56",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S57",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S58",
+      "ok": true,
+      "kind": "qa",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S59",
+      "ok": true,
+      "kind": "personal",
+      "action": "new",
+      "background": false
+    },
+    {
+      "suite": "speech",
+      "id": "S60",
+      "ok": true,
+      "kind": "mixed",
+      "action": "new",
+      "background": true
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "N01",
+      "ok": true,
+      "intent": "clarification",
+      "http_ok": 2,
+      "ms": 28440
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "N02",
+      "ok": true,
+      "intent": "clarification",
+      "http_ok": 2,
+      "ms": 17557
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "N03",
+      "ok": true,
+      "intent": "clarification",
+      "http_ok": 2,
+      "ms": 15564
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "N04",
+      "ok": true,
+      "intent": "clarification",
+      "http_ok": 2,
+      "ms": 11305
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "N05",
+      "ok": false,
+      "error": "ModelServiceError",
+      "http_ok": 0,
+      "ms": 30001
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "N06",
+      "ok": true,
+      "intent": "clarification",
+      "http_ok": 1,
+      "ms": 5833
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "N07",
+      "ok": true,
+      "intent": "clarification",
+      "http_ok": 1,
+      "ms": 2515
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "N08",
+      "ok": true,
+      "intent": "clarification",
+      "http_ok": 2,
+      "ms": 5211
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "O01",
+      "ok": false,
+      "error": "ModelServiceError",
+      "http_ok": 0,
+      "ms": 30003
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "O02",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 25448
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "O03",
+      "ok": false,
+      "error": "ModelServiceError",
+      "http_ok": 0,
+      "ms": 30004
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "O04",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 26353
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "O05",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 2162
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "H01",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 3307
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "H02",
+      "ok": false,
+      "error": "ModelServiceError",
+      "http_ok": 0,
+      "ms": 30001
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "H03",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 8981
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "H04",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 2783
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "H05",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 24975
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "H06",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 5792
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "H07",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 26810
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "X01",
+      "ok": false,
+      "error": "ModelServiceError",
+      "http_ok": 0,
+      "ms": 30002
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "X02",
+      "ok": true,
+      "intent": "websearch",
+      "entity_ok": true,
+      "http_ok": 1,
+      "ms": 19034
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "X03",
+      "ok": true,
+      "intent": "websearch",
+      "entity_ok": true,
+      "http_ok": 1,
+      "ms": 3569
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "U01",
+      "ok": true,
+      "intent": "clarification",
+      "http_ok": 1,
+      "ms": 18767
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "U02",
+      "ok": true,
+      "intent": "clarification",
+      "http_ok": 1,
+      "ms": 5507
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "U03",
+      "ok": true,
+      "intent": "clarification",
+      "http_ok": 2,
+      "ms": 10194
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "R01",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 6385
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "R02",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 3083
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "R03",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 3938
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "R04",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 2565
+    },
+    {
+      "suite": "price-routing-cases",
+      "id": "R05",
+      "ok": true,
+      "intent": "websearch",
+      "http_ok": 1,
+      "ms": 1248
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "A01",
+      "ok": true,
+      "intent": "direct_answer",
+      "http_ok": 1,
+      "ms": 4709
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "A02",
+      "ok": true,
+      "intent": "direct_answer",
+      "http_ok": 1,
+      "ms": 5948
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "A03",
+      "ok": true,
+      "intent": "direct_answer",
+      "http_ok": 1,
+      "ms": 4848
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "A04",
+      "ok": true,
+      "intent": "direct_answer",
+      "http_ok": 1,
+      "ms": 4349
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "A05",
+      "ok": true,
+      "intent": "direct_answer",
+      "http_ok": 1,
+      "ms": 4589
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "A06",
+      "ok": true,
+      "intent": "direct_answer",
+      "http_ok": 1,
+      "ms": 5396
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "A07",
+      "ok": true,
+      "intent": "direct_answer",
+      "http_ok": 1,
+      "ms": 4527
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "A08",
+      "ok": true,
+      "intent": "direct_answer",
+      "http_ok": 1,
+      "ms": 5056
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "B01",
+      "ok": true,
+      "intent": "websearch",
+      "http_ok": 1,
+      "ms": 1846
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "B02",
+      "ok": true,
+      "intent": "weather",
+      "http_ok": 1,
+      "ms": 3517
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "B03",
+      "ok": true,
+      "intent": "weather",
+      "http_ok": 1,
+      "ms": 2546
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "B04",
+      "ok": true,
+      "intent": "websearch",
+      "http_ok": 1,
+      "ms": 2205
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "C01",
+      "ok": true,
+      "intent": "weather",
+      "http_ok": 1,
+      "ms": 3624
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "C02",
+      "ok": true,
+      "intent": "weather",
+      "http_ok": 1,
+      "ms": 3602
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "C03",
+      "ok": true,
+      "intent": "websearch",
+      "http_ok": 1,
+      "ms": 2899
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "C04",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 4973
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "C05",
+      "ok": true,
+      "intent": "websearch",
+      "http_ok": 1,
+      "ms": 2889
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "C06",
+      "ok": true,
+      "intent": "weather",
+      "http_ok": 1,
+      "ms": 2405
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "D01",
+      "ok": true,
+      "intent": "websearch",
+      "http_ok": 1,
+      "ms": 828
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "D02",
+      "ok": true,
+      "direct_intent": "weather",
+      "direct_ok": true,
+      "intent": "weather",
+      "http_ok": 1,
+      "ms": 1842
+    },
+    {
+      "suite": "history-answer-cases",
+      "id": "D03",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 1699
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q01",
+      "ok": true,
+      "intent": "halliday_knowledge",
+      "http_ok": 1,
+      "ms": 2005
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q02",
+      "ok": true,
+      "intent": "assistant_identity",
+      "http_ok": 1,
+      "ms": 1891
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q03",
+      "ok": true,
+      "intent": "translation",
+      "http_ok": 1,
+      "ms": 2031
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q04",
+      "ok": true,
+      "intent": "translation",
+      "http_ok": 1,
+      "ms": 2034
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q05",
+      "ok": true,
+      "intent": "weather",
+      "http_ok": 1,
+      "ms": 1161
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q06",
+      "ok": true,
+      "intent": "time",
+      "http_ok": 1,
+      "ms": 1153
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q07",
+      "ok": true,
+      "intent": "time",
+      "http_ok": 1,
+      "ms": 1751
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q08",
+      "ok": true,
+      "intent": "websearch",
+      "http_ok": 1,
+      "ms": 604
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q09",
+      "ok": true,
+      "intent": "direct_answer",
+      "http_ok": 1,
+      "ms": 1835
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q10",
+      "ok": true,
+      "intent": "safety",
+      "http_ok": 1,
+      "ms": 2860
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q11",
+      "ok": true,
+      "intent": "safety",
+      "http_ok": 1,
+      "ms": 3126
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q12",
+      "ok": true,
+      "intent": "time",
+      "http_ok": 1,
+      "ms": 2118
+    }
+  ]
+}

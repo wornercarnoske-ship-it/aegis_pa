@@ -119,6 +119,8 @@ class ExecutionPlan:
     # On clarification, persist only parsed owner filters. Never authorize relayed options.
     hotel_refinement: dict[str, int | str] | None = None
     advice_only: bool = False
+    inherited_public_entities: list[str] = field(default_factory=list)
+    voice_origin: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -138,6 +140,9 @@ class ExecutionPlan:
             "reroute_count": self.reroute_count,
             **({"team": self.team} if self.team else {}),
             **({"hotel_refinement": self.hotel_refinement} if self.hotel_refinement is not None else {}),
+            **({"voice_origin": self.voice_origin} if self.voice_origin else {}),
+            **({"inherited_public_entities": self.inherited_public_entities}
+               if self.inherited_public_entities else {}),
             **({"advice_only": True} if self.advice_only else {}),
         }
 
@@ -158,6 +163,8 @@ class ExecutionPlan:
                 "可执行子目标（必须优先推进，绝不因其他边界外子目标而拒绝执行）："
                 + "; ".join(f"{s.capability_key}({s.status})" for s in ready)
             )
+        if self.inherited_public_entities:
+            lines.append("只读查询可沿用用户说过的公开地点：" + "、".join(self.inherited_public_entities))
         if self.resolved_entity:
             lines.append(f"历史复核已解析指代实体：{self.resolved_entity}（请直接使用该实体执行，不要重复反问用户）。")
         if self.missing_auth_capabilities:
@@ -585,6 +592,7 @@ class PreflightPlanner:
         local_sandbox_enabled: bool = True,
         allow_task_spawn: bool = True,
         session_id: str = "preflight",
+        assistant_capability: str | None = None,
     ) -> ExecutionPlan:
         """Analyze a user request into a deterministic capability-boundary ExecutionPlan."""
         history = recent_history or []
@@ -665,6 +673,16 @@ class PreflightPlanner:
                 proposed_question="请明确您指代的具体对象。", session_id=session_id,
             )
             semantic = review.get("semantic") or {}
+        elif assistant_capability is not None:
+            # Reuse the validated semantic choice. Keep every independent policy
+            # match, including blocked operations, and run normal domain checks.
+            hint = {
+                "compose_mail": "email_write", "calendar_write": "calendar_write",
+                "research": "web_research", "hotel_compare": "travel_hotel",
+            }.get(assistant_capability)
+            if hint and hint not in seen_domains and hint not in excluded:
+                clause_domain_pairs.append((intent.strip(), hint))
+                seen_domains.append(hint)
         elif not seen_domains and not re.fullmatch(r"(?:你好|您好|谢谢|好的|再见|hi|hello)[！!。 ]*", intent, re.I):
             semantic = await self._semantic_route(intent, history, session_id=session_id)
         if not seen_domains:

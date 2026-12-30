@@ -8,9 +8,10 @@ from aegis_pa.app import create_app
 from aegis_pa.config import Settings
 
 
-def workbench(tmp_path: Path, redis_url: str = "", *, vector_backend: str | None = None):
+def workbench(tmp_path: Path, redis_url: str = "", *, vector_backend: str | None = None, **options):
     cfg = Settings(
         _env_file=None,
+        **options,
         **({"AEGIS_VECTOR_BACKEND": vector_backend} if vector_backend else {}),
         DATABASE_URL=f"sqlite+aiosqlite:///{tmp_path / 'app.db'}",
         REDIS_URL=redis_url,

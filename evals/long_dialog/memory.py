@@ -8,7 +8,7 @@ from datetime import datetime
 
 import httpx
 from aegis_pa.api.auth import create_tenant_token
-from aegis_pa.api.halliday import _key
+from aegis_pa.api.delegation import _key
 from aegis_pa.app import create_app
 from aegis_pa.config import Settings
 from aegis_pa.memory.contracts import Item, ItemQuery, Page
@@ -276,7 +276,7 @@ async def run_case(row, work, settings, meter):
         AEGIS_ENABLE_LOCAL_MAIL_CAL_SANDBOX=True,
         AEGIS_SESSION_SECRET=secrets.token_urlsafe(32),
         AEGIS_AUTH_PASSPHRASE=secrets.token_hex(16),
-        AEGIS_HALLIDAY_QA_SECRET=secrets.token_urlsafe(32),
+        AEGIS_MEMORY_DELEGATION_SECRET=secrets.token_urlsafe(32),
         AEGIS_MEMORY_EXTRACT=False,
         AEGIS_TEAM_TIMEOUT_MS=90000,
     )
@@ -309,7 +309,7 @@ async def run_case(row, work, settings, meter):
         with tenant_scope(tenant_id=tenant, user_id=user):
             await seed(j, cid)
         headers = {
-            "Authorization": "Bearer " + cfg.halliday_qa_secret,
+            "Authorization": "Bearer " + cfg.memory_delegation_secret,
             "X-Halliday-Deadline-Ms": "90000",
         }
         pending = False
@@ -322,7 +322,7 @@ async def run_case(row, work, settings, meter):
                 pending = False
                 if cid == "M09":
                     await state.redis_cp.cache_take(
-                        _key(headers["X-Halliday-PA-Grant"])
+                        _key(headers["X-Aegis-Read-Grant"])
                     )
                 else:
                     await event(
@@ -340,17 +340,17 @@ async def run_case(row, work, settings, meter):
                     cfg.aegis_session_secret, tenant_id=tenant, user_id=user
                 )
                 response = await client.post(
-                    "memory/qa-grant", headers={"Authorization": "Bearer " + signed}
+                    "memory/delegations", headers={"Authorization": "Bearer " + signed}
                 )
                 response.raise_for_status()
-                headers["X-Halliday-PA-Grant"] = response.json()["grant"]
+                headers["X-Aegis-Read-Grant"] = response.json()["grant"]
             with tenant_scope(tenant_id=tenant, user_id=user):
                 await world.update(j, n)
                 before = await j.items.query(ItemQuery(as_of=world.time))
             pending = cid in ("M09", "M13") and n == 3
             world.calls.clear()
             response = await client.post(
-                "halliday/read",
+                "memory/delegated-read",
                 headers=headers,
                 json={
                     "user_id": user,

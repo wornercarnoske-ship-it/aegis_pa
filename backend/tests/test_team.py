@@ -166,13 +166,13 @@ async def test_agent_read_grant_and_raw_mode(tmp_path):
         ) as client,
     ):
         s = app.state
-        s.settings.halliday_qa_secret = secrets.token_urlsafe(32)
+        s.settings.memory_delegation_secret = secrets.token_urlsafe(32)
         with tenant_scope(tenant_id="team", user_id="owner"):
             await prepare(s.journal)
-        grant = (await client.post("memory/qa-grant", headers=auth(app, "team"))).json()["grant"]
+        grant = (await client.post("memory/delegations", headers=auth(app, "team"))).json()["grant"]
         headers = {
-            "Authorization": "Bearer " + s.settings.halliday_qa_secret,
-            "X-Halliday-PA-Grant": grant,
+            "Authorization": "Bearer " + s.settings.memory_delegation_secret,
+            "X-Aegis-Read-Grant": grant,
             "X-Halliday-Deadline-Ms": "4000",
         }
         payload = {
@@ -184,7 +184,7 @@ async def test_agent_read_grant_and_raw_mode(tmp_path):
         }
 
         async def read(**changes):
-            return await client.post("halliday/read", headers=headers, json={**payload, **changes})
+            return await client.post("memory/delegated-read", headers=headers, json={**payload, **changes})
 
         result = (await read()).json()
         assert "设计稿" in result["answer"] and result["tokens"] == 0
@@ -309,7 +309,7 @@ async def test_distributed_reader_reclaim_and_expiry(tmp_path):
         await pool.enqueue("reader", "reader_b", job, Deadline.start(0))
         assert (await peer.process_one())["result"]["status"] == "expired"
         await pool.enqueue(
-            "reader", "reader_c", dict(job, grant_key="qa_read:expired"), Deadline.start(3000)
+            "reader", "reader_c", dict(job, grant_key="delegated_read:expired"), Deadline.start(3000)
         )
         assert (await peer.process_one())["result"]["status"] == "unavailable"
         assert await broker.dequeue_fair("another") is None

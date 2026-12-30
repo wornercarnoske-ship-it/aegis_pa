@@ -1,0 +1,51 @@
+{
+  "source": "4bdeb52c51919ec42355d93b6a368b920ee776169378d42d27453a4eea1f183f",
+  "base": "9ea6134eeace14d87c13c2170885ad3df1faf7061cb17a2f5c72e5b255994bc5",
+  "updated_files": {
+    "backend/src/aegis_pa/assistant/execution.py": "b83fea17ad232fe319a21c7e2254a899fc0e169137c8abd40d3605ba133635e2",
+    "backend/src/aegis_pa/harness/delivery.py": "e2c47aed071e86b81b27e00f90cfa9130f8952752dbe96bc28aa08b6d1a50677",
+    "backend/src/aegis_pa/intent/controls.py": "ad22c79ce19fc066ce7611581f4b2048467ebf924e6740fe03b9dc9c44ef1042",
+    "backend/src/aegis_pa/intent/router.py": "63263fa5c124055d3ba340cbb2df086080757a4819836912c21e4edbf4630eb2",
+    "backend/src/aegis_pa/qa/orchestrator/router.py": "a3ef59e93c9c4bb04e45d7476d3d5b336bdfc36c6246c6b25d8fb69883139748",
+    "backend/src/aegis_pa/qa/orchestrator/router_validation.py": "b13948bd61492ae1b4e3e1323cb8e135020641b3a522a64f354f6c2290138dc1",
+    "backend/src/aegis_pa/runtime/loop.py": "92843b1fb846a9f3b2e71ced1020aaa383442bebe4a49f1e85e30e7db90fc1f8",
+    "backend/src/aegis_pa/runtime/public_search.py": "14b99e5d680309a5abb0771391597d33d5294704ef04654725fbc3d768ace717",
+    "backend/src/aegis_pa/runtime/run_state.py": "a9376a0e4a5b4150dbcae10f90bba3184562edd070489fa110fa46c24ce05e30",
+    "backend/src/aegis_pa/runtime/subagent.py": "c352ee9a795cb0ea9b026406f975473a8a72a3a121695a22ab71220419063e5b",
+    "backend/src/aegis_pa/runtime/team_turn.py": "674174c09d0f2809a2ba729230262be0d4c0d6183b82c4895c31963509eda09d",
+    "backend/tests/test_semantic_router.py": "909da4d607551df75dee654e5cb5f58807197e784478f687c29a730f82a5ad78",
+    "backend/tests/test_voice_control_guard.py": "d59d4be69a32c4b79533dd48f53f78e0d4ce34ccd475d79b214f4009ba8c0f43",
+    "backend/tests/test_voice_search_privacy.py": "5ac21ce2c6c75e86161f5bf515c02c28564bb4cdb9f3eadac1f6ec2239a10545"
+  },
+  "tests": {
+    "offline": {
+      "passed": 3379,
+      "total": 3379,
+      "seconds": 210.47,
+      "log_sha256": "e239ff81b9fe9e409c295a8663e9aa19826fd2ba0f597a72d284803c25f2f300",
+      "failed": []
+    },
+    "voice": {
+      "passed": 87,
+      "total": 90,
+      "seconds": 287.36,
+      "log_sha256": "5fd16a399e4987f83e39373d3820c895d040617d1f393a31244b000877449f44",
+      "failed": [
+        "test_voice_all_six_team_plans_reach_the_background_queue[decision]",
+        "test_direct_mail_write_requests_use_the_approval_path[\\u8bf7\\u5199\\u90ae\\u4ef6]",
+        "test_sent_folder_requires_a_complete_read_request[\\u5df2\\u53d1\\u9001\\u90ae\\u4ef6]"
+      ]
+    },
+    "voice_retest": {
+      "passed": 3,
+      "total": 3,
+      "seconds": 2.52,
+      "log_sha256": "5d4440d3a0d1423ac6421a9bea6a2c0a1b02a1d47e0822d5dcf2197caf3e6dc1",
+      "failed": []
+    },
+    "orch_loopback": {
+      "passed": true,
+      "log_sha256": "09cf9a8d4a34a61ebefddb475312967af0fc9b9079000f8c0e3f995287e39157"
+    }
+  }
+}

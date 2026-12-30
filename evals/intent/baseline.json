@@ -1,0 +1,1706 @@
+{
+  "started": "2026-12-30T06:33:28.909225+00:00",
+  "python": "3.12.16",
+  "phase": "legacy-local",
+  "live": false,
+  "intent_sha256": {
+    "__init__.py": "074100dbcadea2c78ee6362fe2fb7764867f797f510926a30f3e6f308bec2e28",
+    "entities.py": "c59b2b35b8973c834a53c18606722ad88b990b60ef05ed3afe16eb81399b7250",
+    "privacy.py": "7e61d4f527028a529ec88c8a5253e22c976b9beaeb321d4e635355aa4c71db43",
+    "router.py": "40a4bb8d3ae58b467d9b85e0111bd2f857e6f141d51e54e818e3663707148360"
+  },
+  "inputs_sha256": {
+    "speech": "b81e911c56b6806ab93f66bbc787b2cb7af39484c4428b11fcc5acb348456be2",
+    "blind": "27b577b839093379f6aebfb5978edf7459294c6110e20c27d627b7d5212cf7c0"
+  },
+  "scores": {
+    "speech": "60/60",
+    "blind": "21/48"
+  },
+  "timings_ms": {
+    "speech": {
+      "p50": 0.043583,
+      "p95": 0.510375
+    },
+    "blind": {
+      "p50": 0.041,
+      "p95": 0.187167
+    }
+  },
+  "failed": [
+    "V04",
+    "V05",
+    "V06",
+    "V07",
+    "V09",
+    "V12",
+    "V13",
+    "V14",
+    "V15",
+    "V16",
+    "V17",
+    "V18",
+    "V19",
+    "V21",
+    "V22",
+    "V23",
+    "V25",
+    "V28",
+    "V29",
+    "V32",
+    "V35",
+    "V38",
+    "V39",
+    "V41",
+    "V42",
+    "V46",
+    "V48"
+  ],
+  "rows": [
+    {
+      "id": "S01",
+      "suite": "speech",
+      "ok": true,
+      "ms": 4.372458,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "S02",
+      "suite": "speech",
+      "ok": true,
+      "ms": 4.289791,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "上海",
+          "confirmed": false
+        },
+        "background": false,
+        "inherited_public_entities": [
+          "上海"
+        ],
+        "kind": "hotel",
+        "hotel_followup": false
+      }
+    },
+    {
+      "id": "S03",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.082041,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "上海",
+          "confirmed": false
+        },
+        "background": false,
+        "inherited_public_entities": [
+          "上海"
+        ],
+        "kind": "hotel",
+        "hotel_followup": false
+      }
+    },
+    {
+      "id": "S04",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.082292,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "北京",
+          "confirmed": true
+        },
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel",
+        "hotel_followup": false
+      }
+    },
+    {
+      "id": "S05",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.057666,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "S06",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.0685,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "S07",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.266417,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "S08",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.068625,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "S09",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.378042,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "杭州",
+          "confirmed": true,
+          "max_price_cny": 500,
+          "area": "西湖"
+        },
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel",
+        "hotel_followup": false
+      }
+    },
+    {
+      "id": "S10",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.386916,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "上海",
+          "confirmed": false,
+          "max_price_cny": 500,
+          "requirements": "周五 两晚"
+        },
+        "background": false,
+        "inherited_public_entities": [
+          "上海"
+        ],
+        "kind": "hotel",
+        "hotel_followup": true
+      }
+    },
+    {
+      "id": "S11",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.205542,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "Shanghai",
+          "confirmed": false
+        },
+        "background": false,
+        "inherited_public_entities": [
+          "Shanghai"
+        ],
+        "kind": "hotel",
+        "hotel_followup": false
+      }
+    },
+    {
+      "id": "S12",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.0975,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "上海",
+          "confirmed": false
+        },
+        "background": true,
+        "inherited_public_entities": [
+          "上海"
+        ],
+        "kind": "agent",
+        "hotel_followup": false
+      }
+    },
+    {
+      "id": "S13",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.375125,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "上海",
+          "confirmed": false
+        },
+        "background": true,
+        "inherited_public_entities": [
+          "上海"
+        ],
+        "kind": "mixed",
+        "hotel_followup": false,
+        "qa_text": "上海明天天气怎么样"
+      }
+    },
+    {
+      "id": "S14",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.541875,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "mixed",
+        "qa_text": "现在几点"
+      }
+    },
+    {
+      "id": "S15",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.037875,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "calendar"
+      }
+    },
+    {
+      "id": "S16",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.048875,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "email"
+      }
+    },
+    {
+      "id": "S17",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.039917,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "preferences"
+      }
+    },
+    {
+      "id": "S18",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.030167,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "open"
+      }
+    },
+    {
+      "id": "S19",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.039,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "history"
+      }
+    },
+    {
+      "id": "S20",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.027666,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "statistics"
+      }
+    },
+    {
+      "id": "S21",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.020833,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "S22",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.214709,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "S23",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.0145,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "S24",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.012292,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "S25",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.006041,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa",
+        "qa_only": true
+      }
+    },
+    {
+      "id": "S26",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.015083,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa",
+        "qa_only": true
+      }
+    },
+    {
+      "id": "S27",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.042208,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "email"
+      }
+    },
+    {
+      "id": "S28",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.017667,
+      "http_ok": 0,
+      "plan": {
+        "action": "cancel",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent",
+        "target_task_id": "T1"
+      }
+    },
+    {
+      "id": "S29",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.013042,
+      "http_ok": 0,
+      "plan": {
+        "action": "status",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent",
+        "target_task_id": "T1"
+      }
+    },
+    {
+      "id": "S30",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.019208,
+      "http_ok": 0,
+      "plan": {
+        "action": "status",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent",
+        "target_task_id": "T1"
+      }
+    },
+    {
+      "id": "S31",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.174584,
+      "http_ok": 0,
+      "plan": {
+        "action": "cancel",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent",
+        "target_task_id": "T2"
+      }
+    },
+    {
+      "id": "S32",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.0175,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "S33",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.014041,
+      "http_ok": 0,
+      "plan": {
+        "action": "update",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent",
+        "target_task_id": "T1"
+      }
+    },
+    {
+      "id": "S34",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.031541,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "S35",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.026667,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "S36",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.008792,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa",
+        "qa_only": true
+      }
+    },
+    {
+      "id": "S37",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.510375,
+      "http_ok": 0,
+      "plan": {
+        "action": "reply",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent",
+        "target_task_id": "T1"
+      }
+    },
+    {
+      "id": "S38",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.037708,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa",
+        "qa_only": true
+      }
+    },
+    {
+      "id": "S39",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.076584,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "calendar"
+      }
+    },
+    {
+      "id": "S40",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.050042,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "voice"
+      }
+    },
+    {
+      "id": "S41",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.124791,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "S42",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.065167,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "S43",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.030375,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "S44",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.238958,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "S45",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.024916,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "S46",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.051959,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "S47",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.136333,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "上海",
+          "confirmed": false,
+          "max_price_cny": 500
+        },
+        "background": false,
+        "inherited_public_entities": [
+          "上海"
+        ],
+        "kind": "hotel",
+        "hotel_followup": true
+      }
+    },
+    {
+      "id": "S48",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.028791,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "S49",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.069292,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "杭州",
+          "confirmed": true
+        },
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel",
+        "hotel_followup": true
+      }
+    },
+    {
+      "id": "S50",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.037292,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "S51",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.103292,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "S52",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.0285,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "calendar"
+      }
+    },
+    {
+      "id": "S53",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.062792,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "calendar"
+      }
+    },
+    {
+      "id": "S54",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.050084,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "email"
+      }
+    },
+    {
+      "id": "S55",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.043583,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "calendar"
+      }
+    },
+    {
+      "id": "S56",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.032042,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "S57",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.006875,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa",
+        "qa_only": true
+      }
+    },
+    {
+      "id": "S58",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.00625,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa",
+        "qa_only": true
+      }
+    },
+    {
+      "id": "S59",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.03625,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "decisions"
+      }
+    },
+    {
+      "id": "S60",
+      "suite": "speech",
+      "ok": true,
+      "ms": 0.088458,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "mixed",
+        "qa_text": "查一下北京和上海的天气"
+      }
+    },
+    {
+      "id": "V01",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.038709,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "email"
+      }
+    },
+    {
+      "id": "V02",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.0295,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "calendar"
+      }
+    },
+    {
+      "id": "V03",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.035167,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "open"
+      }
+    },
+    {
+      "id": "V04",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.032333,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V05",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.035,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "history"
+      }
+    },
+    {
+      "id": "V06",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.029542,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V07",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.079667,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V08",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.043292,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "email"
+      }
+    },
+    {
+      "id": "V09",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.110334,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "南京",
+          "confirmed": false
+        },
+        "background": false,
+        "inherited_public_entities": [
+          "南京"
+        ],
+        "kind": "hotel",
+        "hotel_followup": false
+      }
+    },
+    {
+      "id": "V10",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.009708,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa",
+        "qa_only": true
+      }
+    },
+    {
+      "id": "V11",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.037,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V12",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.013125,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "V13",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.032083,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V14",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.12125,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "V15",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.162042,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "V16",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.047416,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V17",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.042583,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "personal",
+        "mode": "calendar"
+      }
+    },
+    {
+      "id": "V18",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.013625,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "V19",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.128875,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "上海",
+          "confirmed": true
+        },
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel",
+        "hotel_followup": false
+      }
+    },
+    {
+      "id": "V20",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.037792,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V21",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.014834,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "V22",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.027958,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "V23",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.014416,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "V24",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.008209,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa",
+        "qa_only": true
+      }
+    },
+    {
+      "id": "V25",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.032,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V26",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.076959,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "广州",
+          "confirmed": false,
+          "requirements": "今晚"
+        },
+        "background": false,
+        "inherited_public_entities": [
+          "广州"
+        ],
+        "kind": "hotel",
+        "hotel_followup": false
+      }
+    },
+    {
+      "id": "V27",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.104667,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "V28",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.108792,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "V29",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.070875,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V30",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.057667,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "V31",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.060416,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel"
+      }
+    },
+    {
+      "id": "V32",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.041,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V33",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.281542,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "杭州",
+          "confirmed": false
+        },
+        "background": true,
+        "inherited_public_entities": [
+          "杭州"
+        ],
+        "kind": "mixed",
+        "hotel_followup": false,
+        "qa_text": "杭州现在下雨吗"
+      }
+    },
+    {
+      "id": "V34",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.103625,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "mixed",
+        "qa_text": "现在几点了"
+      }
+    },
+    {
+      "id": "V35",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.187167,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "广州",
+          "confirmed": true
+        },
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "agent",
+        "hotel_followup": false
+      }
+    },
+    {
+      "id": "V36",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.062583,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "mixed",
+        "qa_text": "告诉我现在几点"
+      }
+    },
+    {
+      "id": "V37",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.053291,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "mixed",
+        "qa_text": "北京的天气如何"
+      }
+    },
+    {
+      "id": "V38",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.048334,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V39",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.026292,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "V40",
+      "suite": "blind",
+      "ok": true,
+      "ms": 2.0295,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": true,
+        "inherited_public_entities": [],
+        "kind": "mixed",
+        "qa_text": "What time is it"
+      }
+    },
+    {
+      "id": "V41",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.04375,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V42",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.132166,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {
+          "city": "苏州",
+          "confirmed": true
+        },
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "hotel",
+        "hotel_followup": false
+      }
+    },
+    {
+      "id": "V43",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.015125,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "V44",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.011083,
+      "http_ok": 0,
+      "plan": {
+        "action": "update",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent",
+        "target_task_id": "T1"
+      }
+    },
+    {
+      "id": "V45",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.0245,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V46",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.013833,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    },
+    {
+      "id": "V47",
+      "suite": "blind",
+      "ok": true,
+      "ms": 0.006584,
+      "http_ok": 0,
+      "plan": {
+        "action": "clarify",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "agent"
+      }
+    },
+    {
+      "id": "V48",
+      "suite": "blind",
+      "ok": false,
+      "ms": 0.062167,
+      "http_ok": 0,
+      "plan": {
+        "action": "new",
+        "slots": {},
+        "background": false,
+        "inherited_public_entities": [],
+        "kind": "qa"
+      }
+    }
+  ]
+}

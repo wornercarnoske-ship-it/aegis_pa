@@ -180,7 +180,13 @@ class Settings(BaseSettings):
     memory_rerank_model: str = Field(default="Qwen/Qwen3-Reranker-0.6B",alias="AEGIS_MEMORY_RERANK_MODEL")
     memory_rerank_key: str = Field(default="",alias="AEGIS_MEMORY_RERANK_KEY",repr=False)
     memory_llm_rerank: bool = Field(default=False,alias="AEGIS_MEMORY_LLM_RERANK")
-    halliday_qa_secret: str = Field(default="",alias="AEGIS_HALLIDAY_QA_SECRET",repr=False)
+    assistant_secret: str = Field(default="", alias="AEGIS_ASSISTANT_SECRET", repr=False)
+    assistant_tenant: str = Field(default="halliday", alias="AEGIS_ASSISTANT_TENANT")
+    assistant_meeting_url: str = Field(default="", alias="AEGIS_ASSISTANT_MEETING_URL")
+    assistant_meeting_read_secret: str = Field(default="", alias="AEGIS_ASSISTANT_MEETING_READ_SECRET", repr=False)
+    assistant_notify_url: str = Field(default="", alias="AEGIS_ASSISTANT_NOTIFY_URL")
+    assistant_task_timeout_ms: int = Field(default=180000, ge=1000, le=600000, alias="AEGIS_ASSISTANT_TASK_TIMEOUT_MS")
+    memory_delegation_secret: str = Field(default="", alias="AEGIS_MEMORY_DELEGATION_SECRET", repr=False)
     memory_default_ttl_days: int = Field(default=0, alias="AEGIS_MEMORY_DEFAULT_TTL_DAYS")
     memory_scrub_pii: bool = Field(default=True, alias="AEGIS_MEMORY_SCRUB_PII")
 
@@ -188,6 +194,12 @@ class Settings(BaseSettings):
     def queue_mode(self) -> Settings:
         if not self.embeddings_cache_dir.is_absolute():
             self.embeddings_cache_dir = REPO_ROOT / self.embeddings_cache_dir
+        if len(self.assistant_secret) >= 32:
+            # Glasses deployments default to Kafka workers and real account permissions.
+            if "aegis_queue_backend" not in self.model_fields_set:
+                self.aegis_queue_backend = "kafka"
+            if "enable_local_mail_cal_sandbox" not in self.model_fields_set:
+                self.enable_local_mail_cal_sandbox = False
         self.aegis_queue_backend = self.aegis_queue_backend.strip().lower()
         self.aegis_vector_backend = self.aegis_vector_backend.strip().lower()
         # Embedded runtimes with an explicitly empty Redis URL run in-process.

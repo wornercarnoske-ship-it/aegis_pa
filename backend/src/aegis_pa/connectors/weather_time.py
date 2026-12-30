@@ -218,20 +218,14 @@ def register_weather_time_tools(registry: ToolRegistry, redis_cp: RedisControlPl
                 lon = float(g0["longitude"])
                 tz_name = str(g0.get("timezone") or "auto")
 
-            fc_resp = await client.get(
-                "https://api.open-meteo.com/v1/forecast",
-                params={
-                    "latitude": lat,
-                    "longitude": lon,
-                    "current": "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m",
-                    "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-                    "timezone": tz_name,
-                    "forecast_days": days,
-                },
-            )
-            fc_resp.raise_for_status()
-            data = fc_resp.json()
+            from aegis_pa.qa.capabilities.timeweather.open_meteo import fetch_open_meteo
 
+            data = await fetch_open_meteo(
+                client, latitude=lat, longitude=lon,
+                current="temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m",
+                daily="weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                timezone=tz_name, forecast_days=days,
+            )
         cur = data.get("current") or {}
         daily = data.get("daily") or {}
         cur_code = int(cur.get("weather_code") or 0)

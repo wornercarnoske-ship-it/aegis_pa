@@ -12,6 +12,12 @@ async def team_response(journal, run: RunState, turn: TurnState) -> LLMResponse:
     """Execute a server-selected read plan inside the ordinary run lifecycle."""
     if journal is None or not run.plan or not turn.prompt or eligible(turn.prompt) != run.plan.team:
         raise ValueError("No eligible team request")
+    if turn.public.voice and run.plan.team == "research":
+        # The team planner extracts quoted titles independently of the ordinary tool loop.
+        from aegis_pa.intent.privacy import is_public_question
+
+        if not is_public_question(turn.prompt):
+            return LLMResponse(content="请单独列出需要公开调研的对象。", finish_reason="stop")
     await run.emit("team_started", scenario=run.plan.team)
     outcome = await until_cancelled(
         answer_team(

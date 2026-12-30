@@ -14,7 +14,7 @@ from sqlalchemy import desc, select, update
 from sqlalchemy.exc import IntegrityError
 
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import DeliveryOutboxRecord, SessionNodeRecord, SessionRecord, TurnIdempotencyRecord
+from aegis_pa.db.models import RunExecutionRecord, DeliveryOutboxRecord, SessionNodeRecord, SessionRecord, TurnIdempotencyRecord
 from aegis_pa.harness.handoff import LastMileHandoffBuilder
 from aegis_pa.runtime.preflight import ExecutionPlan
 from aegis_pa.runtime.run_results import APPROVAL_FAILURES
@@ -183,6 +183,19 @@ class DeliveryOutboxManager:
     async def primary_reachable(self, session_id: str) -> bool:
         return self.is_primary_online(session_id) or await self.redis_cp.primary_online(session_id)
 
+    @staticmethod
+    async def is_voice_task(sess, task_id, ctx):
+        if not task_id:
+            return False
+        # A continuation or recovery may have replaced the active plan.
+        plans = await sess.scalars(select(RunExecutionRecord.plan_json).where(
+            RunExecutionRecord.session_id == task_id,
+            RunExecutionRecord.tenant_id == ctx.tenant_id,
+            RunExecutionRecord.user_id == ctx.user_id,
+            RunExecutionRecord.plan_json.contains('"voice_origin"'),
+        ))
+        return any(json.loads(plan).get("voice_origin") for plan in plans if plan)
+
     async def finish_task(
         self,
         tree: SessionTreeStore,
@@ -296,6 +309,9 @@ class DeliveryOutboxManager:
                 status="DELIVERED_PRIMARY" if online else "FALLBACK_SECONDARY",
                 delivered_channel="primary" if online else "secondary", attempts=1,
             )
+            if (plan and plan.voice_origin) or await self.is_voice_task(sess, task_id, ctx):
+                rec.primary_channel, rec.status, rec.attempts = "glasses", "PENDING", 0
+                rec.delivered_channel = ""
             sess.add(rec)
             await sess.flush()
             item = self._to_dict(rec)
@@ -348,6 +364,9 @@ class DeliveryOutboxManager:
             existing = await sess.get(DeliveryOutboxRecord, did)
             if existing is not None:
                 return self._to_dict(existing)
+            if await self.is_voice_task(sess, source_session_id, ctx):
+                rec.primary_channel, rec.status, rec.attempts = "glasses", "PENDING", 0
+                rec.delivered_channel = ""
             sess.add(rec)
             await sess.flush()
             out = self._to_dict(rec)

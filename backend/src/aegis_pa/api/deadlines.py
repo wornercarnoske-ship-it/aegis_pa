@@ -24,7 +24,7 @@ class DeadlineMiddleware:
         headers = Headers(scope=scope)
         values = headers.getlist(DEADLINE_HEADER)
         legacy = headers.getlist("X-Deadline-Ms") if chat else []
-        if not values and not legacy and not chat:
+        if not values and not legacy and not chat and path not in {"/api/assistant/stream", "/api/assistant/turn"}:
             return await self.app(scope, receive, send)
         raw = (values or legacy or [str(self.default_ms)])[0]
         if (len(values + legacy) > 1 or not raw.isascii() or not raw.isdigit()

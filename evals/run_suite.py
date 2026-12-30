@@ -55,6 +55,9 @@ from evals.ledger import DEFAULT_LEDGER_PATH, EvalLedger
 from evals.runner import run_harness_suite, run_live_suite
 
 NON_LIVE_PYTEST_FILES = [
+    "tests/test_assistant_voice.py",
+    *sorted(str(p.relative_to(BACKEND_DIR)) for p in (BACKEND_DIR / "tests").glob("test_unified_intent*.py")),
+    *sorted(str(p.relative_to(BACKEND_DIR)) for p in (BACKEND_DIR / "tests/qa").glob("test_*.py")),
     "tests/test_harness_core.py",
     "tests/test_m2_security_hitl.py",
     "tests/test_m3_capabilities.py",

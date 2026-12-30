@@ -1,5 +1,7 @@
 # Aegis-PA 集中评测集与运行手册（8 维度 · 144 题）
 
+[本轮回归](reports/router-20261230/review.md)、[统一意图评测](intent/README.md)、[延迟对照](reports/router-20261230/bench.md)和[六类 QA 回归](qa/README.md)独立统计。语音入口的端到端验证与并发测试见[接入说明](../docs/assistant-voice.md)。
+
 [一次运行全部 228 个产品场景](combined.md)会固定代码和数据版本，逐场核对真实模型回执，按单个完整批次验收。
 
 新增 [100 场长对话评测](long_dialog/README.md)，每场有 5 至 12 轮用户输入，覆盖连续使用、插话、改口、切换任务、审批撤销和个人记忆。可以直接[逐轮看题与验收标准](long_dialog/scenarios.md)。该组独立统计。

@@ -53,6 +53,7 @@ from aegis_pa.runtime.session_tree import SessionTreeStore, SteeringPending
 from aegis_pa.runtime.tool_step import ToolStep
 from aegis_pa.runtime.tools import ToolRegistry
 from aegis_pa.security.google_oauth import GoogleOAuthManager
+from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -746,6 +747,14 @@ class AgentRuntime:
         return receipts
 
     async def _open_turn(self, run: RunState, turn: TurnState) -> None:
+        voice = bool(run.plan and run.plan.voice_origin)
+        if run.is_task and not voice and (run.head or not run.plan or not run.plan.should_spawn_task):
+            # A clarification or a queued continuation can replace the original plan.
+            async with run.tree.db.session() as sess:
+                voice = await self.delivery_outbox.is_voice_task(
+                    sess, run.session_id, get_tenant_context()
+                )
+        owner_prompt = turn.prompt or ""
         if turn.prompt is not None:
             user_node = await run.append(
                 announce=True,
@@ -767,7 +776,8 @@ class AgentRuntime:
             if prior_owner and prior_owner.get("content"):
                 from aegis_pa.runtime.public_search import PublicScope, approved_terms
 
-                turn.public = PublicScope(approved_terms(str(prior_owner["content"])))
+                owner_prompt = str(prior_owner["content"])
+                turn.public = PublicScope(approved_terms(owner_prompt))
         if run.is_task and run.plan and run.plan.hotel_refinement is not None:
             from aegis_pa.runtime.public_search import PublicScope, approved_terms
 
@@ -778,6 +788,11 @@ class AgentRuntime:
                 approved_terms(run.session.get("task_goal") or ""), hotel_only=True,
                 hotel_limit=filters.get("hotel_limit"), hotel_area=filters.get("hotel_area"),
                 hotel_stay=filters.get("hotel_stay"),
+            )
+        if voice:
+            turn.bind_voice_search(
+                run.session.get("task_goal") or owner_prompt,
+                run.plan.inherited_public_entities if run.plan and run.plan.voice_origin else [],
             )
         run.steering_scope = turn.public if run.is_task else None
         for node in recent:

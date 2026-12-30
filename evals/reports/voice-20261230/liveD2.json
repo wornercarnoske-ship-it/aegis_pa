@@ -1,0 +1,15 @@
+{
+  "profile": "live",
+  "generated_at": "2026-12-30 06:17:35 UTC",
+  "passed": false,
+  "tracks": [
+    {
+      "track": "D2-D6 Live LLM",
+      "passed_cases": 8,
+      "total_cases": 9,
+      "failed_ids": [
+        "D2-24"
+      ]
+    }
+  ]
+}

@@ -20,6 +20,21 @@ WRITE = re.compile(
     r"|\b(send|book|pay|delete|purchase|forward|reschedule|create)\b",
     re.I,
 )
+# A past-tense folder name contains the same verb as "发送邮件". Only a complete
+# read request can select this folder. Never remove action words from free text.
+_SENT_MAIL_READ = re.compile(
+    r"(?:(?:请你?|麻烦你?)?(?:帮我)?(?:查一下|看一下|看看|查看|查询|查下|看下|看|查|列出|读一下)?"
+    r"(?:我的?)?(?:最近|最新)?(?:已发送|已发出)的?邮件(?:列表|有哪些)?|"
+    r"(?:please )?(?:(?:check|read|list|show(?: me)?|search|find) )?(?:my )?"
+    r"(?:(?:recent|latest) )?sent (?:e-?mails?|mail|messages?))[。！？!?.]*",
+    re.IGNORECASE,
+)
+
+
+def sent_mail_read(query: str) -> bool:
+    return bool(_SENT_MAIL_READ.fullmatch(query.strip()))
+
+
 DATE = re.compile(
     r"\d{4}-\d\d-\d\d|下下周[一二三四五六日天]|下周[一二三四五六日天]|本周[一二三四五六日天]|昨天|今天|明天|后天|上周[一二三四五六日天]?|上个月|上月|本月|这周|本周|tomorrow|today|yesterday|last week|last month",
     re.I,
@@ -58,6 +73,8 @@ def classify(p: PersonalRequest):
     from aegis_pa.memory.team_plan import scenario
 
     q = p.query
+    if sent_mail_read(q):
+        return "email"
     if scenario(q) and not (p.skill_name or "按老规矩" in q or "运行技能" in q):
         return "team"
     for mode, pattern in (
@@ -123,6 +140,9 @@ async def _account(j, p, mode, start, end):
         else:
             name = "calendar_list"
             args = dict(start_date=first.date().isoformat(), end_date=last.date().isoformat())
+    elif sent_mail_read(p.query):
+        name = "email_search"
+        args = {"query": "", "folder": "SENT", "max_results": 5}
     else:
         name = "email_search"
         keyword = re.search(r'[「“"]([^」”"]{1,64})[」”"]', p.query)
@@ -321,9 +341,10 @@ async def ask(
     grant_key="",
 ):
     mode = classify(p)
-    if delegated and (mode == "skill" or WRITE.search(p.query)):
+    write = WRITE.search(p.query) and not (mode == "email" and sent_mail_read(p.query))
+    if delegated and (mode == "skill" or write):
         return {"status": "forbidden", "answer": "此入口仅支持只读查询。"}
-    if WRITE.search(p.query) and not re.search(
+    if write and not re.search(
         r"原话|说过|提到|为什么|承诺|答应|待办|讨论", p.query
     ):
         return {"status": "forbidden", "answer": "这里只支持查询。我没有执行写入或对外发送。"}

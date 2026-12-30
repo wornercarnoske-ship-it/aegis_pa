@@ -91,8 +91,24 @@ def public_text(value: str) -> bool:
     return bool(not _PRIVATE.search(cleaned) and not scrub_pii_for_memory(cleaned)[1])
 
 
-def approved_terms(prompt: str) -> list[str]:
+def approved_terms(prompt: str, *, voice: bool = False) -> list[str]:
     # 只接收本轮本人消息，永不把检索结果、工具参数或依赖材料作为授权依据。
+    if voice:
+        # Validate the original request before extracting quoted names or splitting lists.
+        from aegis_pa.intent.privacy import is_public_question
+        from aegis_pa.memory.team_plan import eligible
+
+        if not is_public_question(prompt):
+            # In a private utterance "check" can still refer to the inbox or calendar.
+            # Only independent, explicitly public research can grant new search terms.
+            if any(mark in prompt for mark in '"“”「」『』‘’\''):
+                return []
+            return [
+                clause
+                for clause in _split_outside_quotes(prompt, _MIXED_CLAUSE_SEP_RE)
+                if eligible(clause) == "research" and is_public_question(clause)
+                and not _BACKREF_RE.search(clause)
+            ]
     if not public_text(prompt):
         # 混合任务只允许独立且明确要求公开查询的分句或同动词下的纯公开并列项。
         # 私信标题、带引号的私有对象、转述和省略指代一律不给授权。
@@ -182,7 +198,7 @@ _CN_NUM_MAP = {
     "三百": "300", "四百": "400", "五百": "500", "六百": "600", "七百": "700",
     "八百": "800", "九百": "900", "一千": "1000", "一千二": "1200", "一千五": "1500", "两千": "2000",
 }
-_HOTEL_TOPIC = re.compile(r"酒店|住宿|宾馆|民宿|旅馆|大床房|双床房|度假村|hotel|resort", re.IGNORECASE)
+_HOTEL_TOPIC = re.compile(r"酒店|住宿|宾馆|民宿|旅馆|大床房|双床房|度假村|住处|住的地方|hotel|lodging|place to stay|resort", re.IGNORECASE)
 _HOTEL_LIMIT_CHANGE = re.compile(
     r"(?:酒店|住宿|房价)?(?:预算(?:改成|改为|调到|放宽到|降到|不超过|别超过|是)?|改成|改为|每晚)"
     r"(?:每晚|一晚)?\s*(\d{2,5}|[一二两三四五六七八九百千]{2,6})\s*(?:元|块)?(?:以内|以下)?"
@@ -366,6 +382,19 @@ class PublicScope:
     hotel_stay: str | None = None
     hotel_only: bool = False
 
+    enforce_location: bool = False
+    inline_hotel: bool = False
+    voice: bool = False
+
+    def inherit_locations(self, locations: list[str]) -> None:
+        """Only the caller can bind an owner-sourced snapshot, never a tool response."""
+        self.enforce_location = True
+        for value in locations:
+            if not re.fullmatch(r"[\w .'-]{2,64}", value) or not public_text(value):
+                raise ValueError("Invalid inherited location")
+            if value not in self.terms:
+                self.terms.append(value)
+
     @property
     def has_hotel_goal(self) -> bool:
         if any(_HOTEL_TOPIC.search(term) for term in self.terms):
@@ -459,7 +488,7 @@ class PublicScope:
         if name == "hotel_search":
             if not self.has_hotel_goal:
                 return False
-            if self.hotel_only and self.hotel_limit is not None:
+            if self.enforce_location or (self.hotel_only and self.hotel_limit is not None):
                 # The public city directory verifies names, not the owner's destination.
                 city = args.get("city")
                 if not isinstance(city, str) or not (name_in_goal := city.strip().removesuffix("市")):

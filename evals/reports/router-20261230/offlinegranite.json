@@ -1,0 +1,43 @@
+{
+  "profile": "offline-all",
+  "generated_at": "2026-12-30 06:46:55 UTC",
+  "passed": true,
+  "tracks": [
+    {
+      "track": "D1-D6 Harness",
+      "passed_cases": 115,
+      "total_cases": 115,
+      "failed_ids": []
+    },
+    {
+      "track": "D7 Closure (harness)",
+      "passed_cases": 19,
+      "total_cases": 19,
+      "failed_ids": []
+    },
+    {
+      "track": "D8 Enterprise Infra (PG16 RLS / Redis7 / Gateway)",
+      "passed_cases": 8,
+      "total_cases": 8,
+      "failed_ids": []
+    },
+    {
+      "track": "D8-09 Chaos Stress (20 sessions / 40 turns + 5 routines)",
+      "passed_cases": 1,
+      "total_cases": 1,
+      "failed_ids": []
+    },
+    {
+      "track": "D8-10 模拟模型调度压测（SQLite、内存队列、10 租户、200 会话、400 轮）",
+      "passed_cases": 1,
+      "total_cases": 1,
+      "failed_ids": []
+    },
+    {
+      "track": "Backend Offline Pytest Suite (74 files)",
+      "passed_cases": 2162,
+      "total_cases": 2162,
+      "failed_ids": []
+    }
+  ]
+}

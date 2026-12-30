@@ -1,0 +1,14 @@
+{
+  "parallel": 4,
+  "native_setup_tasks": 4,
+  "time": {
+    "n": 40,
+    "p50_ms": 30.9,
+    "p95_ms": 48.1
+  },
+  "status": {
+    "n": 4,
+    "p50_ms": 28.1,
+    "p95_ms": 28.6
+  }
+}

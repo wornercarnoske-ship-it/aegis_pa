@@ -319,23 +319,23 @@ async def test_user_grant_read_only_rejects_replay_across_users_and_extra_fields
         ) as c,
     ):
         cfg = app.state.settings
-        assert (await c.post("memory/qa-grant", headers=auth(app, "travel"))).status_code == 404
-        cfg.halliday_qa_secret = secrets.token_urlsafe(36)
-        grant = (await c.post("memory/qa-grant", headers=auth(app, "travel"))).json()["grant"]
+        assert (await c.post("memory/delegations", headers=auth(app, "travel"))).status_code == 404
+        cfg.memory_delegation_secret = secrets.token_urlsafe(36)
+        grant = (await c.post("memory/delegations", headers=auth(app, "travel"))).json()["grant"]
         await c.post(
             "memory/preferences",
             headers=auth(app, "travel"),
             json={"fact_key": "travel.hotel_budget", "value": "700元"},
         )
         headers = {
-            "Authorization": "Bearer " + cfg.halliday_qa_secret,
-            "X-Halliday-PA-Grant": grant,
+            "Authorization": "Bearer " + cfg.memory_delegation_secret,
+            "X-Aegis-Read-Grant": grant,
             "X-Halliday-Deadline-Ms": "5000",
         }
         payload = {"user_id": "owner", "query": "我的酒店预算", "request_id": "req"}
 
         async def read(**updates):
-            return await c.post("halliday/read", headers=headers, json={**payload, **updates})
+            return await c.post("memory/delegated-read", headers=headers, json={**payload, **updates})
 
         assert "700" in (await read()).json()["answer"]
         assert (await read(user_id="other")).status_code == 403
@@ -344,7 +344,7 @@ async def test_user_grant_read_only_rejects_replay_across_users_and_extra_fields
         assert (await read(query="运行技能")).json()["status"] == "forbidden"
         headers["X-Halliday-Deadline-Ms"] = "0"
         assert (await read()).status_code == 504
-        headers.pop("X-Halliday-PA-Grant")
+        headers.pop("X-Aegis-Read-Grant")
         assert (await read()).status_code == 403
         headers.pop("Authorization")
         assert (await read()).status_code == 401

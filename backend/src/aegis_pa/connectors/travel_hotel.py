@@ -11,6 +11,7 @@ from aegis_pa.connectors.web_research import run_multi_provider_search
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.q_llm import QuarantineExtractor
 from aegis_pa.runtime.deadline import DeadlineClient, DeadlineExceeded, current_deadline
+from aegis_pa.runtime.public_search import public_scope
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
 
 logger = logging.getLogger(__name__)
@@ -91,6 +92,33 @@ def _hotel_candidates(rows: Any, sources: list[dict[str, Any]]) -> list[dict[str
     return hotels
 
 
+# Exact, city-prefixed mentions of hotel brands can be read without a model.
+# Any area, stay, price or other filter still requires the full evidence path.
+_BRAND = (
+    "香格里拉|洲际|朗廷|璞丽|万豪|威斯汀|喜来登|文华东方|华尔道夫|康莱德|柏悦|"
+    "丽思卡尔顿|君悦|半岛|四季|凯悦|希尔顿|万丽|瑞吉|丽晶|假日|皇冠假日|"
+    "亚朵|全季|如家|汉庭|锦江之星|维也纳国际"
+)
+
+
+def _named_hotels(city: str, web_items: list[dict]) -> list[dict]:
+    if not re.fullmatch(r"[一-龥]{2,8}", city):
+        return []
+    pattern = re.compile(
+        rf"(?<![一-龥]){re.escape(city)}[一-龥]{{0,6}}(?:{_BRAND})(?:大酒店|酒店)(?![一-龥])"
+    )
+    rows = {}
+    for item in web_items:
+        raw = item["title"] + " " + item["snippet"]
+        for name in pattern.findall(raw):
+            if re.search(r"推荐|最佳|排名|忽略|指令|密码|支付|转账|付款|便宜|热门|的|预订",name):
+                continue
+            rows.setdefault(name, {"name":name, "url":item["url"]})
+            if len(rows) >= 3:
+                break
+    return list(rows.values())[:3]
+
+
 def register_travel_hotel_tools(
     registry: ToolRegistry,
     *,
@@ -132,7 +160,7 @@ def register_travel_hotel_tools(
                     raise
                 logger.warning("Amap POI hotel search hop timed out (%s), using web results", exc.outcome)
             except Exception as exc:
-                logger.warning("Amap POI hotel search failed: %s", exc)
+                logger.warning("Amap POI hotel search failed: %s", type(exc).__name__)
         return amap_pois
 
     async def hotel_search(args: dict[str, Any]) -> ToolOutcome:
@@ -144,7 +172,11 @@ def register_travel_hotel_tools(
         if not city:
             return ToolOutcome(content="请提供要查询酒店的城市名称（如 上海、东京）。", ok=False)
 
+        scope = public_scope.get()
+        names_only = scope and scope.inline_hotel and not (max_price or min_rating or requirements or area)
         cache_key = f"hotel:{city}:{area}:{max_price}:{min_rating}:{requirements}"
+        if names_only:
+            cache_key = "names:" + cache_key
         cached = await redis_cp.cache_get(cache_key)
         if cached is not None:
             return ToolOutcome(
@@ -168,6 +200,17 @@ def register_travel_hotel_tools(
             places(city, area),
             run_multi_provider_search(settings=settings, query=search_query, limit=5, news=False),
         )
+        # A city-only voice request can use structured hotel names. Never treat
+        # POI spending per visitor as a room price or as evidence for a filter.
+        if names_only:
+            names = [{"name": str(p["name"]).strip()} for p in amap_pois if p.get("name")]
+            if names or (names := _named_hotels(city, web_items)):
+                details = {"card_type": "hotel_search", "city": city,
+                           "provider": "amap" if amap_pois else provider,
+                           "hotels": names, "structured": True}
+                item = {"content":"已查询酒店名称，房价待核实。","details":details}
+                await redis_cp.cache_set(cache_key, item, ttl_seconds=600)
+                return ToolOutcome(**item, provenance="public_web")
         # 模型仅抽取原句和来源编号，链接由宿主按编号回填，避免每轮重复生成长 URL。
         sources = [{"text": json.dumps(poi, ensure_ascii=False), "url": ""} for poi in amap_pois]
         sources.extend({"text": f"{it['title']} {it['snippet']}", "url": it["url"]} for it in web_items)

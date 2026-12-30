@@ -83,6 +83,14 @@ class TurnState:
                 terms.append(self.resolved_entity.strip())
         self.public = PublicScope(terms)
 
+    def bind_voice_search(self, owner_prompt: str, locations: list[str]) -> None:
+        # Discard planner-resolved names and relayed options. Only the owner's
+        # verified location snapshot can add a term to the original utterance.
+        self.public.terms = approved_terms(owner_prompt, voice=True)
+        self.public.voice = True
+        self.public.strict_exfil_guard = True
+        self.public.inherit_locations(locations)
+
     @property
     def chat_only_draft(self) -> bool:
         # Quoted message bodies cannot grant permission to save a draft.

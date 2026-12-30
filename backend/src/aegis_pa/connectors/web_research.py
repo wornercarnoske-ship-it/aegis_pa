@@ -378,7 +378,7 @@ async def run_multi_provider_search(
                     raise
                 logger.warning("Tavily hop timed out (%s), falling back", exc.outcome)
             except Exception as exc:
-                logger.warning("Tavily search failed, falling back: %s", exc)
+                logger.warning("Tavily search failed, falling back: %s", type(exc).__name__)
 
         # 2. Brave Search (web & dedicated news endpoint)
         if settings.brave_api_key:
@@ -398,7 +398,7 @@ async def run_multi_provider_search(
                     raise
                 logger.warning("Brave hop timed out (%s), falling back", exc.outcome)
             except Exception as exc:
-                logger.warning("Brave search failed, falling back: %s", exc)
+                logger.warning("Brave search failed, falling back: %s", type(exc).__name__)
 
         # 3. Google Custom Search
         if settings.google_api_key and settings.google_cx:
@@ -418,7 +418,7 @@ async def run_multi_provider_search(
                     raise
                 logger.warning("Google CSE hop timed out (%s), falling back", exc.outcome)
             except Exception as exc:
-                logger.warning("Google CSE search failed, falling back: %s", exc)
+                logger.warning("Google CSE search failed, falling back: %s", type(exc).__name__)
 
         # 4. Zero-key public fallbacks
         try:

@@ -40,12 +40,12 @@ class ReadRequest(Contract):
 
 
 def _key(grant):
-    return "qa_read:" + hashlib.sha256(grant.encode()).hexdigest()
+    return "delegated_read:" + hashlib.sha256(grant.encode()).hexdigest()
 
 
 def _service_secret(request):
     settings = request.app.state.settings
-    secret = settings.halliday_qa_secret
+    secret = settings.memory_delegation_secret
     if (
         len(secret) < 32
         or not settings.aegis_enterprise_mode
@@ -55,7 +55,7 @@ def _service_secret(request):
     return secret
 
 
-@router.post("/memory/qa-grant", dependencies=[Depends(require_local_auth)])
+@router.post("/memory/delegations", dependencies=[Depends(require_local_auth)])
 async def delegate(request: Request, response: Response):
     _service_secret(request)
     ctx = get_tenant_context()
@@ -65,15 +65,15 @@ async def delegate(request: Request, response: Response):
     return {"grant": grant, "expires_in": 300}
 
 
-@router.post("/halliday/read")
-async def halliday_read(p: ReadRequest, request: Request, response: Response):
+@router.post("/memory/delegated-read")
+async def delegated_read(p: ReadRequest, request: Request, response: Response):
     state = request.app.state
     secret = _service_secret(request)
     if not secrets.compare_digest(
         request.headers.get("authorization", "").encode(), ("Bearer " + secret).encode()
     ):
         raise HTTPException(401, "Unauthorized")
-    grant = request.headers.get("X-Halliday-PA-Grant", "")
+    grant = request.headers.get("X-Aegis-Read-Grant", "")
     if not grant or len(grant) > 128:
         raise HTTPException(403, "User grant required")
     deadlines = request.headers.getlist("X-Halliday-Deadline-Ms")

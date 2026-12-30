@@ -15,8 +15,9 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from aegis_pa.api.assistant import router as assistant_router
 from aegis_pa.api.deadlines import DeadlineMiddleware
-from aegis_pa.api.halliday import router as halliday_router
+from aegis_pa.api.delegation import router as delegation_router
 from aegis_pa.api.journal import router as journal_router
 from aegis_pa.api.m2_routes import m2_router
 from aegis_pa.api.m3_routes import m3_router
@@ -87,6 +88,7 @@ def create_app(
 
     @asynccontextmanager
     async def resources(app: FastAPI, cleanup: AsyncExitStack) -> AsyncIterator[None]:
+        from aegis_pa.qa import open_qa, close_qa
         cfg.ensure_workspace()
         db = DatabaseManager(
             cfg.database_url,
@@ -103,6 +105,9 @@ def create_app(
         cleanup.push_async_callback(redis_cp.close)
         if not await redis_cp.connect() and cfg.aegis_execution_mode == "distributed":
             raise RuntimeError("Distributed execution requires Redis")
+
+        await open_qa(redis_cp=redis_cp)
+        cleanup.push_async_callback(close_qa)
 
         artifact_store = create_artifact_store(cfg, db, local_fallback_dir=cfg.workspace_dir)
         if isinstance(artifact_store, S3CompatibleArtifactStore):
@@ -323,6 +328,9 @@ def create_app(
                         logger.exception("Background operation failed: %s", operation.__name__)
                 await asyncio.sleep(min(5.0, max(1.0, cfg.dispatch_backoff_seconds)))
 
+        if cfg.assistant_notify_url and len(cfg.assistant_secret) >= 32:
+            from aegis_pa.assistant.notify import notify_forever
+            app.state.background_tasks.add(asyncio.create_task(notify_forever(app.state)))
         lease_monitor = asyncio.create_task(reconcile_expired_leases())
         memory_worker=asyncio.create_task(journal.run()) if cfg.aegis_enable_inline_scheduler and cfg.aegis_execution_mode!="distributed" else None
 
@@ -369,11 +377,12 @@ def create_app(
     )
     app.add_middleware(TraceContextMiddleware)
 
+    app.include_router(assistant_router)
     app.include_router(api_router)
     app.include_router(m2_router)
     app.include_router(m3_router)
     app.include_router(journal_router)
-    app.include_router(halliday_router)
+    app.include_router(delegation_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics_endpoint() -> Response:

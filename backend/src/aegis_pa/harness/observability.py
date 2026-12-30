@@ -74,6 +74,24 @@ METRIC_QUEUE_JOBS_TOTAL = Counter(
 )
 
 
+def _http_summary(record: logging.LogRecord) -> str:
+    """Keep the method and status without rendering the URL, headers or response text."""
+    args = record.args
+    # HTTPX passes method, URL, HTTP version, status and reason separately. Treat
+    # unknown formats (including httpcore debug logs) as sensitive by default.
+    if (
+        record.name == "httpx"
+        and isinstance(args, tuple)
+        and len(args) == 5
+        and isinstance(args[0], str)
+        and args[0] in {"GET", "POST", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"}
+        and isinstance(args[3], int)
+        and 100 <= args[3] <= 599
+    ):
+        return f"HTTP request method={args[0]} status={int(args[3])}"
+    return "HTTP transport event"
+
+
 class JsonLogFormatter(logging.Formatter):
     """Single-line JSON structured log formatter enriched with OTel trace_id."""
 
@@ -90,12 +108,13 @@ class JsonLogFormatter(logging.Formatter):
             if span_ctx is not None and span_ctx.is_valid
             else ""
         )
+        transport = record.name.partition(".")[0] in {"httpx", "httpcore"}
         payload: dict[str, Any] = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(record.created))
             + f".{int(record.msecs):03d}Z",
             "level": record.levelname,
             "logger": record.name,
-            "msg": record.getMessage(),
+            "msg": _http_summary(record) if transport else record.getMessage(),
             "otel_trace_id": trace_id,
             "otel_span_id": span_id,
             "tenant_id": ctx_tenant_id.get("default"),
@@ -105,7 +124,10 @@ class JsonLogFormatter(logging.Formatter):
             "run_id": ctx_run_id.get(""),
         }
         if record.exc_info:
-            payload["exc"] = self.formatException(record.exc_info)
+            payload["exc"] = (
+                type(record.exc_info[1]).__name__
+                if transport else self.formatException(record.exc_info)
+            )
         return json.dumps(payload, ensure_ascii=False)
 
 

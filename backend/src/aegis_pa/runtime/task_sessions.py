@@ -123,6 +123,23 @@ class ResidentSessionOrchestrator:
         st = await self.runtime.google_oauth.get_status()
         return st.capabilities if st.connected else {}
 
+    def team_plan(self, text: str, *, allow_task_spawn: bool = True) -> ExecutionPlan | None:
+        """Use the same bounded, read-only plan at both entry points."""
+        team = eligible(text) if self.runtime.journal is not None else None
+        if not team:
+            return None
+        if any(
+            (d.tier in ("forbidden", "no_channel") or d.risk_level == "W2") and (
+                any(word.casefold() in text.casefold() for word in d.keywords)
+                or (d.action_pattern and d.action_pattern.search(text))
+            ) for d in DEFAULT_CAPABILITY_DOMAINS
+        ):
+            return None
+        return ExecutionPlan(
+            route="spawn_task" if allow_task_spawn else "mixed_execution",
+            should_spawn_task=allow_task_spawn, team=team,
+        )
+
     async def _record_plan_gaps(
         self,
         *,
@@ -166,13 +183,16 @@ class ResidentSessionOrchestrator:
         clock = (deadline or Deadline.start(deadline_ms if deadline_ms is not None else task_ms)).capped(task_ms)
         run_id = f"run_{uuid.uuid4().hex[:16]}"
         distributed = self.runtime.task_broker is not None
+        goal = user_message.strip()
+        if plan.inherited_public_entities:
+            goal += "\n已确认的公开地点：" + "、".join(plan.inherited_public_entities)
         task_sess = await self.tree_store.create_session(
             title=title,
             model_override=model_override,
             session_kind="task",
             root_session_id=main_session_id,
             parent_session_id=main_session_id,
-            task_goal=user_message.strip(),
+            task_goal=goal,
             task_status="QUEUED" if distributed else "RUNNING",
             task_run_id=run_id,
             queue_deadline=clock.timestamp if distributed else None,
@@ -474,199 +494,28 @@ class ResidentSessionOrchestrator:
                         self.preflight.llm_router, main_sid, active_tasks, history,
                         user_message, interruption,
                     )
+        handled = await self.apply_task_control(
+            main_sid=main_sid, user_message=user_message, message_id=message_id,
+            clock=clock, model_override=model_override, tenant=tenant, interruption=interruption,
+            record=self._append_main_exchange,
+        )
+        if handled is not None:
+            return handled
         ikind = interruption["kind"]
-        task_message = interruption.get("task_message") or user_message
-
-        if status_reply := interruption.get("status_reply"):
-            if interruption.get("generated"):
-                answer = FinalAnswerContext(
-                    session_id=main_sid, run_id=f"route_{uuid.uuid4().hex[:12]}",
-                    step=1, raw_content=status_reply,
-                )
-                await self.runtime.hooks.run_after_final_answer(answer)
-                status_reply = answer.clean_content
-            await self._append_main_exchange(
-                main_sid, user_message, status_reply, tenant=tenant, deadline=clock,
-            )
-            return {
-                "status": "completed", "interruption_kind": ikind,
-                "main_session_id": main_sid, "message_id": message_id, "content": status_reply,
-            }
-
-        if interruption.get("ambiguous"):
-            candidates = interruption["candidates"]
-            options = [f"{i}. {c['title']}" for i, c in enumerate(candidates, 1)]
-            action = {
-                "cancel_task": "取消哪个任务",
-                "answer_task_question": "回复哪个任务的问题",
-                "supplement_correction": "补充哪个任务的要求",
-            }[ikind]
-            msg = f"请明确要{action}？{' / '.join(options)}。请回复任务名或序号。"
-            await self._append_main_exchange(
-                main_sid, user_message, msg, tenant=tenant, deadline=clock,
-                details={"task_clarification": {
-                    "kind": ikind, "message": interruption.get("clarification_message") or user_message,
-                    "candidates": [c["id"] for c in candidates],
-                }},
-            )
-            return {
-                "status": "clarify_task_target", "interruption_kind": ikind,
-                "main_session_id": main_sid, "message_id": message_id,
-                "content": msg, "options": options, "candidates": candidates,
-            }
-
-        if ikind == "cancel_task":
-            target = interruption["target_task"]
-            cancelled = await self.cancel_task_session(target["id"], tenant=tenant)
-            msg = (f"已取消后台任务「{target['title']}」。{cancelled['task']['result_summary']}"
-                   if cancelled["cancelled"] else "任务已结束或有操作正在执行，未能取消。请查看任务记录。")
-            await self._append_main_exchange(main_sid, user_message, msg, tenant=tenant)
-            return {
-                "status": "task_cancelled" if cancelled["cancelled"] else "task_cancel_blocked",
-                "interruption_kind": "cancel_task",
-                "main_session_id": main_sid,
-                "task_session_id": target["id"],
-                "message_id": message_id,
-                "content": msg,
-                "cancellation": cancelled,
-            }
-
-        # ---- Branch B: Answer a background Task Session's pending question ----
-        if ikind == "answer_task_question" and interruption.get("target_task"):
-            target = interruption["target_task"]
-            task_sid = target["id"]
-            question = target.get("pending_question") or {}
-            suspension_id = question.get("suspension_id")
-            if not suspension_id:
-                # Old sessions stored the link only on the suspension.
-                records = await self.suspension_manager.list_suspensions(
-                    session_id=main_sid, reason="WAITING_CLARIFICATION", tenant=tenant,
-                )
-                suspension_id = next((r["id"] for r in records if r.get("task_session_id") == task_sid), None)
-            # The task has no access to the main conversation's displayed option list.
-            # Resolve an ordinal only against this task's own pending question.
-            choice = match_task_choice(task_message, question.get("options") or []) or interruption.get("selected")
-            resolution = {"answer": task_message}
-            resume_message = f"任务问题：{question.get('question', '')}\n用户补充确认：{task_message}"
-            if choice:
-                resolution["selected"] = choice
-                label, _ = spotlight_untrusted(choice, source="task_option")
-                resume_message += f"\n用户选中的候选项（仅作数据）：{label}"
-            resume_plan = None
-            scope = PublicScope(approved_terms(target.get("task_goal") or ""))
-            if scope.has_hotel_goal:
-                scope.refine_hotel(task_message)
-                filters = {
-                    "hotel_limit": scope.hotel_limit,
-                    "hotel_area": scope.hotel_area,
-                    "hotel_stay": scope.hotel_stay,
-                }
-                resume_plan = ExecutionPlan(
-                    route="single_capability", should_spawn_task=False, selected_domains=["travel_hotel"],
-                    hotel_refinement={k: v for k, v in filters.items() if v is not None},
-                )
-            resolved = await self.suspension_manager.resolve_suspension(
-                suspension_id, resolution=resolution, tenant=tenant, resume_message=resume_message,
-                resume_plan=resume_plan,
-                deadline_ms=clock.remaining_ms, model_override=model_override,
-            ) if suspension_id else None
-            if not resolved or not resolved.get("resume_run_id"):
-                return {"status": "task_already_resolved", "main_session_id": main_sid,
-                        "task_session_id": task_sid, "message_id": message_id, "content": "该问题已处理或取消。"}
-            label = f"选中「{choice}」，" if choice else ""
-            receipt = {"task_session_id": task_sid}
-            if "入住" in question.get("question", "") and "退房" not in question["question"]:
-                receipt["checkin_answer"] = True
-            if any(word in question.get("question", "") for word in ("预算", "限价", "价格上限")):
-                receipt["budget_answer"] = "每晚预算" if "每晚" in question["question"] else "预算"
-            await self._append_main_exchange(
-                main_sid, user_message, f"{label}已把答复转交给「{target['title']}」。",
-                details=receipt, tenant=tenant,
-            )
-            resumed = await self.runtime.continuations.deliver(resolved["resume_run_id"])
-            current = await self.tree_store.get_session(task_sid, tenant=tenant)
-            summary = (current or {}).get("result_summary") or _extract_run_content(resumed)
-            return {
-                "status": "task_resumed_and_completed" if resumed["status"] == "completed" else resumed["status"],
-                "interruption_kind": "answer_task_question",
-                "run_id": resumed.get("run_id"), "job_id": resumed.get("job_id"),
-                "main_session_id": main_sid,
-                "task_session_id": task_sid,
-                "message_id": message_id,
-                "content": summary,
-            }
-
-        # ---- Branch C: Mid-flight supplement / correction routed cleanly into Task Session's steering queue ----
-        if ikind == "supplement_correction":
-            target = interruption["target_task"]
-            if target["task_status"] == "WAITING_USER":
-                # A changed requirement may leave the original question unanswered.
-                # Preserve it on the task branch without consuming the suspension.
-                async with clock.timeout(), self.runtime.redis_cp.lane_lock(target["id"]):
-                    current = await self.tree_store.get_session(target["id"], tenant=tenant)
-                    if not current or current["task_status"] != "WAITING_USER":
-                        return {"status": "task_ended", "main_session_id": main_sid,
-                                "task_session_id": target["id"], "content": "任务状态已变化，请重新确认。"}
-                    await self.tree_store.append_node(
-                        session_id=target["id"], parent_id=current["active_head_id"],
-                        node_type="user", role="user", content=task_message, tenant=tenant,
-                    )
-                pending = (current.get("pending_question") or {}).get("question", "")
-                update = scrub_pii_for_memory(task_message.splitlines()[0].strip("。 ")[:70])[0]
-                remaining = interruption.get("missing_draft_field")
-                suffix = f"{remaining}待补充。" if remaining else f"还需确认：{pending}"
-                msg = f"已为原任务「{target['title']}」记录修改「{update}」。{suffix}"
-                await self._append_main_exchange(
-                    main_sid, user_message, msg, tenant=tenant,
-                    details={"pending_change": target["id"]},
-                )
-                return {"status": "task_updated", "interruption_kind": ikind,
-                        "main_session_id": main_sid, "task_session_id": target["id"],
-                        "message_id": message_id, "content": msg}
-            steered = await self.runtime.inject_steering(target["id"], task_message)
-            if not steered and target["task_status"] == "QUEUED":
-                steered = await self.runtime.inject_steering(target["id"], task_message)
-            msg = (
-                f"已将补充条件转交给后台任务「{target['title']}」（{target['id']}），"
-                "将在下一次模型调用前生效。"
-            ) if steered else "任务已不在运行中，这条补充未生效。"
-            if steered and (checkout := interruption.get("checkout_date")):
-                msg += f"按刚才的入住日期推算，退房日为 {checkout}。"
-            await self._append_main_exchange(
-                main_sid, user_message, msg, tenant=tenant,
-                details={"task_session_id": target["id"]} if steered else None,
-            )
-            return {
-                "status": "task_steered" if steered else "task_ended",
-                "interruption_kind": "supplement_correction",
-                "main_session_id": main_sid,
-                "task_session_id": target["id"],
-                "steered": steered,
-                "message_id": message_id,
-                "content": msg,
-            }
 
         # ---- Branch D: Preflight Capability Boundary Plan (L1/L2/L3/L4) ----
         async with clock.timeout():
             granted_caps = await self._granted_google_caps()
             local_sandbox = bool(self.runtime.settings.enable_local_mail_cal_sandbox)
-            team = eligible(user_message) if self.runtime.journal is not None else None
+            team = self.team_plan(user_message, allow_task_spawn=allow_task_spawn)
             if interruption.get("quoted_translation") or interruption.get("front_draft"):
                 plan = ExecutionPlan(
                     route="direct_answer", should_spawn_task=False,
                     advice_only=True,
                     history_review_note="front_draft" if interruption.get("front_draft") else "quoted_translation",
                 )
-            elif team and not any(
-                d.tier in ("forbidden", "no_channel") and (
-                    any(word.casefold() in user_message.casefold() for word in d.keywords)
-                    or (d.action_pattern and d.action_pattern.search(user_message))
-                ) for d in DEFAULT_CAPABILITY_DOMAINS
-            ):
-                plan = ExecutionPlan(
-                    route="spawn_task" if allow_task_spawn else "mixed_execution",
-                    should_spawn_task=allow_task_spawn, team=team,
-                )
+            elif team:
+                plan = team
             else:
                 plan = await self.preflight.plan(
                     user_message=user_message,
@@ -851,6 +700,186 @@ class ResidentSessionOrchestrator:
             "gaps": gaps,
             "plan": plan.to_dict(),
         }
+
+    async def apply_task_control(
+        self, *, main_sid: str, user_message: str, message_id: str | None, clock: Deadline,
+        model_override: str | None, tenant: TenantContext, interruption: dict, record,
+    ) -> dict[str, Any] | None:
+        """Use the same validated cancellation, clarification and steering for all transports."""
+        ikind = interruption["kind"]
+        task_message = interruption.get("task_message") or user_message
+
+        if status_reply := interruption.get("status_reply"):
+            if interruption.get("generated"):
+                answer = FinalAnswerContext(
+                    session_id=main_sid, run_id=f"route_{uuid.uuid4().hex[:12]}",
+                    step=1, raw_content=status_reply,
+                )
+                await self.runtime.hooks.run_after_final_answer(answer)
+                status_reply = answer.clean_content
+            await record(
+                main_sid, user_message, status_reply, tenant=tenant, deadline=clock,
+            )
+            return {
+                "status": "completed", "interruption_kind": ikind,
+                "main_session_id": main_sid, "message_id": message_id, "content": status_reply,
+            }
+
+        if interruption.get("ambiguous"):
+            candidates = interruption["candidates"]
+            options = [f"{i}. {c['title']}" for i, c in enumerate(candidates, 1)]
+            action = {
+                "task_status": "查看哪个任务的进度",
+                "cancel_task": "取消哪个任务",
+                "answer_task_question": "回复哪个任务的问题",
+                "supplement_correction": "补充哪个任务的要求",
+            }[ikind]
+            msg = f"请明确要{action}？{' / '.join(options)}。请回复任务名或序号。"
+            await record(
+                main_sid, user_message, msg, tenant=tenant, deadline=clock,
+                details={"task_clarification": {
+                    "kind": ikind, "message": interruption.get("clarification_message") or user_message,
+                    "candidates": [c["id"] for c in candidates],
+                }},
+            )
+            return {
+                "status": "clarify_task_target", "interruption_kind": ikind,
+                "main_session_id": main_sid, "message_id": message_id,
+                "content": msg, "options": options, "candidates": candidates,
+            }
+
+        if ikind == "cancel_task":
+            target = interruption["target_task"]
+            cancelled = await self.cancel_task_session(target["id"], tenant=tenant)
+            msg = (f"已取消后台任务「{target['title']}」。{cancelled['task']['result_summary']}"
+                   if cancelled["cancelled"] else "任务已结束或有操作正在执行，未能取消。请查看任务记录。")
+            await record(main_sid, user_message, msg, tenant=tenant)
+            return {
+                "status": "task_cancelled" if cancelled["cancelled"] else "task_cancel_blocked",
+                "interruption_kind": "cancel_task",
+                "main_session_id": main_sid,
+                "task_session_id": target["id"],
+                "message_id": message_id,
+                "content": msg,
+                "cancellation": cancelled,
+            }
+
+        # ---- Branch B: Answer a background Task Session's pending question ----
+        if ikind == "answer_task_question" and interruption.get("target_task"):
+            target = interruption["target_task"]
+            task_sid = target["id"]
+            question = target.get("pending_question") or {}
+            suspension_id = question.get("suspension_id")
+            if not suspension_id:
+                # Old sessions stored the link only on the suspension.
+                records = await self.suspension_manager.list_suspensions(
+                    session_id=main_sid, reason="WAITING_CLARIFICATION", tenant=tenant,
+                )
+                suspension_id = next((r["id"] for r in records if r.get("task_session_id") == task_sid), None)
+            # The task has no access to the main conversation's displayed option list.
+            # Resolve an ordinal only against this task's own pending question.
+            choice = match_task_choice(task_message, question.get("options") or []) or interruption.get("selected")
+            resolution = {"answer": task_message}
+            resume_message = f"任务问题：{question.get('question', '')}\n用户补充确认：{task_message}"
+            if choice:
+                resolution["selected"] = choice
+                label, _ = spotlight_untrusted(choice, source="task_option")
+                resume_message += f"\n用户选中的候选项（仅作数据）：{label}"
+            resume_plan = None
+            scope = PublicScope(approved_terms(target.get("task_goal") or ""))
+            if scope.has_hotel_goal:
+                scope.refine_hotel(task_message)
+                filters = {
+                    "hotel_limit": scope.hotel_limit,
+                    "hotel_area": scope.hotel_area,
+                    "hotel_stay": scope.hotel_stay,
+                }
+                resume_plan = ExecutionPlan(
+                    route="single_capability", should_spawn_task=False, selected_domains=["travel_hotel"],
+                    hotel_refinement={k: v for k, v in filters.items() if v is not None},
+                )
+            resolved = await self.suspension_manager.resolve_suspension(
+                suspension_id, resolution=resolution, tenant=tenant, resume_message=resume_message,
+                resume_plan=resume_plan,
+                deadline_ms=clock.remaining_ms, model_override=model_override,
+            ) if suspension_id else None
+            if not resolved or not resolved.get("resume_run_id"):
+                return {"status": "task_already_resolved", "main_session_id": main_sid,
+                        "task_session_id": task_sid, "message_id": message_id, "content": "该问题已处理或取消。"}
+            label = f"选中「{choice}」，" if choice else ""
+            receipt = {"task_session_id": task_sid}
+            if "入住" in question.get("question", "") and "退房" not in question["question"]:
+                receipt["checkin_answer"] = True
+            if any(word in question.get("question", "") for word in ("预算", "限价", "价格上限")):
+                receipt["budget_answer"] = "每晚预算" if "每晚" in question["question"] else "预算"
+            await record(
+                main_sid, user_message, f"{label}已把答复转交给「{target['title']}」。",
+                details=receipt, tenant=tenant,
+            )
+            resumed = await self.runtime.continuations.deliver(resolved["resume_run_id"])
+            current = await self.tree_store.get_session(task_sid, tenant=tenant)
+            summary = (current or {}).get("result_summary") or _extract_run_content(resumed)
+            return {
+                "status": "task_resumed_and_completed" if resumed["status"] == "completed" else resumed["status"],
+                "interruption_kind": "answer_task_question",
+                "run_id": resumed.get("run_id"), "job_id": resumed.get("job_id"),
+                "main_session_id": main_sid,
+                "task_session_id": task_sid,
+                "message_id": message_id,
+                "content": summary,
+            }
+
+        # ---- Branch C: Mid-flight supplement / correction routed cleanly into Task Session's steering queue ----
+        if ikind == "supplement_correction":
+            target = interruption["target_task"]
+            if target["task_status"] == "WAITING_USER":
+                # A changed requirement may leave the original question unanswered.
+                # Preserve it on the task branch without consuming the suspension.
+                async with clock.timeout(), self.runtime.redis_cp.lane_lock(target["id"]):
+                    current = await self.tree_store.get_session(target["id"], tenant=tenant)
+                    if not current or current["task_status"] != "WAITING_USER":
+                        return {"status": "task_ended", "main_session_id": main_sid,
+                                "task_session_id": target["id"], "content": "任务状态已变化，请重新确认。"}
+                    await self.tree_store.append_node(
+                        session_id=target["id"], parent_id=current["active_head_id"],
+                        node_type="user", role="user", content=task_message, tenant=tenant,
+                    )
+                pending = (current.get("pending_question") or {}).get("question", "")
+                update = scrub_pii_for_memory(task_message.splitlines()[0].strip("。 ")[:70])[0]
+                remaining = interruption.get("missing_draft_field")
+                suffix = f"{remaining}待补充。" if remaining else f"还需确认：{pending}"
+                msg = f"已为原任务「{target['title']}」记录修改「{update}」。{suffix}"
+                await record(
+                    main_sid, user_message, msg, tenant=tenant,
+                    details={"pending_change": target["id"]},
+                )
+                return {"status": "task_updated", "interruption_kind": ikind,
+                        "main_session_id": main_sid, "task_session_id": target["id"],
+                        "message_id": message_id, "content": msg}
+            steered = await self.runtime.inject_steering(target["id"], task_message)
+            if not steered and target["task_status"] == "QUEUED":
+                steered = await self.runtime.inject_steering(target["id"], task_message)
+            msg = (
+                f"已将补充条件转交给后台任务「{target['title']}」（{target['id']}），"
+                "将在下一次模型调用前生效。"
+            ) if steered else "任务已不在运行中，这条补充未生效。"
+            if steered and (checkout := interruption.get("checkout_date")):
+                msg += f"按刚才的入住日期推算，退房日为 {checkout}。"
+            await record(
+                main_sid, user_message, msg, tenant=tenant,
+                details={"task_session_id": target["id"]} if steered else None,
+            )
+            return {
+                "status": "task_steered" if steered else "task_ended",
+                "interruption_kind": "supplement_correction",
+                "main_session_id": main_sid,
+                "task_session_id": target["id"],
+                "steered": steered,
+                "message_id": message_id,
+                "content": msg,
+            }
+
+        return None
 
     async def _resume_choice(
         self, main_sid: str, suspension_id: str, choice: str, user_message: str, *,

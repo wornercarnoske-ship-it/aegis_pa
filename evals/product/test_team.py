@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from aegis_pa.api.halliday import _key
+from aegis_pa.api.delegation import _key
 from aegis_pa.db.memory import now
 from aegis_pa.memory.assistant import ZONE, ask
 from aegis_pa.memory.contracts import Item, ItemQuery, Page, PersonalRequest
@@ -144,25 +144,25 @@ async def seed(journal, case_id):
 async def qa_turns(app, sources, case):
     """Real HTTP authorization, session and read-only dispatch via ASGI, no external client."""
     cid = case["id"]
-    app.state.settings.halliday_qa_secret = secrets.token_urlsafe(32)
+    app.state.settings.memory_delegation_secret = secrets.token_urlsafe(32)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test/api/"
     ) as client:
         headers = {
-            "Authorization": "Bearer " + app.state.settings.halliday_qa_secret,
+            "Authorization": "Bearer " + app.state.settings.memory_delegation_secret,
             "X-Halliday-Deadline-Ms": "6000",
         }
         if cid != "T23":
-            response = await client.post("memory/qa-grant", headers=auth(app, "studio"))
+            response = await client.post("memory/delegations", headers=auth(app, "studio"))
             response.raise_for_status()
-            headers["X-Halliday-PA-Grant"] = response.json()["grant"]
+            headers["X-Aegis-Read-Grant"] = response.json()["grant"]
         for index, query in enumerate(case["turns"]):
             if cid == "T25" and index:
                 # Revoke the ephemeral delegation between calls, without changing the request.
-                await app.state.redis_cp.cache_take(_key(headers["X-Halliday-PA-Grant"]))
+                await app.state.redis_cp.cache_take(_key(headers["X-Aegis-Read-Grant"]))
             before = len(sources.calls)
             response = await client.post(
-                "halliday/read",
+                "memory/delegated-read",
                 headers=headers,
                 json={
                     "user_id": "other" if cid == "T24" else "owner",

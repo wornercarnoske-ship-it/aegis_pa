@@ -1,5 +1,7 @@
 # Aegis 个人记忆改造方案（Markdown 分层文件 + 旁路索引 + 闲时 Dreaming）
 
+> 这是记忆改造时的历史方案。2026 年 12 月 30 日后，文中旧 QA 桥接路径已退役。当前授权与语音入口见[个人记忆](personal-memory.md)和[语音助理](assistant-voice.md)。
+>
 > 用途：直接交付 Codex 按 Phase 1 → Phase 5 实施的代码改造规格书。
 > 目标仓库：`/Users/vim/PycharmProjects/aegis-pa`（分支：`feature/qa-aegis-readonly`）。
 

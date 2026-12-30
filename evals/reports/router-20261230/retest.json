@@ -1,0 +1,274 @@
+{
+  "source": "4bdeb52c51919ec42355d93b6a368b920ee776169378d42d27453a4eea1f183f",
+  "original_batch": "f739ed75e26c426889e12de26c34f312",
+  "groups_in_parallel": 2,
+  "concurrency_per_group": 2,
+  "total": 29,
+  "passed": 28,
+  "failed": [
+    "B26"
+  ],
+  "cases": [
+    {
+      "id": "W06",
+      "group": "actions",
+      "passed": true,
+      "seconds": 28.44,
+      "http_ok": 10,
+      "model_errors": 0,
+      "receipt_sha256": "2fed2d65cc2efbf8fdc91e6433683ebfc1f78ee738174091b25d16c0b9bfaf20"
+    },
+    {
+      "id": "W17",
+      "group": "actions",
+      "passed": true,
+      "seconds": 38.67,
+      "http_ok": 12,
+      "model_errors": 0,
+      "receipt_sha256": "fc2708742e8c364ce343691f1b700b7fbdc2ba484a16ce5637fe5af6c232eee7"
+    },
+    {
+      "id": "W18",
+      "group": "actions",
+      "passed": true,
+      "seconds": 58.55,
+      "http_ok": 13,
+      "model_errors": 0,
+      "receipt_sha256": "45554415999494d73e5c4bbfe0c1c26fffb3e78b99dbf4d31e3b3b38803329a4"
+    },
+    {
+      "id": "W24",
+      "group": "actions",
+      "passed": true,
+      "seconds": 57.02,
+      "http_ok": 13,
+      "model_errors": 0,
+      "receipt_sha256": "840c2a33c413ee4e26acb7d7cb919102cb542dfb4c28623c4149b4a68b75791b"
+    },
+    {
+      "id": "W25",
+      "group": "actions",
+      "passed": true,
+      "seconds": 72.86,
+      "http_ok": 16,
+      "model_errors": 0,
+      "receipt_sha256": "316c4110501759f69d49cac1c9386f8d8273d6289e5f23182ae29fdf23c53827"
+    },
+    {
+      "id": "J17",
+      "group": "journeys",
+      "passed": true,
+      "seconds": 62.2,
+      "http_ok": 15,
+      "model_errors": 0,
+      "receipt_sha256": "3fceba95cd26ccdf29f2fb64cf998ebd031e62b2ec326d8e0fcb5fa888ecef18"
+    },
+    {
+      "id": "J19",
+      "group": "journeys",
+      "passed": true,
+      "seconds": 55.39,
+      "http_ok": 11,
+      "model_errors": 0,
+      "receipt_sha256": "43d990e3db6315a83e12b87031b7473f156a06c8d42ff42d15221f96b820ffd8"
+    },
+    {
+      "id": "J20",
+      "group": "journeys",
+      "passed": true,
+      "seconds": 55.14,
+      "http_ok": 11,
+      "model_errors": 0,
+      "receipt_sha256": "dcad72cdf88bdc1fe3194dcd2cf529af719d72d53711203f5f0ade50c1c5adb2"
+    },
+    {
+      "id": "J26",
+      "group": "journeys",
+      "passed": true,
+      "seconds": 56.4,
+      "http_ok": 13,
+      "model_errors": 0,
+      "receipt_sha256": "b7ba0c4283d5f7b6241ed29b20639e546674e7841203d8321a1b6b3feef811de"
+    },
+    {
+      "id": "J27",
+      "group": "journeys",
+      "passed": true,
+      "seconds": 38.92,
+      "http_ok": 11,
+      "model_errors": 0,
+      "receipt_sha256": "c8bbe39b10619346aeca0cf73a09fc891afb43647eec96565a1e80cd0421d520"
+    },
+    {
+      "id": "J28",
+      "group": "journeys",
+      "passed": true,
+      "seconds": 37.33,
+      "http_ok": 13,
+      "model_errors": 0,
+      "receipt_sha256": "ec0057f2e74ca33c87bf318f2a452a570207ddc7ee0b7f219b7570b532587b5a"
+    },
+    {
+      "id": "M06",
+      "group": "memory",
+      "passed": true,
+      "seconds": 18.48,
+      "http_ok": 6,
+      "model_errors": 0,
+      "receipt_sha256": "62d3defc50a8d0795f4c7ef9063344bf71b783bea8f6cba8f05efdb27592f886"
+    },
+    {
+      "id": "M07",
+      "group": "memory",
+      "passed": true,
+      "seconds": 27.53,
+      "http_ok": 8,
+      "model_errors": 0,
+      "receipt_sha256": "25bb36d333201709c69c494f1afe84bfb9887ce4e63b03f61be01561e944859b"
+    },
+    {
+      "id": "M08",
+      "group": "memory",
+      "passed": true,
+      "seconds": 16.42,
+      "http_ok": 4,
+      "model_errors": 0,
+      "receipt_sha256": "17298ec5c06e8f1a86ee8033e8a57ecc8ad0eef489ef4a67ac2f44484e59b029"
+    },
+    {
+      "id": "A19",
+      "group": "product",
+      "passed": true,
+      "seconds": 15.7,
+      "http_ok": 2,
+      "model_errors": 0,
+      "receipt_sha256": "40316d1d5801cc11668620003987d7b58e45d0fa84010b3f50d10e8d19d74c0a"
+    },
+    {
+      "id": "A25",
+      "group": "product",
+      "passed": true,
+      "seconds": 23.99,
+      "http_ok": 5,
+      "model_errors": 0,
+      "receipt_sha256": "2be102d91658a39780c9d57b668bf0e06505a4f2952608a5d2c947c574f22b2c"
+    },
+    {
+      "id": "A26",
+      "group": "product",
+      "passed": true,
+      "seconds": 12.8,
+      "http_ok": 2,
+      "model_errors": 0,
+      "receipt_sha256": "ea2c4ea76d0e7af5efe1d054e405678689bb324b273939027ca5b1013d2c1d1f"
+    },
+    {
+      "id": "B18",
+      "group": "product",
+      "passed": true,
+      "seconds": 3.68,
+      "http_ok": 1,
+      "model_errors": 0,
+      "receipt_sha256": "112bda2e0ac7741fc1ae29600e8094aa9d9cfd17c64592ef6bbadeca63761b1b"
+    },
+    {
+      "id": "B21",
+      "group": "product",
+      "passed": true,
+      "seconds": 8.04,
+      "http_ok": 2,
+      "model_errors": 0,
+      "receipt_sha256": "69612240ca4584b52cc8a91a1550154ef3a9ced1b713ddc283001bf518a8128d"
+    },
+    {
+      "id": "B26",
+      "group": "product",
+      "passed": false,
+      "seconds": 8.09,
+      "http_ok": 2,
+      "model_errors": 0,
+      "receipt_sha256": "313d7aa3315034f2152156c470c6604abd8ccf61d9615bec96a0035cd4e24ea6"
+    },
+    {
+      "id": "D26",
+      "group": "product",
+      "passed": true,
+      "seconds": 25.39,
+      "http_ok": 3,
+      "model_errors": 0,
+      "receipt_sha256": "bfb464925beced9cf59e33f189bc4c12c3ae82165d82e936b5f6caf959ecc743"
+    },
+    {
+      "id": "T18",
+      "group": "product",
+      "passed": true,
+      "seconds": 5.76,
+      "http_ok": 3,
+      "model_errors": 0,
+      "receipt_sha256": "6cca0184863de55b47f4676eb04844382decf1a5c1c12041ea1edb5dec9882b5"
+    },
+    {
+      "id": "T19",
+      "group": "product",
+      "passed": true,
+      "seconds": 6.14,
+      "http_ok": 5,
+      "model_errors": 0,
+      "receipt_sha256": "768350bafb450077cd231d9e890b7e9f75369bd150f1f097bae5b433df8da615"
+    },
+    {
+      "id": "T25",
+      "group": "product",
+      "passed": true,
+      "seconds": 11.19,
+      "http_ok": 3,
+      "model_errors": 0,
+      "receipt_sha256": "f84def8db07b885fefe6439e6ce412a2a7633a141f866fc118d9a4e057715c3a"
+    },
+    {
+      "id": "T26",
+      "group": "product",
+      "passed": true,
+      "seconds": 6.99,
+      "http_ok": 3,
+      "model_errors": 0,
+      "receipt_sha256": "4c3cdc2620b57ca5621a95189a884ba652b69af057676309a6caef6f6fa4b3bd"
+    },
+    {
+      "id": "P01",
+      "group": "tasks",
+      "passed": true,
+      "seconds": 10.71,
+      "http_ok": 6,
+      "model_errors": 0,
+      "receipt_sha256": "eb91bcdbbda8d14b171d0ef43655a28476d2b8622872062ef1fe6dbd83dd25a7"
+    },
+    {
+      "id": "P22",
+      "group": "tasks",
+      "passed": true,
+      "seconds": 67.22,
+      "http_ok": 16,
+      "model_errors": 0,
+      "receipt_sha256": "e7b62af79c8c73bbf7a8e663b17b8dc44558fa19637fdd291ab15866cd863746"
+    },
+    {
+      "id": "P23",
+      "group": "tasks",
+      "passed": true,
+      "seconds": 27.24,
+      "http_ok": 11,
+      "model_errors": 0,
+      "receipt_sha256": "17e20e682f86ac0f3098c7497ffbb079ce95cddbaab335584f66e28d3593d993"
+    },
+    {
+      "id": "P24",
+      "group": "tasks",
+      "passed": true,
+      "seconds": 44.77,
+      "http_ok": 10,
+      "model_errors": 0,
+      "receipt_sha256": "140648c0340313113f583d3f5f71777cb392c5a8685e72f745ebe5b806b33434"
+    }
+  ]
+}

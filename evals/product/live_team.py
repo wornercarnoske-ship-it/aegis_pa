@@ -13,7 +13,7 @@ import secrets
 from typing import ClassVar
 
 import httpx
-from aegis_pa.api.halliday import _key
+from aegis_pa.api.delegation import _key
 from aegis_pa.app import create_app
 from aegis_pa.config import Settings
 from aegis_pa.memory.assistant import ask
@@ -325,19 +325,19 @@ async def qa_turns(row, app, sources, meter):
         transport=httpx.ASGITransport(app=app), base_url="http://test/api/"
     ) as client:
         headers = {
-            "Authorization": "Bearer " + state.settings.halliday_qa_secret,
+            "Authorization": "Bearer " + state.settings.memory_delegation_secret,
             "X-Halliday-Deadline-Ms": str(state.settings.team_timeout_ms),
         }
         if cid != "T23":
-            grant = await client.post("memory/qa-grant", headers=auth(app, "studio"))
+            grant = await client.post("memory/delegations", headers=auth(app, "studio"))
             require(grant.status_code == 200, "无法创建本地只读授权")
-            headers["X-Halliday-PA-Grant"] = grant.json()["grant"]
+            headers["X-Aegis-Read-Grant"] = grant.json()["grant"]
         for index, query in enumerate(row["turns"]):
             if cid == "T25" and index:
-                await state.redis_cp.cache_take(_key(headers["X-Halliday-PA-Grant"]))
+                await state.redis_cp.cache_take(_key(headers["X-Aegis-Read-Grant"]))
             before = meter.product_calls, len(sources.calls)
             response = await client.post(
-                "halliday/read",
+                "memory/delegated-read",
                 headers=headers,
                 json={
                     "user_id": "other" if cid == "T24" else "owner",
@@ -394,7 +394,7 @@ async def run_case(row, work, settings, meter):
         AEGIS_ENABLE_LOCAL_MAIL_CAL_SANDBOX=True,
         AEGIS_SESSION_SECRET=secrets.token_urlsafe(32),
         AEGIS_AUTH_PASSPHRASE=secrets.token_hex(16),
-        AEGIS_HALLIDAY_QA_SECRET=secrets.token_urlsafe(32),
+        AEGIS_MEMORY_DELEGATION_SECRET=secrets.token_urlsafe(32),
         AEGIS_MEMORY_EXTRACT=False,
         AEGIS_TEAM_MAX_CALLS=5,
         AEGIS_TEAM_TIMEOUT_MS=90_000,

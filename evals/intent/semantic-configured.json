@@ -1,0 +1,257 @@
+{
+  "started": "2026-12-30T06:40:55.269394+00:00",
+  "python": "3.12.16",
+  "phase": "unified",
+  "live": true,
+  "use_main": false,
+  "concurrency": 1,
+  "intent_sha256": {
+    "__init__.py": "2d37d9b537eb71e7108a8f2e091c2d9915ecdb525cf0040779d02de9698ed8fb",
+    "controls.py": "e3260f63a0c96b856ee260d932114f4715ac472665f6e3be2962d654909bb713",
+    "entities.py": "5cf88c50318c4301c64e89598d6629cfa510741ba8dc98c1087856ffcfb7db55",
+    "privacy.py": "7e61d4f527028a529ec88c8a5253e22c976b9beaeb321d4e635355aa4c71db43",
+    "router.py": "d26aaccbbab0911768a1b4f527de66e6a0d30044f375195362ca48343b7c5adc"
+  },
+  "inputs_sha256": {
+    "speech": "b81e911c56b6806ab93f66bbc787b2cb7af39484c4428b11fcc5acb348456be2",
+    "qa-coverage": "5b1e121283ec9890cc99097b339eec9b1e3d3f22380dbbc5fcfa370e733798ca"
+  },
+  "scores": {
+    "speech": "3/3",
+    "qa-coverage": "2/2"
+  },
+  "suites": {
+    "speech": {
+      "score": "3/3",
+      "total": 3,
+      "needs_live": 0,
+      "requires_probe": 0,
+      "timings_ms": {
+        "p50": 839.26475,
+        "p95": 968.644042
+      }
+    },
+    "qa-coverage": {
+      "score": "2/2",
+      "total": 2,
+      "needs_live": 0,
+      "requires_probe": 0,
+      "timings_ms": {
+        "p50": 1593.773542,
+        "p95": 1949.555875
+      }
+    }
+  },
+  "tested": 5,
+  "needs_live": 0,
+  "requires_probe": 0,
+  "failed": [],
+  "model": {
+    "model_calls": 5,
+    "product_calls": 5,
+    "http_attempts": 6,
+    "http_ok": 5,
+    "http_errors": {
+      "500": 1
+    },
+    "route_retries": 0,
+    "http_retries": 1,
+    "fallbacks": 5,
+    "tiers": {
+      "main": 5
+    },
+    "model_errors": 0
+  },
+  "production_model": {
+    "model_calls": 4,
+    "product_calls": 4,
+    "http_attempts": 4,
+    "http_ok": 4,
+    "http_errors": {},
+    "route_retries": 0,
+    "http_retries": 0,
+    "fallbacks": 4,
+    "tiers": {
+      "main": 4
+    },
+    "model_errors": 0
+  },
+  "probes": {
+    "count": 1,
+    "timings_ms": {
+      "p50": 1648.728917,
+      "p95": 1648.728917
+    },
+    "model": {
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 2,
+      "http_ok": 1,
+      "http_errors": {
+        "500": 1
+      },
+      "route_retries": 0,
+      "http_retries": 1,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0
+    }
+  },
+  "production_ms": {
+    "all": {
+      "p50": 968.644042,
+      "p95": 1949.555875
+    },
+    "model": {
+      "n": 4,
+      "p50": 968.644042,
+      "p95": 1949.555875
+    },
+    "direct": {
+      "n": 1,
+      "p50": 1.626625,
+      "p95": 1.626625
+    },
+    "rule": {
+      "n": 0
+    }
+  },
+  "rows": [
+    {
+      "suite": "speech",
+      "id": "S01",
+      "kind": "qa",
+      "action": "new",
+      "background": false,
+      "intent": "weather",
+      "ok": true,
+      "model_calls": 0,
+      "product_calls": 0,
+      "http_attempts": 0,
+      "http_ok": 0,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 0,
+      "tiers": {},
+      "model_errors": 0,
+      "ms": 1.626625,
+      "path": "direct",
+      "probe": {
+        "kind": "qa",
+        "action": "new",
+        "background": false,
+        "intent": "weather",
+        "ok": true,
+        "model_calls": 1,
+        "product_calls": 1,
+        "http_attempts": 2,
+        "http_ok": 1,
+        "http_errors": {
+          "500": 1
+        },
+        "route_retries": 0,
+        "http_retries": 1,
+        "fallbacks": 1,
+        "tiers": {
+          "main": 1
+        },
+        "model_errors": 0,
+        "ms": 1648.728917
+      },
+      "direct_ok": true
+    },
+    {
+      "suite": "speech",
+      "id": "S02",
+      "kind": "hotel",
+      "action": "new",
+      "background": false,
+      "ok": true,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 839.26475,
+      "path": "model"
+    },
+    {
+      "suite": "speech",
+      "id": "S23",
+      "kind": "agent",
+      "action": "new",
+      "background": true,
+      "ok": true,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 968.644042,
+      "path": "model"
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q01",
+      "kind": "qa",
+      "action": "new",
+      "background": false,
+      "intent": "halliday_knowledge",
+      "ok": true,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 1593.773542,
+      "path": "model"
+    },
+    {
+      "suite": "qa-coverage",
+      "id": "Q04",
+      "kind": "qa",
+      "action": "new",
+      "background": false,
+      "intent": "translation",
+      "ok": true,
+      "model_calls": 1,
+      "product_calls": 1,
+      "http_attempts": 1,
+      "http_ok": 1,
+      "http_errors": {},
+      "route_retries": 0,
+      "http_retries": 0,
+      "fallbacks": 1,
+      "tiers": {
+        "main": 1
+      },
+      "model_errors": 0,
+      "ms": 1949.555875,
+      "path": "model"
+    }
+  ]
+}

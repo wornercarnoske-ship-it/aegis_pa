@@ -85,6 +85,21 @@ def _evidence(progress, name, ok, text):
         progress["sources"].extend(re.findall(r"https?://[^\s)<>]+", text)[:4] or [name])
 
 
+def _worker_scope() -> dict[str, Any]:
+    """Copy approved terms, never private context or links learned by the parent."""
+    scope = public_scope.get()
+    policy = {"terms": list(scope.terms) if scope else []}
+    if scope and scope.voice:
+        # A voice lookup must keep the same query and location checks across both queues.
+        policy.update(
+            voice=True,
+            strict_exfil_guard=scope.strict_exfil_guard,
+            enforce_location=True,
+            hotel_only=scope.hotel_only,
+        )
+    return policy
+
+
 def _scope():
     ctx = get_tenant_context()
     return (
@@ -182,7 +197,7 @@ class SubAgentDispatcher:
         session_id, task_id = task["session_id"], task["id"]
         try:
             data = {
-                "public_terms": list(public_scope.get().terms) if public_scope.get() else [],
+                "public_scope": _worker_scope(),
                 **contract, "session_id": session_id, "role": task["role"],
                 "tool_name": tool_name, "tool_args": tool_args,
                 "max_steps": max(1, min(6, int(max_steps))),
@@ -233,7 +248,7 @@ class SubAgentDispatcher:
         async with self.db.session() as db:
             for key, (role, contract, deps, options) in jobs.items():
                 payload = dict(contract=contract, deps=deps, options=options,
-                               terms=public_scope.get().terms if public_scope.get() else [],
+                               public_scope=_worker_scope(),
                                budget_id=current_budget.get())
                 task_id = "sub_" + uuid.uuid4().hex
                 sealed = (self.pool.vault.encrypt_json(self.pool.binding("graph", task_id), payload)
@@ -287,7 +302,7 @@ class SubAgentDispatcher:
         inputs = {k: {"completed_findings": v["completed_findings"][:3],
                       "summary": v["result_text"][:500], "sources": v["sources"][:5]}
                   for k, v in dependencies.items()}
-        token = public_scope.set(PublicScope(data["terms"]))
+        token = public_scope.set(PublicScope(**data["public_scope"]))
         try:
             with budget_scope(data["budget_id"]):
                 await self._launch(self._to_dict(row), Deadline.restore(row.expires_at), data["contract"],
@@ -399,7 +414,7 @@ class SubAgentDispatcher:
 
         beat = asyncio.create_task(heartbeat()) if rec.batch_id and not job else None
         progress["started_at"] = stamp.isoformat()
-        scope_token = public_scope.set(PublicScope(data.pop("public_terms", [])))
+        scope_token = public_scope.set(PublicScope(**data.pop("public_scope")))
         try:
             if not clock.remaining_ms:
                 raise TimeoutError
