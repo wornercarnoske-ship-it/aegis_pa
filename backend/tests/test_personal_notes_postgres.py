@@ -7,12 +7,16 @@ import secrets
 import httpx
 import pytest
 import respx
-from sqlalchemy import text
+from pa_model_fixture import add, read, script
+from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 from workbench import auth
 
 from aegis_pa.app import create_app
 from aegis_pa.config import Settings
+from aegis_pa.db.memory import Profile
+from aegis_pa.db.models import TenantDocumentRecord
+from aegis_pa.memory.markdown_memory import INDEX, USER
 from aegis_pa.tenancy import tenant_scope
 
 
@@ -87,7 +91,8 @@ async def test_postgres_personal_notes(tmp_path):
             assert (await client.get(path)).json()["content"] == "下周五复评"
             assert (await client.delete("sources/" + source)).is_success
             assert "不可" in (await client.get(path)).json()["title"]
-            # Check PostgreSQL JSON/recursive filtering, not just the SQLite FTS path.
+            # 已有一条钥匙笔记，停车记录是第二条。保留真实的存储和历史过滤流程。
+            script(app.state, *add("车停在 B2 的 365 号"), *read("n2"))
             for i, message in enumerate(("记一下车停在 B2 的 365 号。", "车停在哪儿？")):
                 reply = await client.post(
                     "http://local/api/main/message",
@@ -98,8 +103,39 @@ async def test_postgres_personal_notes(tmp_path):
                 history = app.state.history_recall
                 assert not (await history.search(query="365"))["matches"]
                 sid = reply.json()["main_session_id"]
-                assert "365" not in str(await app.state.tree_store.get_context_path(sid))
-                assert "365" in str(await app.state.tree_store.get_branch_path(sid))
+                # 只核对私人内容，随机 ID 或时间戳的微秒部分也可能包含 365。
+                context = await app.state.tree_store.get_context_path(sid)
+                assert len(context) == 4
+                assert all(
+                    node["content"] == "[私人记录已隐藏]" and not node["details"]
+                    for node in context
+                )
+                assert "365 号" not in str(context)
+                branch = await app.state.tree_store.get_branch_path(sid)
+                assert "B2 的 365 号" in branch[-1]["content"]
+                # 新版笔记和偏好写入 Markdown，书签和历史偏好仍由各自的表隔离。
+                async with db.session() as conn:
+                    rows = await conn.scalars(
+                        select(TenantDocumentRecord).where(
+                            TenantDocumentRecord.doc_key.in_((INDEX, USER))
+                        )
+                    )
+                    docs = {row.doc_key: row for row in rows}
+                    assert note["id"] in docs[INDEX].content
+                    assert preference["value"] in docs[USER].content
+                    legacy_id = secrets.token_hex(16)
+                    conn.add(
+                        Profile(
+                            id=legacy_id,
+                            tenant_id=owner,
+                            user_id="owner",
+                            context="default",
+                            fact_key=preference["fact_key"],
+                            value="每晚600元",
+                            status="superseded",
+                            origin="user",
+                        )
+                    )
             assert not external.calls
         # Deliberately omit application filters here to test the database policy itself.
         for tenant, user, expected in [
@@ -110,8 +146,10 @@ async def test_postgres_personal_notes(tmp_path):
             with tenant_scope(tenant_id=tenant, user_id=user):
                 async with db.session() as conn:
                     for table, key in [
-                        ("pa_personal_notes", note["id"]),
-                        ("pa_profile_revisions", saved["id"]),
+                        ("tenant_documents", docs[INDEX].id),
+                        ("tenant_documents", docs[USER].id),
+                        ("pa_personal_notes", ref["id"]),
+                        ("pa_profile_revisions", legacy_id),
                         ("pa_sources", source),
                     ]:
                         assert (

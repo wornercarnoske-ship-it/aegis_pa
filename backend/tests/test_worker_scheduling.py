@@ -180,9 +180,9 @@ async def test_web_replay_follows_checkpoint_even_when_broker_result_is_gone(tmp
         h = app.state
         broker = queue(h)
         worker = HarnessWorker(broker=broker, runtime=h.runtime)
-        # Use a durable write. Clock replies now bypass the worker entirely.
+        # 首次请求固定走主会话队列，重放沿用普通消息接口。
         data = {"content": "请记住我周末喜欢徒步", "message_id": "same-turn"}
-        first = (await client.post("main/message", json=data)).json()
+        first = (await client.post("main/message", json={**data, "allow_task_spawn": False})).json()
         assert first["status"] == "run_queued"
         sid = first["main_session_id"]
         before = (await client.post(f"sessions/{sid}/messages", json=data)).json()

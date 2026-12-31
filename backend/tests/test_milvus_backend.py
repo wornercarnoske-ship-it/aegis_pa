@@ -188,12 +188,15 @@ async def test_pg_migration_revision_fence_and_daily_memory(tmp_path):
     uri = os.environ["AEGIS_TEST_MILVUS_URI"]
     cfg = Settings(
         _env_file=None,
+        AEGIS_PERSONAL_MEMORY_MODE="legacy",
         AEGIS_VECTOR_BACKEND="milvus",
         MILVUS_URI=uri,
         MILVUS_MEMORY_COLLECTION="memory_" + suffix,
         MILVUS_KB_COLLECTION="kb_" + suffix,
     )
-    db = DatabaseManager(os.environ["AEGIS_TEST_DATABASE_URL"])
+    db = DatabaseManager(
+        os.environ["AEGIS_TEST_DATABASE_URL"], personal_memory_mode=cfg.personal_memory_mode
+    )
     await db.init_schema()
     vault = CredentialVault(uuid.uuid4().hex)
     enc = LocalEmbeddingService(enable_onnx=False)
@@ -211,7 +214,7 @@ async def test_pg_migration_revision_fence_and_daily_memory(tmp_path):
     )
     query = Query(query=paragraph, rerank=False)
     legacy = Journal(
-        db, vault, enc, Settings(_env_file=None, AEGIS_VECTOR_BACKEND="pgvector"), None, None
+        db, vault, enc, cfg.model_copy(update={"aegis_vector_backend": "pgvector"}), None, None
     )
     current = Journal(db, vault, enc, cfg, None, None, vector_backend=mv)
     old_store = MemoryStore(db=db, workspace_dir=tmp_path, embeddings=enc)

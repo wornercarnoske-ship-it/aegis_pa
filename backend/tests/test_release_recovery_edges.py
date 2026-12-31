@@ -54,7 +54,11 @@ async def admin_journal(integrated):
     state, page, _ = integrated
     shared = state.journal
     schema = "page_" + uuid4().hex
-    db = DatabaseManager(state.settings.database_url, enable_pgvector=False)
+    db = DatabaseManager(
+        state.settings.database_url,
+        enable_pgvector=False,
+        personal_memory_mode=state.settings.personal_memory_mode,
+    )
     async with shared.db.engine.begin() as conn:
         await conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
 

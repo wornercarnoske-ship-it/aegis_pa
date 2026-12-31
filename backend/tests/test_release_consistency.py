@@ -223,7 +223,11 @@ async def test_missing_physical_vectors_in_same_generation_are_repaired(integrat
 async def test_pgvector_rollback_rebuilds_milvus_only_daily_rows(integrated, tmp_path):
     state, _, _ = integrated
     item = await state.memory_store.write_memory(content="下次出差请优先选择靠窗座位。")
-    db = DatabaseManager(state.settings.database_url, enable_pgvector=True)
+    db = DatabaseManager(
+        state.settings.database_url,
+        enable_pgvector=True,
+        personal_memory_mode=state.settings.personal_memory_mode,
+    )
     try:
         await db.init_schema()
         j = state.journal
@@ -231,7 +235,7 @@ async def test_pgvector_rollback_rebuilds_milvus_only_daily_rows(integrated, tmp
             db,
             j.archive.vault,
             j.encoder,
-            Settings(_env_file=None, AEGIS_VECTOR_BACKEND="pgvector"),
+            state.settings.model_copy(update={"aegis_vector_backend": "pgvector"}),
             j.router,
             j.registry,
         )
