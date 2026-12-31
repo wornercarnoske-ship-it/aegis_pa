@@ -899,14 +899,17 @@ def register_memory_tools(registry: ToolRegistry, memory_store: MemoryStore) -> 
                 )
             except ValueError:
                 return ToolOutcome(content="无法核实本人偏好，未保存。", ok=False)
+            # Echo the persisted, scrubbed value, including any unit the owner
+            # actually supplied. The proposal and the active profile are distinct.
+            value = entry["value"]
             if entry["status"] == "candidate":
-                return ToolOutcome(
-                    content="已记录为待确认偏好，尚未生效。",
-                    details={"card_type": "memory_write", **entry},
-                    provenance="private_memory",
-                )
+                receipt = f"已将「{value}」记录为待确认偏好，尚未生效。"
+            elif scoped:
+                receipt = f"已保存本次会话例外「{value}」。"
+            else:
+                receipt = f"已保存本人偏好「{value}」。"
             return ToolOutcome(
-                content="已保存本次会话例外。" if scoped else "已保存本人偏好。",
+                content=receipt,
                 details={"card_type": "memory_write", **entry},
                 provenance="private_memory",
             )
@@ -982,7 +985,7 @@ def register_memory_tools(registry: ToolRegistry, memory_store: MemoryStore) -> 
             parameters={
                 "type": "object",
                 "properties": {
-                    "content": {"type": "string", "description": "清晰简洁的事实或偏好描述"},
+                    "content": {"type": "string", "description": "逐字摘录本人本轮给出的事实或偏好，保留数值和单位，不补充原文没有的条件。"},
                     "category": {"type": "string", "enum": ["preference", "fact", "contact", "intent"]},
                     "fact_key": {
                         "type": "string",

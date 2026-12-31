@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, desc, func, select
 
-from aegis_pa.api.assistant import workbench_reply
+from aegis_pa.api.assistant import RequestTimezone, workbench_reply
 from aegis_pa.api.auth import (
     COOKIE_NAME,
     clear_auth_cookie,
@@ -70,6 +70,7 @@ class SwitchHeadRequest(BaseModel):
 
 
 class SendMessageRequest(BaseModel):
+    timezone: RequestTimezone | None = None
     content: str = Field(min_length=1, max_length=32_000)
     mode: Literal["send", "steer", "followup"] = "send"
     parent_node_id: str | None = None
@@ -78,6 +79,7 @@ class SendMessageRequest(BaseModel):
 
 
 class MainMessageRequest(BaseModel):
+    timezone: RequestTimezone | None = None
     parent_node_id: str | None = None
     content: str = Field(min_length=1, max_length=32_000)
     main_session_id: str | None = None
@@ -385,7 +387,7 @@ async def post_message(
     if sess["session_kind"] == "main":
         result = await send_main_message(MainMessageRequest(
             content=body.content, main_session_id=session_id, message_id=body.message_id,
-            model_override=body.model_override, parent_node_id=body.parent_node_id,
+            model_override=body.model_override, parent_node_id=body.parent_node_id, timezone=body.timezone,
         ), request, str(x_deadline_ms) if x_deadline_ms is not None else None)
         return {
             **result, "session_id": session_id, "action": result["status"],
@@ -691,6 +693,7 @@ async def send_main_message(
             user_message=body.content,
             assistant_handler=partial(
                 workbench_reply, request.app.state, source_id=body.message_id, model_override=body.model_override,
+                timezone=body.timezone,
             ),
             main_session_id=body.main_session_id,
             parent_node_id=body.parent_node_id,

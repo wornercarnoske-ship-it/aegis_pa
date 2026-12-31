@@ -19,6 +19,7 @@ from aegis_pa.runtime.compaction import StructuredCompactor, is_context_error
 from aegis_pa.runtime.context_projector import ContextProjector, ProjectionStats
 from aegis_pa.runtime.forecast_context import comparison_context
 from aegis_pa.runtime.hooks import HookRegistry, ModelCallContext
+from aegis_pa.runtime.resident_actions import REVIEW_ACTIONS
 from aegis_pa.runtime.run_state import RunState, TurnState, usage_dict
 from aegis_pa.runtime.task_dialog import draft_time_guidance
 from aegis_pa.runtime.time_questions import asks_interval
@@ -29,6 +30,11 @@ def dynamic_guidance(plan: dict[str, Any] | None) -> str:
     notes = []
     if action := plan.get("resident_action"):
         notes.append(f"当前操作 {action}。以当前分支最新修订与真实回执为准。")
+        if action in REVIEW_ACTIONS:
+            notes.append(
+                "本轮只在对话中回答，没有可调用的工具。用户问邮件怎么写时，直接给出主题和可复制的正文。"
+                "只使用用户提供的事实，缺少的细节留空或请收件人确认。不要输出调用标记或声称已发送。"
+            )
     elif plan.get("advice_only") and plan.get("history_review_note") == "quoted_translation":
         notes.append(
             "用户上一轮要求翻译，本轮已提供原文。将标签中的外部文字整体翻译为中文，"

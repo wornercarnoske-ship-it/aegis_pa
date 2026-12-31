@@ -16,7 +16,7 @@ from aegis_pa.infra.queue_backend import require_delivery
 from aegis_pa.llm.router import LLMResponse
 from aegis_pa.runtime.approval_dialog import guard_requests
 from aegis_pa.runtime.hooks import HookRegistry, ToolExecContext
-from aegis_pa.runtime.public_review import search_records
+from aegis_pa.runtime.public_review import search_records, verified_travel_brief
 from aegis_pa.runtime.public_search import SEARCH_TOOLS, public_scope
 from aegis_pa.runtime.read_evidence import READ_TOOLS, limited_request
 from aegis_pa.runtime.receipt_evidence import receipt_line
@@ -77,6 +77,43 @@ def _read_key(call: PreparedCall) -> tuple[str, str] | None:
             if instant.tzinfo:
                 args[key] = instant.astimezone(UTC).isoformat()
     return name, json.dumps(args, sort_keys=True, ensure_ascii=False)
+
+
+def _restore_hotel_quote(call: PreparedCall, prompt: str) -> None:
+    """Remove an inferred billing period only when this restores the owner's quote."""
+    value = call.parsed_args.get("content")
+    if (not isinstance(value, str) or call.parsed_args.get("category", "preference") != "preference"
+            or "每晚" not in value or not re.search(r"酒店|住宿", value)):
+        return
+    owner = re.sub(r"\s+", "", prompt).casefold()
+    if re.sub(r"\s+", "", value).casefold() in owner:
+        return
+    literal = re.sub(r"每晚(?=\s*\d)", "", value, count=1)
+    if re.sub(r"\s+", "", literal).casefold() in owner:
+        call.parsed_args["content"] = literal
+        call.tool_call.arguments = json.dumps(call.parsed_args, ensure_ascii=False)
+
+
+def _preference_receipt(result: FinalizedToolResult, turn: TurnState) -> str:
+    """Return a receipt only for the current owner's completed profile write."""
+    data = result.details
+    if (
+        not result.ok or result.tool_name != "memory_remember" or result.risk_level != "W1"
+        or result.provenance != "private_memory" or data.get("card_type") != "memory_write"
+        or data.get("status") not in ("active", "candidate")
+        or not turn.request_id or data.get("source_node") != turn.request_id
+    ):
+        return ""
+    return result.content
+
+
+def _only_preference(turn: TurnState) -> bool:
+    """A compound request still needs its remaining work and a final answer."""
+    if turn.successful - {"memory_remember", "tool_search", "load_skill"}:
+        return False
+    prompt = (turn.prompt or "").strip().rstrip("。.")
+    match = re.match(r"^(?:请)?(?:帮我)?(?:长期|永久)?(?:记住|记下|记录一下|保存)[，,：:\s]*", prompt)
+    return bool(match and not re.search(r"[，,。；;！？!?\n]|顺便|同时|然后|再帮|并|另外|还要", prompt[match.end():]))
 
 
 def _dictated_email(prompt: str, args: dict) -> bool:
@@ -164,6 +201,7 @@ class ToolStep:
             } or None,
         )
         immediate = [call for call in ctx.prepared if not call.needs_approval]
+        preference_receipt = ""
         if immediate:
             from aegis_pa.runtime.agent_pool import until_cancelled
             with traced_span("agent.tool_batch", {"tool_count": len(immediate)}):
@@ -178,8 +216,12 @@ class ToolStep:
                 for call, result in zip(immediate, results, strict=True):
                     if result.ok and (key := _read_key(call)) and self.registry.builtin(key[0]) is call.spec:
                         turn.completed_reads.add(key)
-            for result in results:
+            for call, result in zip(immediate, results, strict=True):
                 await self._record(run, turn, result, turn_id)
+                if not run.is_task and call.spec is not None and call.spec is self.registry.builtin("memory_remember"):
+                    preference_receipt = _preference_receipt(result, turn)
+                    if preference_receipt:
+                        turn.receipt_lines.append((result.tool_name, preference_receipt))
             meaningful_ok = any(
                 r.ok and not (r.tool_name == "tool_search" and r.content.strip() == "[]")
                 for r in results
@@ -255,6 +297,10 @@ class ToolStep:
             return "awaiting_approval"
         if await run.apply_steering():
             turn.errors = 0
+        elif run.is_task and not approvals and turn.hotel_lookup:
+            turn.receipt_answer = verified_travel_brief(turn)
+        elif preference_receipt and len(immediate) == 1 and not approvals and _only_preference(turn):
+            turn.receipt_answer = preference_receipt
         if turn.errors >= 3:
             await run.emit(
                 "harness_guard",
@@ -404,6 +450,9 @@ class ToolStep:
                 call.blocked_reason = "用户要求在对话中拟稿，未保存到邮箱。请直接展示文案。"
                 call.needs_approval = False
                 continue
+            if call.tool_call.name == "memory_remember":
+                # Normalize before computing the per-request W1 idempotency key.
+                _restore_hotel_quote(call, turn.prompt or "")
             if call.risk_level == "W1":
                 # 同一项用户请求内，换步骤号重试仍然只允许一次写入。
                 call.action_id = compute_action_id(run.session_id, turn.request_id or run.budget_id or run.run_id,
@@ -609,9 +658,14 @@ class ToolStep:
                 line = receipt_line(
                     result.tool_name, result.provenance, result.details,
                     prices=turn.prices, source_id=result.tool_call_id,
+                    forecast_date=turn.forecast_date,
                 )
                 if line:
                     turn.receipt_lines.append((result.tool_name, line))
+                    if result.tool_name == "hotel_search":
+                        turn.hotel_lookup = (result.details.get("city"), result.details.get("area") or "")
+                        turn.hotel_ceiling = result.details.get("max_price_cny")
+                        turn.hotel_provider = result.details.get("provider") or ""
                 if run.is_task and result.provenance == "public_web" and len(turn.search_records) < 10:
                     turn.search_records.extend(search_records(result.tool_name, result.details))
             if result.tool_name == "email_search" and not turn.limited:

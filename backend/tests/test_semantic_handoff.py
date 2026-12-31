@@ -330,6 +330,107 @@ async def test_R04_invalid_responses_never_dispatch(sandbox, monkeypatch, payloa
     assert len(calls) == 2 and await broker.dequeue_fair("none") is None
 
 
+@pytest.mark.parametrize("entry", [MAIN, STREAM])
+@pytest.mark.parametrize("repair", [
+    '{"intents":["weather","hotel"]}',
+    model_gateway.ModelServiceError(502, "upstream_error", "unavailable", "test"),
+    TimeoutError(),
+])
+async def test_compound_router_failure_asks_once_without_dispatch(sandbox, monkeypatch, entry, repair):
+    from unittest.mock import AsyncMock
+
+    state, client, broker = sandbox
+    choose = AsyncMock(side_effect=[
+        '{"intent":"assistant","capability":"synthesis","sub_tasks":[{"kind":"compose_mail"}]}',
+        repair,
+    ])
+    monkeypatch.setattr("aegis_pa.qa.orchestrator.pipeline._pick_route", choose)
+    text = "帮我在后台做一份北京明天天气、茅台和英伟达股价、北京国贸附近酒店的简报"
+    body = ({"content": text, "message_id": "brief"} if entry == MAIN
+            else {"text": text, "turn_id": "brief"})
+    for _ in range(2):
+        response = await client.post(entry, json=body)
+        result = response.json() if entry == MAIN else frames(response)[-1]
+        assert response.is_success and result["route"] == "clarification"
+        assert not result.get("error_code") and not result.get("task_id")
+    assert choose.await_count == 2
+    assert await broker.dequeue_fair("none") is None
+    assert not await state.hitl_manager.list_actions()
+
+
+@pytest.mark.parametrize("entry", [MAIN, STREAM])
+async def test_explicit_public_snapshot_is_queued_once_without_semantic_selection(sandbox, monkeypatch, entry):
+    from unittest.mock import AsyncMock
+
+    state, client, _ = sandbox
+    choose = AsyncMock(side_effect=AssertionError("owner supplied every subject"))
+    monkeypatch.setattr("aegis_pa.intent.router.select_route", choose)
+    text = "帮我在后台做一份北京天气、茅台和英伟达股价、北京国贸附近酒店的简报"
+    body = ({"content": text, "message_id": "brief"} if entry == MAIN
+            else {"text": text, "turn_id": "brief"})
+    for _ in range(2):
+        res = await client.post(entry, json=body)
+        result = res.json() if entry == MAIN else frames(res)[-1]
+        assert result["route"] == "background" and result["tokens"] == 0
+    sid = (await state.tree_store.get_or_create_main_session())["id"]
+    task, = await state.orchestrator.list_active_tasks(sid)
+    assert task["task_goal"] == text
+    choose.assert_not_awaited()
+
+
+def test_public_brief_requires_exact_public_subjects_and_explicit_background():
+    from aegis_pa.intent import local_decision
+
+    text = "请在后台生成一份上海天气、上海静安寺附近酒店、苹果和腾讯股价的报告"
+    assert local_decision(text, {})["capability"] == "synthesis"
+    for old, new in (
+        ("在后台", ""), ("苹果", "未知标的"), ("静安寺", "我的日历"),
+        ("上海天气", "北京天气"), ("酒店", "酒店价格和评分"), ("股价", "股价和新闻"),
+    ):
+        plan = local_decision(text.replace(old, new), {})
+        assert not plan or not plan["background"]
+
+
+@pytest.mark.parametrize("entry", [MAIN, STREAM])
+@pytest.mark.parametrize("stall", [1, 2])
+async def test_unresponsive_brief_selector_leaves_time_for_clarification(sandbox, monkeypatch, entry, stall):
+    state, client, broker = sandbox
+    calls = 0
+    cancelled = asyncio.Event()
+
+    async def choose(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls != stall:
+            return '{"intents":["weather","hotel"]}'
+        try:
+            await asyncio.sleep(10)
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr("aegis_pa.qa.orchestrator.pipeline._pick_route", choose)
+    text = "给我做北京天气和股价简报"
+    body = ({"content": text, "message_id": "stalled"} if entry == MAIN
+            else {"text": text, "turn_id": "stalled"})
+    res = await client.post(entry, headers={"X-Halliday-Deadline-Ms": "1800"}, json=body)
+    last = res.json() if entry == MAIN else frames(res)[-1]
+    assert last["route"] == "clarification" and not last.get("error_code")
+    assert calls == stall and cancelled.is_set()
+    assert not await state.hitl_manager.list_actions() and not await broker.dequeue_fair("test")
+
+
+async def test_ambiguous_two_city_lodging_needs_no_model(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    choose = AsyncMock(side_effect=AssertionError("city is unresolved"))
+    monkeypatch.setattr("aegis_pa.intent.router.select_route", choose)
+    ctx = {"recent_turns": [{"route": "weather", "question": "北京和上海明天天气怎么样？"}]}
+    plan = await decide("那边 600 元以内的酒店", context=ctx)
+    assert plan["action"] == "clarify" and "城市" in plan["question"]
+    assert not plan["slots"] and not plan["background"]
+    choose.assert_not_awaited()
+
+
 async def test_R05_frozen_four(monkeypatch):
     from evals.intent.cases import cases, context_for, mismatches
 

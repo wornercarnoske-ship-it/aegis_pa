@@ -80,6 +80,11 @@ def project(nodes: list[dict], now: float) -> dict:
                 route=meta["route"],
                 details={"pending": pending},
             )
+            # Keep a task reference on the branch, outside of QA history. A
+            # fast task may have left the active list by the next utterance.
+            if (not meta["interrupted"] and meta["route"] in {"background", "mixed", "task_control"}
+                    and details.get("task_session_id")):
+                turn["task_session_id"] = details["task_session_id"]
     return {"turns": list(turns.values())[-5:]}
 
 

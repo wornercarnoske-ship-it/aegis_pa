@@ -64,6 +64,8 @@ async def test_proxy_policy_and_history(tmp_path):
         assert receipt["cancelled_pending_approvals"][0]["action_id"] == call.action_id
         path = await h.tree_store.get_branch_path(run.session_id)
         assert path[-1]["tool_name"] == "email_send" and path[-1]["details"]["rejected"]
+        assert path[-1]["meta"]["risk_level"] == "W2"
+        assert path[-1]["meta"]["hitl_decision"] == "reject" and not path[-1]["meta"]["ok"]
         for name in ("pay", "memory_remember", "call_deferred_tool"):
             ctx = await step._prepare(run, turn, LLMResponse(tool_calls=[proxy(name, {})]), "r_s1")
             assert ctx.prepared[0].blocked_reason

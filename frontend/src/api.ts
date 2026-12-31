@@ -188,7 +188,8 @@ export const api = {
     main_session_id: string,
     message_id: string,
     content: string,
-    model_override?: string | null
+    model_override?: string | null,
+    timezone?: string
   ) =>
     apiFetch<{
       status: string;
@@ -201,7 +202,7 @@ export const api = {
       options?: string[];
     }>("/api/main/message", {
       method: "POST",
-      body: JSON.stringify({ main_session_id, message_id, content, model_override }),
+      body: JSON.stringify({ main_session_id, message_id, content, model_override, timezone }),
     }),
   listTasks: (parent?: string) =>
     apiFetch<{ tasks: SessionItem[] }>(
@@ -272,6 +273,7 @@ export const api = {
     payload: {
       content: string;
       mode?: "send" | "steer" | "followup";
+      timezone?: string;
       parent_node_id?: string | null;
       model_override?: string | null;
     }

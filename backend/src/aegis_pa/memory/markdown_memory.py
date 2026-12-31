@@ -219,13 +219,14 @@ def _warn_legacy_index(_revision: str) -> None:
     logging.getLogger(__name__).warning("发现非标准记忆目录，等待 Dreaming 迁移")
 
 
-def prefix_index(text: str) -> str:
+def prefix_index(text: str, *, allow_legacy: bool = False) -> str:
     """只投影有效目录行，混排旧文件由 Dreaming 在同一事务中归档。"""
     try:
         parse_index(text)
         return text
     except ValueError:
-        _warn_legacy_index(digest(get_tenant_context().namespace + "\0" + text))
+        if not allow_legacy:
+            _warn_legacy_index(digest(get_tenant_context().namespace + "\0" + text))
     entries = {}
     for line in text.splitlines():
         try:

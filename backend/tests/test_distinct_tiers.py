@@ -14,6 +14,13 @@ from aegis_pa.llm.gateway import UpstreamEndpoint
 from aegis_pa.llm.router import LLMRouter, _distinct_tiers
 
 
+def test_default_fast_and_main_use_qwen4(monkeypatch):
+    monkeypatch.delenv("MODEL_MAIN_NAME", raising=False)
+    monkeypatch.delenv("MODEL_FAST_NAME", raising=False)
+    cfg = Settings(_env_file=None)
+    assert cfg.model_fast_name == cfg.model_main_name == "qwen4-35b-a3b"
+
+
 def test_aliases_preserve_requested_tier_and_genuine_fallbacks():
     primary = UpstreamEndpoint(id="a", tier="main", base_url="https://test.invalid")
     secondary = replace(primary, id="b", tier="fast")

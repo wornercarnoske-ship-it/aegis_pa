@@ -23,11 +23,11 @@ from aegis_pa.harness.observability import (
 from aegis_pa.harness.safety import TurnTaintState
 from aegis_pa.infra.queue_backend import TaskQueueBackend, delivery_guard, require_delivery
 from aegis_pa.infra.redis_client import RedisControlPlane
-from aegis_pa.llm.router import LLMRouter
+from aegis_pa.llm.router import LLMResponse, LLMRouter
 from aegis_pa.runtime.answer_step import (
     _detect_missing_required_tool as _detect_missing_required_tool,
 )
-from aegis_pa.runtime.answer_step import accept_answer
+from aegis_pa.runtime.answer_step import accept_answer, is_text_only_review
 from aegis_pa.runtime.approval_dialog import requests_draft_send
 from aegis_pa.runtime.budget import BudgetExceeded, budget_scope
 from aegis_pa.runtime.capabilities import CapabilityRegistry
@@ -46,6 +46,7 @@ from aegis_pa.runtime.hooks import (
 )
 from aegis_pa.runtime.model_step import ModelStep, dynamic_guidance
 from aegis_pa.runtime.preflight import ExecutionPlan
+from aegis_pa.runtime.public_review import brief_request
 from aegis_pa.runtime.resident_actions import permitted_tools
 from aegis_pa.runtime.run_lifecycle import RunLifecycle
 from aegis_pa.runtime.run_results import close_reservation
@@ -654,6 +655,7 @@ class AgentRuntime:
         await self._open_turn(run, turn)
         for step in range(1, self.settings.harness_max_turns + 1):
             run.step = step
+            turn.receipt_answer = ""
             if not await lifecycle.checkpoint():
                 return "interrupted"
             if run.controller.cancel_event.is_set():
@@ -662,8 +664,11 @@ class AgentRuntime:
                 turn.completed_reads.clear()
             if aborted := await model.check_budget(run):
                 return aborted
-            if step == 1 and run.plan and run.plan.time_conversion and turn.prompt:
-                from aegis_pa.llm.router import LLMResponse, ToolCallItem
+            brief = brief_request(run, turn, self.tool_registry) if step == 1 and run.is_task else None
+            if brief is not None:
+                response = brief
+            elif step == 1 and run.plan and run.plan.time_conversion and turn.prompt:
+                from aegis_pa.llm.router import ToolCallItem
 
                 spec = self.tool_registry.builtin("datetime_calc")
                 if not spec or spec.risk_level != "R0" or self.tool_registry.get_spec("datetime_calc") is not spec:
@@ -695,8 +700,6 @@ class AgentRuntime:
                         recent = await run.tree.get_recent_branch(run.session_id, run.head, limit=32)
                         fallback = timed_receipt(turn.prompt or "", recent, turn.successful)
                     if fallback:
-                        from aegis_pa.llm.router import LLMResponse
-
                         response = LLMResponse(content=fallback, model="verified-receipt")
                         turn.receipt_answer = fallback
                     elif not isinstance(timeout, ResponseHeaderTimeout):
@@ -722,7 +725,7 @@ class AgentRuntime:
             if await run.apply_steering():
                 continue
             try:
-                if response.tool_calls:
+                if response.tool_calls and not is_text_only_review(run, turn):
                     if turn.evidence_retries:
                         # Verification permits a rewrite only. Do not run
                         # additional calls even if a model ignores tools=[].
@@ -730,6 +733,7 @@ class AgentRuntime:
                     status = await tools.execute(run, turn, response)
                     if (
                         status is None
+                        and not turn.receipt_answer
                         and self.settings.harness_max_turns >= 3
                         and step == self.settings.harness_max_turns - 1
                     ):
@@ -737,16 +741,20 @@ class AgentRuntime:
                             "[Harness Budget Notice] 仅剩最后 1 步执行预算，请勿再调用工具，"
                             "请直接基于已有工具结果给出完整、简洁的最终答复，并说明未完成或受限项。"
                         )
-                else:
-                    status = await accept_answer(
-                        run,
-                        turn,
-                        response,
-                        hooks=self.hooks,
-                        router=self.llm_router,
-                        projector=self.projector,
-                        can_retry=step < self.settings.harness_max_turns,
-                    )
+                    if status is not None:
+                        return status
+                    if not turn.receipt_answer:
+                        continue
+                    response = LLMResponse(content=turn.receipt_answer, model="verified-receipt")
+                status = await accept_answer(
+                    run,
+                    turn,
+                    response,
+                    hooks=self.hooks,
+                    router=self.llm_router,
+                    projector=self.projector,
+                    can_retry=step < self.settings.harness_max_turns,
+                )
             except SteeringPending:
                 continue
             if status is not None:

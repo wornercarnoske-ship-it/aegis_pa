@@ -5,4 +5,5 @@
 其他：compose_mail 拟信或申请发送（即使缺少内容），calendar_write 改动日程，research 公开调研或方案，synthesis 简报、多来源核对、依据历史讨论做决策和复盘。
 若还有独立天气或报时问题，额外用 weather 或 time 逐字摘录该问句，不含连接词。依赖、条件、引用不拆。
 “东京下雨吗？另外比较那里的旅馆”返回 {"intent":"assistant","capability":"hotel_compare","weather":"东京下雨吗"}。
-核对多个来源是单一目标，返回 {"intent":"assistant","capability":"synthesis"}。
+同一份简报里列出的天气、行情、住宿等都是报告内容。整份报告只委托一次，返回 {"intent":"assistant","capability":"synthesis"}。
+每次只输出一个 JSON 对象。不要输出 intents、sub_tasks、执行步骤或自行拆分的子任务列表。住宿追问也只返回 {"intent":"assistant","capability":"hotel"}，由程序核对历史地点。

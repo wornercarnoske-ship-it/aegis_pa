@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from aegis_pa.config import Settings
+from aegis_pa.connectors.hotel_listings import posted_rates
 from aegis_pa.connectors.web_research import run_multi_provider_search
 from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.llm.q_llm import QuarantineExtractor
@@ -137,7 +138,7 @@ def _nightly_price(row: dict) -> Decimal | None:
     raw = str(row.get("price_cny_est") or "").upper().strip()
     for prefix in ("每晚", "约", "参考价", "人民币", "￥", "¥", "CNY"):
         raw = raw.removeprefix(prefix).strip()
-    raw = raw.removesuffix("/晚").strip().removesuffix("元").removesuffix("CNY").strip()
+    raw = raw.removesuffix("起").removesuffix("/晚").strip().removesuffix("元").removesuffix("CNY").strip()
     if not raw or not raw.replace(".", "", 1).isdecimal():
         return None
     try:
@@ -272,6 +273,28 @@ def register_travel_hotel_tools(
             return _budget_view(
                 cached["content"], cached["details"], max_price, scope.terms if scope else [], cached=True,
             )
+
+        if (
+            type(max_price) in (int, float) and 0 < max_price <= 99999
+            and not min_rating and not requirements and getattr(settings, "tavily_api_key", "")
+            and scope and scope.permits("hotel_search", args)
+            and (rates := await posted_rates(settings, city, area, max_price))
+        ):
+            # A property card is a stronger binding than adjacent search snippets.
+            # Project only the checked fields. Never send page markup to the model.
+            sources = [
+                {"url": url, "title": f"{city}{area}酒店公开起价",
+                 "snippet": "；".join(f"{h['name']} {h['price_cny_est']}" for h in rates if h["url"] == url)}
+                for url in dict.fromkeys(h["url"] for h in rates)
+            ]
+            details = {
+                "card_type": "hotel_search", "quote_snapshot": uuid4().hex, "city": city,
+                "area": area, "max_price_cny": max_price, "provider": "lvwo",
+                "structured": True, "hotels": rates, "sources": sources,
+            }
+            item = {"content": "公开起价，非实时房态。", "details": details}
+            await redis_cp.cache_set(cache_key, item, ttl_seconds=600)
+            return _budget_view(item["content"], details, max_price, scope.terms)
 
         # Web search enrichment for pricing, late checkout, pet policy, and reviews
         q_parts = [city, area, "酒店", "推荐"]

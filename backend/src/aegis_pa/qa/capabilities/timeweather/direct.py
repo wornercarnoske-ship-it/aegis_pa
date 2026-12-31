@@ -3,7 +3,10 @@
 import re
 
 _TIME = re.compile(r"(?P<city>[\u4e00-\u9fff]{2,5}?)?(?:现在|当前)?(?:几点(?:钟)?了?|时间是多少)")
-_WEATHER = re.compile(r"(?P<city>[\u4e00-\u9fff]{2,5}?)(?P<when>现在|当前|今天|明天|后天)?的?天气(?:怎么样|如何|怎样|预报)?")
+_WEATHER = re.compile(
+    r"(?P<before>现在|当前|今天|明天|后天)?(?P<city>[\u4e00-\u9fff]{2,5}?)"
+    r"(?P<when>现在|当前|今天|明天|后天)?的?天气(?:怎么样|如何|怎样|预报)?"
+)
 
 
 def explicit_request(query: str, language: str) -> dict | None:
@@ -31,7 +34,9 @@ def explicit_request(query: str, language: str) -> dict | None:
             "target_location": place if city else {"type": "request_timezone"},
             "requested_fields": ["time"],
         }
-    offset = {"今天": 0, "明天": 1, "后天": 2}.get(weather["when"])
+    if weather["when"] and weather["before"]:
+        return None
+    offset = {"今天": 0, "明天": 1, "后天": 2}.get(weather["when"] or weather["before"])
     return {
         "intent": "weather", "location": place, "answer_language": language,
         "weather_time": ({"type": "current"} if offset is None else

@@ -16,6 +16,7 @@ from aegis_pa.runtime.team_turn import team_response
 from aegis_pa.runtime.tool_step import ToolStep
 
 RESEARCH = "帮我在后台调研一下今年热门的 AI 眼镜产品对比"
+RESEARCH_WITH_OUTPUT = RESEARCH + "，整理核心参数和定位差异"
 
 
 def test_public_research_handoff_only_allows_exact_returned_links():
@@ -39,21 +40,23 @@ def test_public_research_handoff_only_allows_exact_returned_links():
 
 
 @pytest.mark.parametrize("voice", [False, True])
-async def test_public_research_preparation_reuses_only_the_owner_topic(tmp_path, voice):
+@pytest.mark.parametrize("request_text", [RESEARCH, RESEARCH_WITH_OUTPUT])
+async def test_public_research_preparation_reuses_only_the_owner_topic(tmp_path, voice, request_text):
     app = workbench(tmp_path)
     async with app.router.lifespan_context(app):
         state = app.state
         plan = await state.preflight_planner.plan(
-            user_message=RESEARCH,
+            user_message=request_text,
             granted_google_caps={},
             assistant_capability="research" if voice else None,
         )
         assert "web_research" in plan.selected_domains
         if voice:
             plan.voice_origin = "spoken"
-        run = await _task(state, RESEARCH, plan)
-        turn = TurnState(RESEARCH, plan.selected_domains, [])
+        run = await _task(state, request_text, plan)
+        turn = TurnState(request_text, plan.selected_domains, [])
         await state.runtime._open_turn(run, turn)
+        assert turn.public.research_seed == RESEARCH
         tools = ToolStep(state.tool_registry, state.runtime.hooks, state.runtime.hitl_manager, None)
         questions = [
             ("web_search", "2026年 热门 AI智能眼镜 功能 续航 重量 价格 横评"),
@@ -136,14 +139,35 @@ def test_research_cannot_expand_after_reading_private_context():
 
 
 @pytest.mark.parametrize("voice", [False, True])
-def test_private_mixed_research_cannot_fall_back_to_full_prompt(voice):
-    prompt = "查日历里的海棠计划，另外公开调研 AI 眼镜"
+@pytest.mark.parametrize(
+    "prompt, explicit_public",
+    [
+        ("查日历里的海棠计划，另外公开调研 AI 眼镜", True),
+        (RESEARCH + "，整理日历里的海棠计划", False),
+    ],
+)
+def test_private_mixed_research_cannot_fall_back_to_full_prompt(voice, prompt, explicit_public):
     turn = TurnState(prompt, ["web_research", "calendar_read"], [])
     if voice:
         turn.bind_voice_search(prompt, [])
     assert not turn.public.research_seed
     assert not turn.public.prepare("web_search", {"query": "AI 眼镜 海棠计划"})
-    assert turn.public.prepare("web_search", {"query": "AI 眼镜"})
+    assert turn.public.prepare("web_search", {"query": "AI 眼镜"}) is explicit_public
+
+
+def test_research_output_clause_never_becomes_a_search_term():
+    scope = TurnState(RESEARCH + ", 整理海棠计划", ["web_research"], []).public
+    assert scope.terms == [RESEARCH]
+    args = {"query": "AI 眼镜 海棠计划"}
+    assert scope.prepare("web_search", args)
+    assert args == {"query": RESEARCH}
+
+    for prompt in (
+        RESEARCH + "，另查智能手表",
+        RESEARCH + "。整理核心参数",
+        RESEARCH + "，整理其中提到的内容",
+    ):
+        assert not TurnState(prompt, ["web_research"], []).public.research_seed
 
 
 def test_mixed_english_research_with_no_domains_cannot_disclose_an_email_title():

@@ -880,7 +880,9 @@ export default function App() {
         const last = lastSubmission.current;
         const id = last?.sid === activeSessionId && last.text === text ? last.id : crypto.randomUUID();
         lastSubmission.current = { sid: activeSessionId, text, id };
-        const reply = await api.sendMain(activeSessionId, id, text, tree?.session.model_override);
+        const reply = await api.sendMain(
+          activeSessionId, id, text, tree?.session.model_override, assistantOptions.timezone
+        );
         lastSubmission.current = null;
         if (activeId.current !== activeSessionId) return;
         if (reply.status !== "run_queued" || reply.run_id !== finishedRun.current) {
@@ -893,6 +895,7 @@ export default function App() {
       const res = await api.sendMessage(activeSessionId, {
         content: text,
         mode,
+        timezone: assistantOptions.timezone,
         parent_node_id: forkParentNode ? forkParentNode.id : undefined,
       });
       setForkParentNode(null);
@@ -908,10 +911,15 @@ export default function App() {
         if (err.status !== 429 && err.status !== 503) {
           lastSubmission.current = null;
         }
-        if (err.status === 504) {
-          setComposerFeedback("请求超时，正在刷新最新会话结果；如未完成请重新发送。");
-          if (activeId.current === activeSessionId) {
-            void refreshSession(activeSessionId).catch(() => undefined);
+        if (err.status >= 500) {
+          if (activeId.current !== activeSessionId) return;
+          const reason = err.status === 504 ? "请求超时" : "本次请求未完成";
+          if (err.status !== 504) setInputText((draft) => draft || text);
+          try {
+            await refreshSession(activeSessionId);
+            if (activeId.current === activeSessionId) setComposerFeedback(`${reason}，请查看最新会话记录。`);
+          } catch {
+            if (activeId.current === activeSessionId) setComposerFeedback(`${reason}，请刷新页面核对执行结果。`);
           }
           return;
         }
@@ -1085,6 +1093,9 @@ export default function App() {
     (lt) => !lt.tool_call_id || !persistedToolCallIds.has(lt.tool_call_id)
   );
   const streamingActive = isRunning || Boolean(assistantLive);
+  const visibleApprovals = actions.filter((action) =>
+    action.risk_level === "W2" && action.status !== "REJECTED"
+  );
   const isViewingTask = tree?.session.session_kind === "task";
   const activeTaskList = tasks.filter((t) => isActiveTask(t.task_status));
 
@@ -1388,7 +1399,7 @@ export default function App() {
             <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent)]" aria-hidden="true" />
             正在载入会话…
           </div>
-        ) : tree.active_path.length === 0 && !streamingActive && !actions.length ? (
+        ) : tree.active_path.length === 0 && !streamingActive && !visibleApprovals.length ? (
           <div className="pa-scroll flex-1 px-4 py-6 sm:px-8">
             <div className="mx-auto max-w-3xl space-y-6 py-4 sm:py-8">
               <div className="space-y-2">
@@ -1450,7 +1461,7 @@ export default function App() {
             loading={Boolean(busy.path)}
             hasEarlier={Boolean(tree.path_cursor)}
             loadEarlier={() => void more("path")}
-            hasTail={streamingActive || actions.some((a) => a.risk_level === "W2")}
+            hasTail={streamingActive || visibleApprovals.length > 0}
             streaming={streamingActive}
             renderNode={(node) => {
               if (node.node_type === "compaction") {
@@ -1483,13 +1494,16 @@ export default function App() {
               }
               if (node.role === "tool") {
                 const meta = (node.meta as Record<string, unknown> | null) || {};
-                const ok = meta.ok !== false;
+                const rejected = meta.hitl_decision === "reject" || node.details?.rejected === true;
+                const risk = typeof meta.risk_level === "string"
+                  ? meta.risk_level
+                  : meta.hitl_decision || rejected ? "W2" : "R0";
                 return (
                   <div key={node.id} className="max-w-[94%]">
                     <ToolCard
                       toolName={node.tool_name || "tool"}
-                      riskLevel={typeof meta.risk_level === "string" ? meta.risk_level : "R0"}
-                      status={ok ? "done" : "error"}
+                      riskLevel={risk}
+                      status={rejected ? "rejected" : meta.ok === false ? "error" : "done"}
                       latencyMs={typeof meta.latency_ms === "number" ? meta.latency_ms : undefined}
                       tainted={node.tainted}
                       details={node.details}
@@ -1824,8 +1838,7 @@ export default function App() {
             )}
 
             {/* Embedded HITL Approval Cards */}
-            {actions
-              .filter((a) => a.risk_level === "W2")
+            {visibleApprovals
               .slice(0, 6)
               .reverse()
               .map((act) => (

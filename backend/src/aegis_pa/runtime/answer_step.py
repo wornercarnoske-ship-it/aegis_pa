@@ -14,6 +14,7 @@ from aegis_pa.runtime.public_review import review_report
 from aegis_pa.runtime.public_search import approved_terms
 from aegis_pa.runtime.read_evidence import concise_answer
 from aegis_pa.runtime.receipt_evidence import conflicting_prices, converted_difference
+from aegis_pa.runtime.resident_actions import REVIEW_ACTIONS
 from aegis_pa.runtime.run_state import RunState, TurnState
 from aegis_pa.runtime.task_dialog import claims_task_delivery, ground_draft_period
 from aegis_pa.runtime.time_questions import asks_interval
@@ -392,6 +393,25 @@ def short_verdict(prompt: str, text: str) -> str:
     return m[1] + "。"
 
 
+def is_text_only_review(run: RunState, turn: TurnState) -> bool:
+    return bool(turn.prompt and not turn.offered and getattr(run.plan, "resident_action", None) in REVIEW_ACTIONS)
+
+
+def _review_fallback(prompt: str) -> str:
+    """A preview can be drafted from the owner's words, never from a malformed call."""
+    if re.search(r"邮件|信件|一封信", prompt) and re.search(r"怎么写|如何写|怎么措辞|起草|拟一封", prompt):
+        subject = re.search(r'[“「"]([\w ·-]{1,60})[”」"]', prompt)
+        title = subject[1] if subject else "请确认相关安排"
+        if "行程" in title:
+            return (
+                f"主题：{title}\n\n您好，\n\n"
+                "想跟您核对一下行程。请问出发和返程时间、集合地点以及交通安排是否已确定？"
+                "如有调整，也请告知，方便我提前安排。谢谢！"
+            )
+        return f"主题：{title}\n\n您好，\n\n想跟您确认一下相关安排。如有需要调整或补充的地方，请告诉我。谢谢！"
+    return "请贴出要核对的原文，或说明想确认哪项操作的结果。"
+
+
 async def accept_answer(
     run: RunState,
     turn: TurnState,
@@ -407,12 +427,19 @@ async def accept_answer(
     # Provider tool syntax is not a receipt. Never parse text as a call,
     # stream it to the owner, or put it back into the conversation.
     body = (response.content or "").lstrip().casefold()
-    if body.startswith(("<tool_call>", "<function=")) or ("<tool_call>" in body and "<function=" in body):
-        if not can_retry or turn.protocol_retry or turn.confirmed_actions or turn.successful:
+    review = is_text_only_review(run, turn)
+    malformed = body.startswith(("<tool_call>", "<function=")) or ("<tool_call>" in body and "<function=" in body)
+    if malformed or (review and (response.tool_calls or "<tool_call>" in body or "<function=" in body)):
+        if can_retry and not turn.protocol_retry and not turn.confirmed_actions and not turn.successful:
+            turn.protocol_retry = True
+            await run.correction(
+                "本轮没有可用工具。只用普通文字回答，拟信时请直接给出主题和正文。"
+                if review else "没有执行操作。请使用可用的结构化工具接口，或直接回答，勿输出调用标记。"
+            )
+            return None
+        if not review:
             return "grounding_failed"
-        turn.protocol_retry = True
-        await run.correction("没有执行操作。请使用可用的结构化工具接口，或直接回答，勿输出调用标记。")
-        return None
+        response = LLMResponse(content=_review_fallback(turn.prompt), model="local-review")
     if turn.public.hotel_revision and "hotel_search" not in turn.successful:
         if turn.public.hotel_budget_state == "clarify":
             from aegis_pa.runtime.hotel_budget import ASK_PRICE
@@ -565,7 +592,8 @@ async def accept_answer(
         if limited:
             run.evidence = {
                 "status": "supported" if summary and text == summary else "unverified",
-                "method": "structured_read", "degraded": False,
+                "method": "memory_write" if turn.receipt_answer and "memory_remember" in turn.successful else "structured_read",
+                "degraded": False,
             }
             await run.emit("evidence_judged", step=run.step, evidence=run.evidence)
         elif _unconfirmed_write(turn, text):

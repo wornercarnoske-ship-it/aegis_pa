@@ -524,6 +524,8 @@ class SessionTreeStore:
             meta_json=json.dumps({
                 "action_id": action.action_id,
                 "hitl_decision": "reject" if rejected else "approve",
+                "risk_level": action.risk_level,
+                "ok": action.status == "SUCCEEDED",
                 "reconciled": bool(result.get("reconciled")),
             }),
             tainted=action.tainted,

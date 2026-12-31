@@ -46,6 +46,16 @@ _CURRENCY_ALIAS: dict[str, str] = {
 }
 
 
+def stock_symbol(name: str) -> str:
+    return _NAME_ALIAS.get(name, name).upper()
+
+
+def stock_display_name(symbol: str) -> str:
+    """Use only the local symbol directory for labels on verified receipts."""
+    aliases = (name for name, code in _NAME_ALIAS.items() if code == symbol)
+    return max(aliases, key=len, default="")
+
+
 def _should_abort_deadline(exc: DeadlineExceeded) -> bool:
     clock = current_deadline.get()
     return exc.outcome == "caller_exhausted" or (clock is not None and clock.remaining_ms <= 2000)
@@ -337,7 +347,7 @@ def register_finance_tools(
         if not raw_sym:
             return ToolOutcome(content="请提供股票代码或常见中文名称（如 AAPL、NVDA、600519、0700.HK、茅台）。", ok=False)
 
-        norm = _NAME_ALIAS.get(raw_sym, raw_sym).upper()
+        norm = stock_symbol(raw_sym)
         # Normalize SH600519 / SZ000001 / 600519.SS / 000001.SZ -> 600519; bare 0700/00700 -> 0700.HK
         prefixed_cn = re.match(r"^(?:SH|SZ|BJ)(\d{6})$", norm)
         if prefixed_cn:

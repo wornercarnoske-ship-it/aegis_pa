@@ -8,12 +8,12 @@ import re
 import secrets
 import uuid
 from ipaddress import ip_address
-from typing import Literal
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from aegis_pa.api.auth import COOKIE_NAME, resolve_authenticated_tenant, verify_tenant_token
 from aegis_pa.assistant.context import WorkingContext
@@ -27,6 +27,19 @@ router = APIRouter(prefix="/api/assistant")
 logger = logging.getLogger(__name__)
 
 
+def validate_timezone(value: str) -> str | None:
+    value = value.strip()
+    if value:
+        try:
+            ZoneInfo(value)
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise ValueError("Unknown timezone") from exc
+    return value or None
+
+
+RequestTimezone = Annotated[str, Field(max_length=80), AfterValidator(validate_timezone)]
+
+
 class SpeechTurn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     _meeting_id: str = PrivateAttr(default="")
@@ -35,19 +48,9 @@ class SpeechTurn(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     language: str = Field(default="zh-CN", pattern=r"^[a-zA-Z]{2,3}-[a-zA-Z]{2}$")
     source: Literal["glasses", "app"] = "glasses"
-    timezone: str | None = Field(default=None, max_length=80)
+    timezone: RequestTimezone | None = None
     longitude: float | None = Field(default=None, ge=-180, le=180)
     latitude: float | None = Field(default=None, ge=-90, le=90)
-
-    @field_validator("timezone")
-    @classmethod
-    def validate_timezone(cls, value):
-        if value:
-            try:
-                ZoneInfo(value)
-            except (ValueError, ZoneInfoNotFoundError) as exc:
-                raise ValueError("Unknown timezone") from exc
-        return value or None
 
     @model_validator(mode="after")
     def coordinates(self):
@@ -245,13 +248,13 @@ async def answer(state, ctx, req, budget, emit=None):
 
 
 async def workbench_reply(
-    state, text, main_sid, active, clock, *, source_id=None, model_override=None
+    state, text, main_sid, active, clock, *, source_id=None, model_override=None, timezone=None
 ):
     """The workbench orchestrator already owns the request lease and task/approval state."""
     # Opaque, stable per-source identity. Do not send raw client IDs to the model.
     key = source_id or uuid.uuid4().hex
     origin = hashlib.sha256(f"main:{main_sid}:{key}".encode()).hexdigest()
-    req = SpeechTurn(text=text, turn_id=origin, source="app")
+    req = SpeechTurn(text=text, turn_id=origin, source="app", timezone=timezone or "Asia/Shanghai")
     req._web_delivery = True
     turn = WorkingContext(state, main_sid, req.turn_id)
     turn.model_override = model_override

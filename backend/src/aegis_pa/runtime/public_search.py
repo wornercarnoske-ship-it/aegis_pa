@@ -25,6 +25,11 @@ _BACKREF_RE = re.compile(r"上述|它的|那家|其中|提到的|这封|那个|�
 _MIXED_CLAUSE_SEP_RE = re.compile(
     r"[。！？；，,\n]+|(?:\s*(?:顺便|并且|同时|并把|并给|再帮我|再把)\s*)"
 )
+_COMMA_RE = re.compile(r"[，,]+")
+_RESEARCH_OUTPUT_RE = re.compile(
+    r"^(?:请|再|并|最后|重点|帮我)*(?:整理|总结|列出|汇总|归纳|输出|做成|制成|给出|标注|附上)"
+    r"|^(?:summarize|list|outline|format|include)\b", re.IGNORECASE,
+)
 _PRIVATE_CONTAINER_TAIL_RE = re.compile(
     r"(?:的|里|中).{0,6}(?:邮件|信件|消息|纪要|记录|报告|文档|内容|附件)"
     r"|(?:邮件|信件|消息|纪要|记录|报告|文档|内容|附件)(?:里|中)?(?:说了|写了|提到|内容|详情)?\s*$"
@@ -421,13 +426,25 @@ class PublicScope:
             return
         if "web_research" not in selected or selected - {"web_research", "public_kb"}:
             return
-        if (
-            len(text) > 256 or self.terms != [text]
-            or _URL_IN_TEXT_RE.search(text) or _BACKREF_RE.search(text)
-            or len(_split_outside_quotes(text, _MIXED_CLAUSE_SEP_RE)) != 1
-        ):
+        if len(text) > 256 or _URL_IN_TEXT_RE.search(text) or _BACKREF_RE.search(text):
             return
-        self.research_seed = text
+        clauses = _split_outside_quotes(text, _MIXED_CLAUSE_SEP_RE)
+        if not clauses or clauses != _split_outside_quotes(text, _COMMA_RE):
+            return
+        topic, *outputs = clauses
+        if outputs:
+            # Output instructions describe the report. They authorize no new search
+            # terms, even when the model copies a name from them into a query.
+            if not all(_RESEARCH_OUTPUT_RE.match(part) for part in outputs):
+                return
+            if self.terms != approved_terms(owner_text) or not is_public_question(topic):
+                return
+            if approved_terms(topic) != [topic]:
+                return
+            self.terms = [topic]
+        if self.terms != [topic]:
+            return
+        self.research_seed = topic
         self.strict_exfil_guard = True
 
     def bind_hotel_city(self, city: str) -> None:

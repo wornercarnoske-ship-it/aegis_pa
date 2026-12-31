@@ -21,6 +21,11 @@ pytestmark = pytest.mark.skipif(
     reason="Explicitly enable configured model and public hotel retrieval",
 )
 
+COMPARISON = (
+    "帮我查一下明天北京天气，查一下贵州茅台和英伟达最新股价，"
+    "再对比几家北京国贸附近 800 元以内的酒店，最后整理一份简报"
+)
+
 
 def isolated_app(tmp_path, *, run_task=False):
     configured = Settings()
@@ -73,10 +78,10 @@ async def test_console_to_stream_hotel_budget_and_private_read(tmp_path):
         clock, _ = await send(c, MAIN, "clock", "现在几点了？")
         assert clock["route"] == "time" and clock["tokens"] == 0
         weather, text = await send(c, MAIN, "weather", "后天深圳天气怎么样？")
-        assert "深圳" in text
-        hotel, text = await send(c, STREAM, "lodging", "那帮我查一下那边 500 元以内的酒店")
+        assert weather["route"] == "weather" and "深圳" in text
+        hotel, text = await send(c, STREAM, "lodging", "帮我找一家那边 500 元以内的酒店")
         assert hotel["route"] == "hotel" and "深圳" in text and "超时" not in text
-        assert "参考价" in text or "暂未核实" in text
+        assert "参考价" in text
         print("verified_price", "参考价" in text, flush=True)
         evidence = await state.redis_cp.cache_get(hotel_cache_key("深圳", max_price_cny=500))
         assert evidence and evidence["details"]["sources"]
@@ -86,6 +91,85 @@ async def test_console_to_stream_hotel_budget_and_private_read(tmp_path):
         assert calendar["route"] == "personal" and "日程" in text
         assert any(s in text for s in ("没有", "暂无", "没查到", "没有找到"))
         assert not await broker.dequeue_fair("test")
+
+
+@pytest.mark.parametrize("entry", [MAIN, STREAM])
+async def test_full_priced_brief_delivery(tmp_path, entry):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    app = isolated_app(tmp_path, run_task=True)
+    async with app.router.lifespan_context(app), browser(app) as c:
+        state = app.state
+        state.settings.aegis_enterprise_mode = False
+        state.settings.aegis_auth_passphrase = ""
+        day = (datetime.now(ZoneInfo("Asia/Shanghai")).date() + timedelta(days=1)).isoformat()
+        job, _ = await send(c, entry, "priced", COMPARISON)
+        tid = job.get("task_session_id") or job.get("task_id")
+        assert job["route"] == "background" and tid
+        async with asyncio.timeout(180):
+            while tid in state.orchestrator._bg_tasks:
+                await asyncio.sleep(0.25)
+        task = await state.tree_store.get_session(tid)
+        nodes = await state.tree_store.get_recent_branch(tid, limit=80)
+        tools = [n for n in nodes if n["node_type"] == "tool_result"]
+        print(task["task_status"], [(n["tool_name"], n["meta"]["ok"]) for n in tools], flush=True)
+        assert task["task_goal"] == COMPARISON
+        assert task["task_status"] == "SUCCEEDED"
+        assert len(tools) == 4 and all(n["meta"]["ok"] for n in tools)
+        final = next(n for n in reversed(nodes) if n["role"] == "assistant" and n["content"])
+        assert final["meta"]["evidence"]["status"] == "supported"
+        answer = final["content"]
+        weather = next(n["details"] for n in tools if n["tool_name"] == "weather_forecast")
+        forecast = next(r for r in weather["forecast"] if r["date"] == day)
+        assert day in answer and str(forecast["temp_max_c"]) in answer
+        quotes = [n["details"] for n in tools if n["tool_name"] == "stock_quote"]
+        assert {q["symbol"] for q in quotes} == {"600519", "NVDA"}
+        assert all(str(q["price"]) in answer for q in quotes)
+        stay = next(n["details"] for n in tools if n["tool_name"] == "hotel_search")
+        assert (stay["city"], stay["area"], stay["max_price_cny"]) == ("北京", "国贸", 800)
+        assert len({h["name"] for h in stay["hotels"] if h["name"] in answer}) >= 2
+        assert "800" in answer and "国贸" in answer
+
+
+async def test_stream_queues_only_one_brief(tmp_path):
+    app = isolated_app(tmp_path)
+    async with app.router.lifespan_context(app), browser(app) as c:
+        state = app.state
+        state.settings.aegis_enterprise_mode = False
+        state.settings.aegis_auth_passphrase = ""
+        attach_queue(app)
+        query = "帮我在后台做一份北京天气、茅台和英伟达股价、北京国贸附近酒店的简报"
+        first, _ = await send(c, STREAM, "brief", query)
+        replay, _ = await send(c, STREAM, "brief", query)
+        assert first["route"] == "background" and first["task_id"] == replay["task_id"]
+        sid = (await state.tree_store.get_or_create_main_session())["id"]
+        task, = await state.orchestrator.list_active_tasks(sid)
+        assert task["id"] == first["task_id"]
+
+
+async def test_console_preference_receipt_and_read_only_mail(tmp_path):
+    app = isolated_app(tmp_path, run_task=True)
+    async with app.router.lifespan_context(app), browser(app) as c:
+        state = app.state
+        state.settings.aegis_enterprise_mode = False
+        state.settings.aegis_auth_passphrase = ""
+        clock, _ = await send(c, MAIN, "clock", "现在几点了？")
+        assert clock["route"] == "time" and clock["tokens"] == 0
+        saved, text = await send(c, MAIN, "budget", "记住我以后出差酒店预算控制在 700 元以内。")
+        revisions = await state.memory_store.profile_service.list(history=True)
+        assert len(revisions) == 1 and revisions[0]["status"] == "candidate"
+        assert "700" in revisions[0]["value"] and "每晚" not in revisions[0]["value"]
+        assert "700" in text and "待确认" in text and "尚未生效" in text
+        before = {a["action_id"] for a in await state.hitl_manager.list_actions()}
+        draft, text = await send(
+            c, MAIN, "draft", "帮我核对一下发给 stranger-test@example.com 的“跨年行程确认”邮件应该怎么写。"
+        )
+        assert draft["main_session_id"] == saved["main_session_id"]
+        assert "跨年" in text and "<tool_call>" not in text
+        assert {a["action_id"] for a in await state.hitl_manager.list_actions()} == before
+        nodes = await state.tree_store.get_branch_path(draft["main_session_id"])
+        assert all(n["tool_name"] != "email_send" for n in nodes if n["role"] == "tool")
 
 
 async def test_console_queued_research_then_progress_and_spoken_cancel(tmp_path):
@@ -115,7 +199,7 @@ async def test_console_queued_research_then_progress_and_spoken_cancel(tmp_path)
     [
         (
             "眼镜",
-            "帮我在后台调研一下今年热门的 AI 眼镜产品对比",
+            "帮我在后台调研一下今年热门的 AI 眼镜产品对比，整理核心参数和定位差异",
             {"perplexity_research", "web_search", "dispatch_subagent"},
         ),
         (

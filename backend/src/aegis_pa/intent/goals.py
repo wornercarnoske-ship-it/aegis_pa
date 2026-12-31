@@ -3,11 +3,104 @@
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
 from aegis_pa.qa.orchestrator.decision import Goal
 from aegis_pa.runtime.request_policy import unsafe_split
 
 from .privacy import is_public_question
+
+
+class PublicBrief(NamedTuple):
+    city: str
+    area: str
+    symbols: tuple[str, ...]
+    day_offset: int | None = None
+    ceiling: int | None = None
+    min_hotels: int = 1
+
+
+def _comparison(parts: list[str]) -> PublicBrief | None:
+    """A forecast, listed quotes and a priced comparison belong to one report."""
+    from aegis_pa.connectors.finance import stock_display_name, stock_symbol
+    from aegis_pa.qa.capabilities.timeweather.direct import explicit_request
+    from aegis_pa.runtime.hotel_budget import nightly_budget
+
+    if len(parts) != 4 or not re.fullmatch(
+        r"(?:最后|并|再)?(?:整理|生成|汇总|写)(?:成)?(?:一份)?(?:简报|报告|速览)", parts[-1]
+    ):
+        return None
+    weather = explicit_request(parts[0], "zh-CN")
+    if not weather or weather["intent"] != "weather":
+        return None
+    city = weather["location"]["location"]
+    stocks = re.fullmatch(
+        r"(?:再|并)?(?:查询|查|看看)(?:一下|下)?(.+?)(?:的)?(?:最新|当前)?(?:股价|行情)", parts[1]
+    )
+    lodging = re.fullmatch(
+        r"(?:再|并)?(?:对比|比较)(?:一下)?(几|两|二|三|2|3)?家?" + re.escape(city)
+        + r"(?:([\u4e00-\u9fff]{2,8})(?:附近|周边))?的?(?:每晚)?([1-9]\d{0,4})元(?:以内|以下)的?酒店",
+        parts[2],
+    )
+    if not stocks or not lodging or nightly_budget(parts[2]).value != int(lodging[3]):
+        return None
+    symbols = tuple(stock_symbol(v) for v in re.split(r"、|和|与|以及", stocks[1]))
+    if not 1 <= len(symbols) <= 4 or len(set(symbols)) != len(symbols):
+        return None
+    if not all(stock_display_name(s) for s in symbols):
+        return None
+    return PublicBrief(
+        city, lodging[2] or "", symbols, weather["weather_time"].get("day_offset"),
+        int(lodging[3]), 3 if lodging[1] in ("三", "3") else 2,
+    )
+
+
+def public_brief(prompt: str) -> PublicBrief | None:
+    """Bind only fully consumed, independent public clauses from the owner."""
+    from aegis_pa.connectors.finance import stock_display_name, stock_symbol
+    from aegis_pa.intent.entities import cities
+
+    if len(prompt) > 256 or not is_public_question(prompt) or unsafe_split(prompt, "synthesis"):
+        return None
+    compact = re.sub(r"\s+", "", prompt).rstrip("。！")
+    parts = re.split(r"[，,；;]", compact)
+    if (len(parts) == 4 and len(cities(compact)) == 1
+            and (comparison := _comparison(parts))):
+        return comparison
+    match = re.fullmatch(
+        r"(?:请|帮我|给我|在后台|后台|做|整理|生成|写|准备|一份|关于)*(.+?)(?:的)?(?:简报|报告|速览)[。！]?",
+        re.sub(r"\s+", "", prompt),
+    )
+    if not match:
+        return None
+    places = cities(match[1])
+    if len(places) != 1:
+        return None
+    city = places[0]
+    parts = re.split(r"[、，,]|以及|和|与", match[1])
+    if not any(p.endswith(("股价", "行情")) for p in parts):
+        return None
+    # Consume every clause. Additional constraints or operations require
+    # semantic selection and cannot be satisfied by a list of current facts.
+    weather = False
+    area = None
+    symbols = []
+    for part in parts:
+        if not weather and part in {city + "天气", city + "的天气"}:
+            weather = True
+        elif area is None and (hotel := re.fullmatch(
+            re.escape(city) + r"(?:([\u4e00-\u9fff]{2,8})(?:附近|周边))?酒店", part
+        )):
+            area = hotel[1] or ""
+        else:
+            symbol = stock_symbol(re.sub(r"(?:的)?(?:股价|行情)$", "", part))
+            if not stock_display_name(symbol) or symbol in symbols:
+                return None
+            symbols.append(symbol)
+    if weather and area is not None and symbols:
+        return PublicBrief(city, area, tuple(symbols))
+    return None
+
 
 _PUNCT = " \t\r\n。；;！？?!，,、."
 # Only validate gaps *after* locating both source spans. Punctuation inside a

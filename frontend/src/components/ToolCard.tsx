@@ -15,7 +15,7 @@ import {
 interface ToolCardProps {
   toolName: string;
   riskLevel?: string;
-  status: "running" | "done" | "error";
+  status: "running" | "done" | "error" | "rejected";
   latencyMs?: number;
   tainted?: boolean;
   details?: Record<string, unknown> | null;
@@ -66,7 +66,9 @@ export function ToolCard({
 
   const isErr = status === "error" || blocked;
   const statusStyle =
-    status === "running"
+    status === "rejected"
+      ? { color: "var(--text-muted)" }
+      : status === "running"
       ? { color: "var(--accent)" }
       : isErr
       ? { color: "var(--status-danger)" }
@@ -118,7 +120,9 @@ export function ToolCard({
           </span>
         )}
         <span className="ml-auto tabular-nums text-xs" style={statusStyle}>
-          {status === "running"
+          {status === "rejected"
+            ? "已拒绝"
+            : status === "running"
             ? "执行中…"
             : isErr
             ? blocked

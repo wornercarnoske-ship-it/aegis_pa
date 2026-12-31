@@ -12,6 +12,7 @@ from aegis_pa.qa.orchestrator.decision import AssistantHints, BackgroundWork, Pe
 from aegis_pa.qa.orchestrator.pipeline import direct_route, lookup_route
 from aegis_pa.qa.service.model_gateway import (
     ModelContentError,
+    ModelServiceError,
     bindings,
     remaining_budget_ms,
     request_budget,
@@ -21,11 +22,11 @@ from aegis_pa.runtime.hotel_budget import nightly_budget
 from aegis_pa.runtime.interruptions import _NOT_CANCEL, _target
 from aegis_pa.runtime.preflight import blocked_actions, includes_checkout
 from aegis_pa.runtime.relative_dates import scheduled_count
-from aegis_pa.runtime.request_policy import conditional_write, negated_stop, withdrawn
+from aegis_pa.runtime.request_policy import conditional_write, negated_stop, unsafe_split, withdrawn
 
 from .controls import control
 from .entities import _HOTEL, cities, extract_public_entities, hotel_slots
-from .goals import bind_goals, embedded_lookup, expand_goals
+from .goals import bind_goals, embedded_lookup, expand_goals, public_brief
 from .privacy import is_public_question, needs_private_source
 
 
@@ -52,6 +53,39 @@ def _unavailable(text, language, domains):
     return _plan(text, "agent", action="clarify", blocked_domains=domains, question=question)
 
 
+def _explicit_research(text: str, language: str) -> dict | None:
+    """Only split a complete direct lookup from an explicit public research command."""
+    from aegis_pa.runtime.public_search import PublicScope, approved_terms
+
+    if "后台" not in text or not is_public_question(text) or unsafe_split(text, "research"):
+        return None
+    match = re.fullmatch(
+        r"(?:(?P<lookup>[^，,；;]{2,30})[，,；;]\s*(?:顺便|同时|另外|再|并)?\s*)?"
+        r"(?P<work>(?:请)?(?:帮我|给我)?在?后台(?:调研|研究)(?:一下)?[^。！？?!]+[。！]?)",
+        text,
+    )
+    if not match:
+        return None
+    work = match["work"]
+    scope = PublicScope(approved_terms(work, voice=True))
+    scope.bind_research(work, ["web_research"])
+    if not scope.research_seed or not re.fullmatch(
+        r"(?:请)?(?:帮我|给我)?在?后台(?:调研|研究)(?:一下)?[\w\u4e00-\u9fff .+·-]{2,128}",
+        scope.research_seed,
+    ) or re.search(
+        r"发给|发到|发送|转发|通知|购买|预订|付款|取消|停止|不要|不用|别|然后|顺便|再帮|同时|并且|并把|记住",
+        work,
+    ):
+        return None
+    plan = _plan(work, "agent", capability="research", background=True)
+    if question := match["lookup"]:
+        selection = direct_route(question, [], language)
+        if not selection:
+            return None
+        plan.update(kind="mixed", qa_text=question, selection=selection, source_text=text)
+    return plan
+
+
 def local_decision(text: str, context: dict, language: str = "zh-CN") -> dict | None:
     """Only complete, directly verifiable requests can bypass semantic selection."""
     from aegis_pa.memory.assistant import sent_count_subject
@@ -63,9 +97,32 @@ def local_decision(text: str, context: dict, language: str = "zh-CN") -> dict | 
         return _plan(text, "personal", mode="email")
     if action := control(text, context):
         return _plan(text, "qa" if action.get("missing_task") else "agent", **action)
+    if not withdrawn(text):
+        brief = public_brief(text) if re.search(r"简报|报告|速览", text) else None
+        if brief and (brief.ceiling or re.match(r"(?:请)?(?:帮我|给我)?在?后台", text)):
+            for task in context.get("active_tasks") or []:
+                if task.get("task_goal") == text:
+                    return _plan(text, "agent", action="status", target_task_id=task["id"])
+            return _plan(text, "agent", capability="synthesis", background=True)
+        if research := _explicit_research(text, language):
+            for task in context.get("active_tasks") or []:
+                if task.get("task_goal") == research["text"]:
+                    return _plan(text, "agent", action="status", target_task_id=task["id"])
+            return research
     if selection := direct_route(text, _history(text, context), to_supported_language(language)[0]):
         return _plan(text, "qa", selection=selection)
     return None
+
+
+def _ask_hotel_city(text, language):
+    return _plan(
+        text,
+        "hotel",
+        action="clarify",
+        question="想查哪个城市的酒店？"
+        if language.startswith("zh")
+        else "Which city should I look in?",
+    )
 
 
 def _hotel_plan(text, context, language, compare, followup):
@@ -83,14 +140,7 @@ def _hotel_plan(text, context, language, compare, followup):
             else "What is your nightly budget in CNY?",
         )
     if not slots:
-        return _plan(
-            text,
-            "hotel",
-            action="clarify",
-            question="想查哪个城市的酒店？"
-            if language.startswith("zh")
-            else "Which city should I look in?",
-        )
+        return _ask_hotel_city(text, language)
     prior = context.get("pending") or {}
     if (
         followup
@@ -308,6 +358,27 @@ async def decide(
     if allow_direct and (local := local_decision(text, context, language)):
         return local
     recent = context.get("recent_turns") or []
+    # A pronoun cannot pick one of two cities, even if the model later
+    # proposes a search with a plausible destination.
+    lodging = bool(_HOTEL.search(text)) and is_public_question(text)
+    ambiguous_stay = (
+        lodging
+        and bool(recent)
+        and len(cities(recent[-1].get("question") or "")) > 1
+        and not cities(text)
+        and not extract_public_entities(text)
+    )
+    if (
+        lodging and re.search(r"那边|那里|那儿|当地|\bthere\b", text, re.IGNORECASE)
+        and not includes_checkout(text) and not cities(text)
+        and (ambiguous_stay or not hotel_slots(text, context)[0])
+    ):
+        return _ask_hotel_city(text, language)
+    if lodging and re.fullmatch(
+        r"(?:请)?(?:帮我)?(?:查|找|搜)(?:一家|一下)?(?:那边|那里|当地)\s*(?:每晚)?\s*"
+        r"[1-9]\d{0,4}\s*元(?:以内|以下)的?(?:酒店|宾馆)[。？?]?", text,
+    ):
+        return _hotel_plan(text, context, language, False, True)
     pending = context.get("pending") or {}
     hints = AssistantHints(
         hotel_pending=pending.get("kind") == "hotel" and not pending.get("city"),
@@ -315,13 +386,16 @@ async def decide(
         active_tasks=bool(context.get("active_tasks")),
     )
     turn = bindings.get()
-    async with selection_budget(
-        remaining_budget_ms(),
-        reserved=bool(turn and turn.reserved),
-        interactive=not turn or turn.interactive,
-    ) as ms:
-        with request_budget(ms):
-            try:
+    report = bool(re.search(r"简报|报告|\b(?:brief|report)\b", text, re.IGNORECASE))
+    try:
+        async with selection_budget(
+            remaining_budget_ms(),
+            reserved=bool(turn and turn.reserved),
+            # A report can be slow to produce. Accepting it or asking for
+            # clarification should fit the same short window on either entry.
+            interactive=not turn or turn.interactive or report,
+        ) as ms:
+            with request_budget(ms):
                 selection = await select_route(
                     text,
                     history=_history(text, context),
@@ -330,31 +404,18 @@ async def decide(
                     allow_direct=False,
                     assistant=hints,
                 )
-            except ModelContentError:
-                # No usable semantic result can authorize access to account data.
-                if needs_private_source(text):
-                    return _plan(text, "qa", needs_source=True)
-                raise
-    # A public search cannot choose between multiple destinations on behalf
-    # of the owner. A newly supplied city still wins over the previous pair.
-    ambiguous_stay = (
-        selection.intent == "websearch"
-        and bool(recent)
-        and _HOTEL.search(text)
-        and len(cities(recent[-1].get("question") or "")) > 1
-        and not extract_public_entities(text)
-    )
-    if (selection.intent == "clarification" or ambiguous_stay) and _HOTEL.search(text) and is_public_question(text):
-        # Keep an unresolved lodging request in its original domain. It cannot
-        # be dispatched or implicitly bound to the last known city.
-        return _plan(
-            text,
-            "hotel",
-            action="clarify",
-            question="想查哪个城市的酒店？"
-            if language.startswith("zh")
-            else "Which city should I look in?",
-        )
+    except (ModelContentError, ModelServiceError, TimeoutError):
+        # Only ask for clarification. A failed selection never grants a
+        # capability, supplies tool arguments or authorizes a partial task.
+        if needs_private_source(text):
+            return _plan(text, "qa", needs_source=True)
+        if ambiguous_stay or (lodging and not cities(text) and not context.get("entities")):
+            return _ask_hotel_city(text, language)
+        if report or re.search(r"[、，,；;]|顺便|同时|以及|并且|和|还有|再帮|\band\b", text, re.IGNORECASE):
+            return _clarify_goals(text, language)
+        raise
+    if lodging and (selection.intent == "clarification" or (selection.intent == "websearch" and ambiguous_stay)):
+        return _ask_hotel_city(text, language)
     if (
         selection.intent == "unsupported_private_action"
         and getattr(selection.decision, "data_dependency", None) == "real_world_action"

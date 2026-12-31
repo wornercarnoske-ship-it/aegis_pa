@@ -115,6 +115,30 @@ async def test_workbench_keeps_policy_handoff_and_both_reasons(tmp_path):
             assert "携程" not in reply["content"] and not network.calls
 
 
+async def test_workbench_clock_uses_client_timezone_or_default(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from aegis_pa.qa.capabilities.timeweather import executor
+
+    clock = AsyncMock(wraps=executor._execute_time)
+    monkeypatch.setattr(executor, "_execute_time", clock)
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app), browser(app) as client:
+        app.state.settings.aegis_enterprise_mode = False
+        app.state.settings.aegis_auth_passphrase = ""
+        main = (await client.post("/api/main/session")).json()["session"]["id"]
+        for path, zone in ((MAIN, None), (MAIN, "America/New_York"), (f"/api/sessions/{main}/messages", "UTC")):
+            body = {"content": CLOCK["text"]}
+            if zone:
+                body["timezone"] = zone
+            reply = (await client.post(path, json=body)).json()
+            assert reply["route"] == "time" and "点" in reply["content"]
+            assert "定位" not in reply["content"]
+            assert clock.await_args.kwargs["request_timezone"] == (zone or "Asia/Shanghai")
+        bad = await client.post(MAIN, json={"content": CLOCK["text"], "timezone": "unknown"})
+        assert bad.status_code == 422 and clock.await_count == 3
+
+
 @pytest.mark.parametrize("exhaust", [False, True])
 async def test_hotel_uses_retrieval_budget_and_caller_deadline(tmp_path, exhaust):
     app = workbench(tmp_path)

@@ -453,7 +453,7 @@ async def test_decay_refresh_and_due_priority(h):
     assert fact["id"] in parse_state(await h.artifact_store.get_text(STATE))["last_recalled_at"]
 
 
-async def test_manual_entry_legacy_compatibility_and_audit(tmp_path):
+async def test_manual_entry_legacy_compatibility_and_audit(tmp_path, caplog):
     app = workbench(tmp_path)
     async with (
         app.router.lifespan_context(app),
@@ -472,6 +472,7 @@ async def test_manual_entry_legacy_compatibility_and_audit(tmp_path):
             )
             await h.artifact_store.put_text(INDEX, old)
             assert "9000" not in await h.projector.preload_profile("migrate")
+            assert "发现非标准记忆目录" not in caplog.text
         assert (await client.post("dream")).json()["summary"]["status"] == "ok"
         audit = (await client.get("dreams")).json()["dreams_md"]
         assert "迁移旧版" in audit

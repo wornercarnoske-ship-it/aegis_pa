@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -251,6 +252,88 @@ def _unique_fields(pairs):
     return result
 
 
+def brief_request(run, turn, registry):
+    """Schedule a fully bound public comparison through the normal guarded tool batch."""
+    from aegis_pa.intent.goals import public_brief
+    from aegis_pa.llm.router import LLMResponse, ToolCallItem
+
+    if (
+        not run.is_task or not turn.prompt or not run.plan or not run.plan.reference_time
+        or turn.prompt != run.session.get("task_goal") or turn.steered or turn.public.hotel_revision
+        or turn.taint.has_private_data or turn.taint.injection_signals or turn.limited
+        or run.plan.advice_only or run.plan.resident_action or run.plan.hotel_refinement
+        or run.plan.team or run.plan.time_conversion or not run.plan.should_spawn_task
+    ):
+        return None
+    brief = public_brief(turn.prompt)
+    if not brief or not brief.ceiling or not _FIXED <= turn.offered:
+        return None
+    for name in _FIXED:
+        spec = registry.builtin(name)
+        if not spec or spec.risk_level != "R0" or registry.get_spec(name) is not spec:
+            return None
+    args = {"city": brief.city, "area": brief.area, "max_price_cny": brief.ceiling}
+    if not turn.public.permits("hotel_search", args):
+        return None
+    if brief.day_offset is not None:
+        try:
+            reference = datetime.fromisoformat(run.plan.reference_time)
+            day = reference.astimezone(ZoneInfo(run.plan.request_timezone)).date()
+        except (TypeError, ValueError, KeyError):
+            return None
+        turn.forecast_date = (day + timedelta(days=brief.day_offset)).isoformat()
+    batch = [
+        ("weather_forecast", {"city": brief.city, "days": 3}),
+        *(("stock_quote", {"symbol": s}) for s in brief.symbols),
+        ("hotel_search", args),
+    ]
+    return LLMResponse(
+        tool_calls=[
+            ToolCallItem(f"brief_{run.run_id}_{i}", name, json.dumps(fields, ensure_ascii=False))
+            for i, (name, fields) in enumerate(batch)
+        ],
+        finish_reason="tool_calls", model="public-brief",
+    )
+
+
+def verified_travel_brief(turn) -> str:
+    """Render a report only when every requested item is accounted for."""
+    from aegis_pa.intent.goals import public_brief
+
+    if (not turn.prompt or not turn.request_id or turn.steered or turn.limited
+            or turn.taint.has_private_data or turn.taint.injection_signals or turn.confirmed_actions
+            or turn.successful - {"tool_search", "load_skill"} != _FIXED or turn.failed_notes
+            or turn.public.hotel_revision or not turn.hotel_lookup or len(turn.forecasts) != 1):
+        return ""
+    requested = public_brief(turn.prompt)
+    if (not requested or requested.city not in turn.forecasts
+            or turn.hotel_lookup != (requested.city, requested.area)
+            or turn.hotel_ceiling != requested.ceiling
+            or bool(turn.forecast_date) != (requested.day_offset is not None)):
+        return ""
+    if turn.forecast_date and turn.forecast_date not in turn.forecasts[requested.city]:
+        return ""
+    quotes = [p.subject for p in turn.prices if p.kind == "stock_quote"]
+    if sorted(quotes) != sorted(requested.symbols) or len(turn.receipt_lines) != 2 + len(quotes):
+        return ""
+    if requested.ceiling:
+        rates = [p for p in turn.prices if p.kind == "hotel_search"]
+        if (len({p.subject for p in rates}) < requested.min_hotels
+                or len({p.subject for p in rates}) != len(rates)
+                or any(p.currency != "CNY" or not 0 < p.amount <= requested.ceiling for p in rates)):
+            return ""
+        ordered = sorted(rates, key=lambda p: p.amount)
+        source = "驴窝预订网公开起价" if turn.hotel_provider == "lvwo" else "公开参考价"
+        offers = "、".join(f"{p.subject} {p.amount} 元" for p in ordered)
+        lines = [line for name, line in turn.receipt_lines if name != "hotel_search"]
+        lines.append(
+            f"{requested.city}{requested.area}酒店按{source}从低到高排列，每晚预算 {requested.ceiling} 元以内。"
+            f"{offers}。入住当天的房价和余房仍需确认。"
+        )
+        return "\n".join(lines)
+    return "\n".join(line for _, line in turn.receipt_lines)
+
+
 async def review_report(run, turn, router) -> str | None:
     """None means ineligible. An empty string means reviewed but not verified."""
     from aegis_pa.intent.privacy import is_public_question
@@ -276,6 +359,8 @@ async def review_report(run, turn, router) -> str | None:
         return ""
     if len(turn.prompt) > 500 or run.controller.cancel_event.is_set():
         return ""
+    if not sources and (brief := verified_travel_brief(turn)):
+        return brief
     indexed = _index_sources(sources)
     if sources and sum(map(len, indexed.values())) < 2:
         return ""
@@ -286,13 +371,19 @@ async def review_report(run, turn, router) -> str | None:
         "verified": fixed,
         "sources": indexed,
     }
+    instruction = _INSTRUCTION
+    if "hotel_search" in turn.successful:
+        instruction += (
+            "只按请求明确提出的条件核对。酒店概览可以列出指定区域的检索候选，"
+            "若用户要求具体房价、距离或余房，候选名称不能证明这些条件。"
+        )
     budget = run.clock.capped(min(30000, run.clock.remaining_ms - 1000))
     try:
         with deadline_scope(budget):
             async with budget.timeout():
                 response = await router.stream_chat(
                     messages=[
-                        {"role": "system", "content": _INSTRUCTION},
+                        {"role": "system", "content": instruction},
                         {"role": "user", "content": json.dumps(records, ensure_ascii=False)},
                     ],
                     session_id=run.session_id,

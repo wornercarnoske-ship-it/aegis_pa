@@ -32,6 +32,7 @@ _ALLOWED = {
     "send_request": ("email_send",),
     "event_request": ("calendar_create_event", "calendar_check_conflicts"),
 }
+REVIEW_ACTIONS = frozenset(action for action, allowed in _ALLOWED.items() if not allowed)
 _ADDRESS = re.compile(r"[\w.+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", re.ASCII)
 _QUOTED = re.compile(r'「[^」]*」|“[^”]*”|"[^"]*"|『[^』]*』')
 _UNTRUSTED = re.compile(

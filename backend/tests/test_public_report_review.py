@@ -6,10 +6,12 @@ import pytest
 from test_receipt_and_action_boundaries import record, setup_run
 from workbench import workbench
 
-from aegis_pa.llm.router import LLMResponse
+from aegis_pa.llm.router import LLMResponse, ToolCallItem
 from aegis_pa.runtime.answer_step import accept_answer
-from aegis_pa.runtime.public_review import search_records, validated_summary
+from aegis_pa.runtime.public_review import search_records, validated_summary, verified_travel_brief
+from aegis_pa.runtime.receipt_evidence import receipt_line
 from aegis_pa.runtime.run_state import TurnState
+from aegis_pa.runtime.tools import ToolOutcome
 
 SOURCES = ["示例眼镜 Alpha 的镜框重 40 克。", "示例眼镜 Bravo 支持变色镜片。"]
 GOOD = [
@@ -55,6 +57,71 @@ def test_search_records_only_project_public_excerpts():
     }
     assert search_records("email_search", data) == []
     assert search_records("web_search", data) == [" ".join(SOURCES)]
+
+
+def test_brief_review_preserves_verified_subjects_and_search_scope():
+    price = receipt_line("stock_quote", "trusted_api", {
+        "card_type": "stock", "symbol": "NVDA", "price": 101, "currency": "USD", "name": "任意文本",
+    })
+    assert "英伟达" in price and "NVDA" in price and "任意文本" not in price
+    result = receipt_line("hotel_search", "public_web", {
+        "card_type": "hotel_search", "city": "北京", "area": "国贸",
+        "hotels": [{"name": "测试酒店", "url": "https://example.org"}],
+        "sources": [{"title": "测试酒店", "url": "https://example.org"}],
+    })
+    assert all(s in result for s in ("北京", "国贸", "候选", "仍需核实"))
+
+
+async def test_exact_brief_rebuilt_from_receipts_without_reusing_rejected_draft(tmp_path):
+    from unittest.mock import AsyncMock
+
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        h = app.state
+        run, step = await setup_run(h, background=True)
+        prompt = "帮我在后台做一份北京天气、茅台和英伟达股价、北京国贸附近酒店的简报"
+        turn = TurnState(prompt, None, [])
+        await h.runtime._open_turn(run, turn)
+        await record(
+            step, run, turn, "weather_forecast", "trusted_api", card_type="weather",
+            city="北京", current={"temp_c": 7, "condition": "晴"}, source="Open-Meteo",
+        )
+        await record(
+            step, run, turn, "hotel_search", "public_web", card_type="hotel_search",
+            city="北京", area="国贸", hotels=[{"name": "测试酒店", "url": "https://example.org"}],
+            sources=[{"title": "测试酒店", "url": "https://example.org"}],
+        )
+        await record(
+            step, run, turn, "stock_quote", "trusted_api", card_type="stock",
+            symbol="600519", price=1200, currency="CNY",
+        )
+        assert not verified_travel_brief(turn)
+        h.tool_registry.builtin("stock_quote").handler = AsyncMock(return_value=ToolOutcome(
+            "工具正文", {"card_type": "stock", "symbol": "NVDA", "price": 120, "currency": "USD"},
+            provenance="trusted_api",
+        ))
+        call = ToolCallItem("final", "stock_quote", '{"symbol":"NVDA"}')
+        await step.execute(run, turn, LLMResponse(tool_calls=[call]))
+        assert turn.receipt_answer and "120 USD" in turn.receipt_answer
+        for old, new in [
+            ("天气", "明天天气"), ("茅台", "腾讯"), ("国贸", "三里屯"), ("北京", "天津"),
+            ("酒店", "酒店价格"), ("酒店", "800元以内的酒店"), ("酒店", "酒店和新闻"),
+        ]:
+            turn.prompt = prompt.replace(old, new)
+            assert not verified_travel_brief(turn)
+        turn.prompt = prompt
+        turn.steered = True
+        assert not verified_travel_brief(turn)
+        turn.steered = False
+        h.llm_router.stream_chat = AsyncMock(side_effect=AssertionError("no additional model review"))
+        status = await accept_answer(
+            run, turn, LLMResponse(content="未核实的草稿 9999"), hooks=h.runtime.hooks,
+            router=h.llm_router, can_retry=True,
+        )
+        assert status == "completed" and run.evidence["status"] == "supported"
+        assert all(s in run.answer["content"] for s in ("7℃", "1200 CNY", "120 USD", "国贸", "测试酒店"))
+        assert "9999" not in run.answer["content"]
+        h.llm_router.stream_chat.assert_not_awaited()
 
 
 @pytest.mark.parametrize("mode", ["web", "fixed", "private", "denied", "invalid", "timeout"])

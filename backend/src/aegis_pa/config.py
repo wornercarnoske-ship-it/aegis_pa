@@ -79,7 +79,7 @@ class Settings(BaseSettings):
 
     # Fast / Fallback LLM (Tier 2b)
     model_fast_provider: str = Field(default="openai", alias="MODEL_FAST_PROVIDER")
-    model_fast_name: str = Field(default="qwen3.5-4b", alias="MODEL_FAST_NAME")
+    model_fast_name: str = Field(default="qwen4-35b-a3b", alias="MODEL_FAST_NAME")
     model_fast_base_url: str = Field(default="http://127.0.0.1:8080/v1", alias="MODEL_FAST_BASE_URL")
     model_fast_api_key: str = Field(default="", alias="MODEL_FAST_API_KEY")
 

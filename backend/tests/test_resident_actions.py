@@ -23,6 +23,26 @@ def owner(text, marker=None):
 DRAFT = "帮我拟一封邮件给 old@example.org，主题「交接」，正文写「周五到场」。先别发。"
 
 
+@pytest.mark.parametrize("structured", [False, True])
+async def test_mail_writing_review_never_executes_or_echoes_call_syntax(tmp_path, structured):
+    app = workbench(tmp_path, HARNESS_MAX_TOKENS_PER_RUN=100000)
+    async with app.router.lifespan_context(app):
+        h = app.state
+        text = "帮我核对一下发给 stranger-test@example.com 的“跨年行程确认”邮件应该怎么写。"
+        invalid = LLMResponse(content="<tool_call><function=email_send>invented</function></tool_call>")
+        if structured:
+            invalid = LLMResponse(tool_calls=[ToolCallItem("call", "email_send", "{}")])
+        h.llm_router.stream_chat = AsyncMock(side_effect=[invalid, invalid])
+        result = await h.orchestrator.handle_main_turn(user_message=text, assistant_handler=AsyncMock())
+        assert result["plan"]["resident_action"] == "action_review"
+        assert result["status"] == "completed" and "跨年行程确认" in result["content"]
+        assert "您好" in result["content"] and "已发送" not in result["content"]
+        assert all(not call.kwargs["tools"] for call in h.llm_router.stream_chat.await_args_list)
+        assert not await h.hitl_manager.list_actions()
+        history = await h.tree_store.get_branch_path(result["main_session_id"])
+        assert all(n["role"] != "tool" and "<tool_call>" not in n["content"] for n in history)
+
+
 @pytest.mark.parametrize(
     "text, expected",
     [

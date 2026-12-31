@@ -399,6 +399,87 @@ async def test_tool_required_guard_respects_blocked_and_final_step(tmp_path: Pat
         assert status2 == "completed"
 
 
+@pytest.mark.parametrize("unit", ["", "每晚"])
+async def test_preference_write_returns_committed_budget_even_when_judge_would_reject(tmp_path, unit):
+    from unittest.mock import AsyncMock
+
+    from test_workbench_assistant import MAIN, browser
+
+    from aegis_pa.harness.safety import compute_action_id
+
+    app = workbench(tmp_path, HARNESS_MAX_TOKENS_PER_RUN=100_000)
+    async with app.router.lifespan_context(app), browser(app) as client:
+        h = app.state
+        h.settings.aegis_enterprise_mode = False
+        h.settings.aegis_auth_passphrase = ""
+        value = f"出差酒店预算控制在{unit} 700 元以内"
+        args = {"content": value, "category": "preference", "fact_key": "travel.hotel_budget"}
+        h.llm_router.stream_chat = AsyncMock(side_effect=[
+            LLMResponse(tool_calls=[ToolCallItem("remember", "memory_remember", json.dumps(args))]),
+        ])
+        h.llm_router.decide_binary = AsyncMock(return_value=DecisionResult(False, 0.15, "no", "stub", 1))
+        request = {"content": "记住我以后出差酒店预算控制在 700 元以内。", "message_id": "remember"}
+        result = (await client.post(MAIN, json=request)).json()
+        assert result["status"] == "completed"
+        assert all(k in result["content"] for k in ("700 元", "待确认", "尚未生效"))
+        assert "每晚" not in result["content"]
+        assert (await client.post(MAIN, json=request)).json()["idempotent_replay"]
+        assert h.llm_router.stream_chat.await_count == 1
+        h.llm_router.decide_binary.assert_not_awaited()
+        revisions = await h.memory_store.profile_service.list(history=True)
+        assert len(revisions) == 1 and revisions[0]["status"] == "candidate"
+        assert revisions[0]["value"] == "出差酒店预算控制在 700 元以内"
+        path = await h.tree_store.get_branch_path(result["main_session_id"])
+        receipt, = [n for n in path if n["role"] == "tool"]
+        assert receipt["meta"]["ok"] and receipt["content"] == result["content"]
+        action, = await h.hitl_manager.list_actions()
+        assert action["action_id"] == compute_action_id(
+            result["main_session_id"], revisions[0]["source_node"], "memory_remember",
+            {**args, "content": revisions[0]["value"]},
+        )
+
+
+async def test_compound_preference_request_preserves_unit_and_receipt_on_failed_verification(tmp_path):
+    from unittest.mock import AsyncMock
+
+    from aegis_pa.runtime.run_state import TurnState
+
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        h = app.state
+        run, _, step = await start(h)
+        value = "出差酒店预算控制在每晚 700 元以内"
+        turn = TurnState(f"记住我以后{value}，再帮我想个出差清单。", None, [])
+        await h.runtime._open_turn(run, turn)
+        args = {"content": value, "category": "preference", "fact_key": "travel.hotel_budget"}
+        call = ToolCallItem("remember", "memory_remember", json.dumps(args))
+        await step.execute(run, turn, LLMResponse(tool_calls=[call]))
+        assert not turn.receipt_answer
+        h.llm_router.decide_binary = AsyncMock(return_value=DecisionResult(False, 0.15, "no", "stub", 1))
+        await accept_answer(
+            run, turn, LLMResponse(content="预算是 900 元。"), hooks=h.runtime.hooks,
+            router=h.llm_router, can_retry=False,
+        )
+        assert "每晚 700 元" in run.answer["content"] and "待确认" in run.answer["content"]
+        assert "900" not in run.answer["content"]
+
+
+async def test_inferred_unit_cannot_change_a_preference_amount(tmp_path):
+    from aegis_pa.runtime.run_state import TurnState
+
+    app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        h = app.state
+        run, _, step = await start(h)
+        turn = TurnState("记住我以后出差酒店预算控制在 700 元以内。", None, [])
+        await h.runtime._open_turn(run, turn)
+        args = {"content": "出差酒店预算控制在每晚 800 元以内"}
+        call = ToolCallItem("bad", "memory_remember", json.dumps(args))
+        await step.execute(run, turn, LLMResponse(tool_calls=[call]))
+        assert not turn.receipt_answer and "memory_remember" in turn.blocked_counts
+        assert not await h.memory_store.profile_service.list(history=True)
+
+
 async def test_memory_remember_works_after_prior_turn_web_search_and_blocks_same_turn_taint(tmp_path: Path) -> None:
     app = workbench(tmp_path)
     async with app.router.lifespan_context(app):

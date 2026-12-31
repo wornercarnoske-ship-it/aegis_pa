@@ -126,7 +126,8 @@ def _hotel(data: dict, prices: list[PriceFact] | None) -> str:
             or not url
         ):
             continue
-        source = next((s for s in sources if isinstance(s, dict) and s.get("url") == url), None)
+        source = next((s for s in sources if isinstance(s, dict) and s.get("url") == url
+                       and name in f"{s.get('title', '')} {s.get('snippet', '')}"), None)
         if not source:
             continue
         text = f"{source.get('title', '')} {source.get('snippet', '')}"
@@ -139,7 +140,7 @@ def _hotel(data: dict, prices: list[PriceFact] | None) -> str:
         )
         if amount:
             num = amount[1]
-            price = rf"(?:[¥￥]\s*{re.escape(num)}(?![\d.])|{re.escape(num)}\s*元)"
+            price = rf"(?:[¥￥]\s*{re.escape(num)}(?![\d.,~-])|{re.escape(num)}\s*元)"
             if re.search(
                 re.escape(name)
                 + rf"[ ，、,：:|·-]{{0,8}}(?:每晚|房价|参考价)?[ ：:]{{0,3}}{price}",
@@ -147,14 +148,19 @@ def _hotel(data: dict, prices: list[PriceFact] | None) -> str:
             ):
                 if prices is not None:
                     prices.append(PriceFact(name, Decimal(num), "CNY", url, "hotel_search"))
-                name += f"（参考价 {num} 元）"
+                suffix = "起" if value.endswith("起") else ""
+                name += f"（参考价 {num} 元{suffix}）"
         if name not in rows:
             rows.append(name)
         if len(rows) == 3:
             break
     if not rows:
         return ""
-    return "检索到的候选有" + "、".join(rows) + "。是否符合全部条件、实时房价与余房仍需核实。"
+    # The area is a search filter, never a claim about distance or availability.
+    city, area = _label(data.get("city")), _label(data.get("area"))
+    location = " ".join(dict.fromkeys(s for s in (city, area) if s))
+    scope = f"以「{location}」为范围" if location else ""
+    return scope + "检索到的候选有" + "、".join(rows) + "。是否符合全部条件、实时房价与余房仍需核实。"
 
 
 def _research(rows: list) -> str:
@@ -191,6 +197,7 @@ def receipt_line(
     *,
     prices: list[PriceFact] | None = None,
     source_id: str = "",
+    forecast_date: str = "",
 ) -> str:
     kind = data.get("card_type")
     if provenance == "public_web":
@@ -214,7 +221,19 @@ def receipt_line(
         return "本次邮箱检索未找到匹配邮件。"
     if name == "weather_forecast" and kind == "weather" and provenance == "trusted_api":
         city, current = _label(data.get("city")), data.get("current")
-        if data.get("source") != "Open-Meteo" or not city or not isinstance(current, dict):
+        if data.get("source") != "Open-Meteo" or not city:
+            return ""
+        if forecast_date:
+            rows = [r for r in data.get("forecast") or [] if isinstance(r, dict) and r.get("date") == forecast_date]
+            if len(rows) != 1:
+                return ""
+            row = rows[0]
+            low, high = row.get("temp_min_c"), row.get("temp_max_c")
+            condition = _label(row.get("condition"))
+            if not (condition and _number(low) and _number(high) and -100 <= low <= high <= 70):
+                return ""
+            return f"{city} {forecast_date} 天气预报为{condition}，{low} 至 {high}℃。"
+        if not isinstance(current, dict):
             return ""
         temperature = current.get("temp_c")
         condition = _label(current.get("condition"))
@@ -233,7 +252,11 @@ def receipt_line(
                 prices.append(
                     PriceFact(symbol, Decimal(str(price)), currency, source_id, "stock_quote")
                 )
-            return f"{symbol} 返回的行情报价为 {price} {currency}，可能有延迟。"
+            from aegis_pa.connectors.finance import stock_display_name
+
+            label = stock_display_name(symbol)
+            subject = f"{label}（{symbol}）" if label else symbol
+            return f"{subject} 返回的行情报价为 {price} {currency}，可能有延迟。"
     if name == "hotel_search" and kind == "hotel_search" and provenance == "public_web":
         return _hotel(data, prices)
     return ""

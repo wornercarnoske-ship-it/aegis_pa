@@ -53,11 +53,16 @@ class TurnState:
     empty_hotel_search: bool = False
     superseded_hotel: bool = False
     receipt_answer: str = ""
+    steered: bool = False
     blocked_counts: dict[str, int] = field(default_factory=dict)
     successful: set[str] = field(default_factory=set)
     lookup_retry: str | None = None
     snippets: list[str] = field(default_factory=list)
     receipt_lines: list[tuple[str, str]] = field(default_factory=list)
+    hotel_lookup: tuple[str, str] | None = None
+    hotel_ceiling: int | float | None = None
+    hotel_provider: str = ""
+    forecast_date: str = ""
     prices: list[PriceFact] = field(default_factory=list)
     search_records: list[str] = field(default_factory=list)
     failed_notes: list[str] = field(default_factory=list)
@@ -293,6 +298,8 @@ class RunState:
                 return False
             self.head = node["id"]
         if self.is_task:
+            if self.steering_turn:
+                self.steering_turn.steered = True
             steps = self.session.get("plan_steps", [])
             pending = [s for s in steps if s["status"] in {"running", "pending", "failed"}]
             text = node["content"]
@@ -306,6 +313,9 @@ class RunState:
                     turn.completed_reads = {pair for pair in turn.completed_reads if pair[0] != "hotel_search"}
                     turn.snippets = [s for s in turn.snippets if not s.startswith("[hotel_search]")]
                     turn.receipt_lines = [pair for pair in turn.receipt_lines if pair[0] != "hotel_search"]
+                    turn.hotel_lookup = None
+                    turn.hotel_ceiling = None
+                    turn.hotel_provider = ""
                     turn.prices = [fact for fact in turn.prices if fact.kind != "hotel_search"]
                     turn.empty_hotel_search = False
             def relevance(step):

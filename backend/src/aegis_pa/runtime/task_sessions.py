@@ -31,7 +31,7 @@ from aegis_pa.runtime.interruptions import (
 from aegis_pa.runtime.loop import AgentRuntime
 from aegis_pa.runtime.preflight import ExecutionPlan, PreflightPlanner, unbound_followup
 from aegis_pa.runtime.public_search import PublicScope, approved_terms
-from aegis_pa.runtime.resident_actions import resolve_action
+from aegis_pa.runtime.resident_actions import REVIEW_ACTIONS, resolve_action
 from aegis_pa.runtime.run_results import read_run
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.runtime.task_dialog import is_draft_constraint, option_rates, review_interruption
@@ -545,7 +545,16 @@ class ResidentSessionOrchestrator:
             # public five-turn projection. Resolve them before opening new work.
             orphan = not recent_branch and unbound_followup(user_message, domains)
             if not action and not guarded and "dynamic_extensions" not in domains and not orphan:
-                if not active_tasks or self.runtime.task_broker is not None or playback_stop(user_message):
+                # An identical public request while an inline job runs is a
+                # status lookup. The legacy interruption reviewer may otherwise
+                # mistake a verbatim replay for a second independent assignment.
+                from aegis_pa.intent.privacy import is_public_question
+
+                repeated = any(
+                    t.get("task_goal") == user_message.strip() for t in active_tasks
+                ) and is_public_question(user_message)
+                if (not active_tasks or self.runtime.task_broker is not None
+                        or playback_stop(user_message) or repeated):
                     reply = await assistant_handler(user_message, main_sid, active_tasks, clock)
                     return {**reply, "main_session_id": main_sid, "message_id": message_id}
         interruption = self.classify_interruption(user_message, active_tasks)
@@ -601,7 +610,7 @@ class ResidentSessionOrchestrator:
                 plan = ExecutionPlan(route="single_capability",should_spawn_task=False,
                                      selected_domains=["weather_time"],time_conversion=conversion)
             elif action:
-                if action in {"mail_preview", "event_preview", "action_review"}:
+                if action in REVIEW_ACTIONS:
                     plan = ExecutionPlan(route="direct_answer", should_spawn_task=False, advice_only=True)
                 else:
                     hint = {"send_request": "compose_mail", "event_request": "calendar_write"}.get(action, action)

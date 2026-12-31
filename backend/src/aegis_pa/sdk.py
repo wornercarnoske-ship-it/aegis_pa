@@ -373,7 +373,7 @@ class AegisHarness:
     async def run(self, session_id: str, user_message: str, **kwargs: Any) -> dict[str, Any]:
         return await self.runtime.run_turn(session_id=session_id, user_message=user_message, **kwargs)
 
-    async def send_main(self, user_message: str, **kwargs: Any) -> dict[str, Any]:
+    async def send_main(self, user_message: str, *, timezone: str | None = None, **kwargs: Any) -> dict[str, Any]:
         """Closed-loop Resident Main Session entry (message_id dedup + task spawning + capability handoff)."""
         from functools import partial
         from aegis_pa.api.assistant import workbench_reply
@@ -388,6 +388,7 @@ class AegisHarness:
             kwargs["assistant_handler"] = partial(
                 workbench_reply, self, source_id=kwargs.get("message_id"),
                 model_override=kwargs.get("model_override"),
+                timezone=timezone,
             )
         return await self.orchestrator.handle_main_turn(user_message=user_message, **kwargs)
 

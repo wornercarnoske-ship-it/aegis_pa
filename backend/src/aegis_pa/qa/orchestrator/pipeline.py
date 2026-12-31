@@ -39,21 +39,34 @@ async def _select(query, processing_language, model_context, history, request_no
     validated_decision: RouterDecision | None = None
     sticky_protection = "none"
     for attempt_number in (1, 2):
+        budget = route_budget.get()
+        if attempt_number == 2 and budget and (
+            budget.attempts >= 2 or budget.cutoff - asyncio.get_running_loop().time() < 0.75
+        ):
+            logger.info("链路 %s | Router 重判预算不足", rid)
+            break
         raw = None
         field_diff = None
         field_errors = []
         corrections = []
         try:
-            raw = await _pick_route(
-                query,
-                processing_language,
-                model_context,
-                history,
-                repair_context,
-                request_now,
-                **({"assistant": assistant} if assistant is not None else {}),
-            )
-        except ModelServiceError:
+            # Leave time to persist a local clarification even if the first
+            # request hangs until the end of a short interactive deadline.
+            cutoff = budget.cutoff - 0.15 if budget else None
+            async with asyncio.timeout_at(cutoff):
+                raw = await _pick_route(
+                    query,
+                    processing_language,
+                    model_context,
+                    history,
+                    repair_context,
+                    request_now,
+                    **({"assistant": assistant} if assistant is not None else {}),
+                )
+        except (ModelServiceError, TimeoutError):
+            if attempts and (sticky_protection != "none"
+                             or attempts[0]["errors"] == ["clarification_history_resolvable"]):
+                break
             raise
         except ModelContentError:
             logger.warning(
@@ -91,7 +104,6 @@ async def _select(query, processing_language, model_context, history, request_no
                      or decision.context_dependency == "follow_up")
                 and history
             ):
-                budget = route_budget.get()
                 try:
                     # Optional review must not discard a valid clarification
                     # or start a third call after transport failover.

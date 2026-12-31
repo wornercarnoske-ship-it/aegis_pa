@@ -227,7 +227,8 @@ class ContextProjector:
             docs = await store.get_texts((USER, INDEX, STATE))
         else:
             docs = {key: await store.get_text(key) for key in (USER, INDEX)}
-        if parse_state(docs.get(STATE))["review"]:
+        memory_state = parse_state(docs.get(STATE))
+        if memory_state["review"]:
             docs = {USER: "", INDEX: ""}
         user = docs.get(USER) or ""
         if user and isinstance(store, DatabaseArtifactStore):
@@ -241,9 +242,12 @@ class ContextProjector:
         seeds = self.artifact_store or store
         if index is None:
             index = await seeds.get_text(INDEX)
+        # Handwritten notes are a supported input until the first migration.
+        # Only validated topic lines can enter the model prefix in either format.
+        visible_index = prefix_index(index or "", allow_legacy=not memory_state.get("last_run_at"))
         parts = []
         for key, body in (("AGENTS.md", await seeds.get_text("AGENTS.md")),
-                          (USER, user), (INDEX, prefix_index(index or ""))):
+                          (USER, user), (INDEX, visible_index)):
             if body and body.strip():
                 parts.append(f"[{key}]\n{body.strip()}")
 

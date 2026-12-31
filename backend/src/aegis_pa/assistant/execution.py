@@ -7,6 +7,7 @@ import time
 from datetime import UTC, datetime
 
 from aegis_pa.assistant.meeting import asks_current_meeting, explicit_meeting_lookup, recall
+from aegis_pa.connectors.travel_hotel import _nightly_price
 from aegis_pa.harness.safety import TurnTaintState, redact_sensitive_text
 from aegis_pa.intent import decide, extract_public_entities
 from aegis_pa.intent import is_public_question as public_request
@@ -119,12 +120,9 @@ async def hotel(state, turn, decision, context, clock):
         if not name or len(name) > 64 or not public_request(name) or re.search(r"[<>\n]", name):
             continue
         price = row.get("price_cny_est")
-        amount = re.fullmatch(
-            r"(?:每晚)?(?:人民币|约|￥|¥|CNY)?\s*(\d{1,6}(?:\.\d{1,2})?)(?:元|CNY)?(?:/晚|起)?",
-            str(price or ""),
-        )
-        if amount and float(amount[1]) > 0:
-            if not ceiling or float(amount[1]) <= ceiling:
+        amount = _nightly_price(row)
+        if amount:
+            if not ceiling or amount <= ceiling:
                 options.append(f"{name}（参考价{price}）")
         else:
             unpriced.append(name)
@@ -138,6 +136,11 @@ async def hotel(state, turn, decision, context, clock):
         return f"暂未核实{city}每晚{ceiling}元以内的房价。{hint}没有替你下单。", info
     if not options:
         return f"暂时没查到{city}可核实的酒店信息。没有替你下单。", info
+    if result.details.get("provider") == "lvwo":
+        return (
+            f"{city}每晚 {ceiling} 元以内可参考{'、'.join(options)}。"
+            "以上是驴窝预订网的公开起价，未核实入住当天的房价和余房。"
+        ), info
     return f"{city}可参考{'、'.join(options)}。价格以预订平台为准，请自行确认下单。", info
 
 
@@ -153,6 +156,7 @@ async def task_control(state, turn, text, active, decision, clock, details, *, p
     if (action == "status" or decision.get("resume")) and target:
         from aegis_pa.runtime.interruptions import _ACTIVE_STATUS
 
+        details["task_session_id"] = target["id"]
         return f"{target['title']}，{_ACTIVE_STATUS.get(target['task_status'], '处理中')}。"
     if decision.get("interruption"):
         interruption = decision["interruption"]
@@ -424,6 +428,27 @@ async def _execute(state, turn, req, context, clock, active):
             "已保持原状，未执行操作。" if req.language.startswith("zh") else "No changes made.",
             "task_control",
         )
+    check_recent = d.get("missing_task") and re.search(r"刚才|刚刚", req.text) and not re.search(
+        r"取消|停止|停掉", req.text
+    )
+    if not active and (check_recent or d.get("background")):
+        previous = ((getattr(turn, "before", None) or {}).get("turns") or [{}])[-1]
+        sid = previous.get("task_session_id")
+        if sid and (check_recent or time.time() - previous["received"] < 10):
+            task = await state.tree_store.get_session(sid)
+            if task and task["parent_session_id"] == turn.sid:
+                status = task.get("task_status")
+                completed = {"SUCCEEDED": "已完成", "CANCELLED": "已取消", "FAILED": "未完成", "TIMED_OUT": "已超时"}
+                # Coalesce an immediate identical read after a fast completion.
+                # Do not suppress explicit retries of a failed job or new writes.
+                repeat = (
+                    status == "SUCCEEDED" and d.get("capability") in {"research", "synthesis"}
+                    and previous.get("route") == "background" and public_request(req.text)
+                    and task.get("task_goal") == req.text.strip()
+                )
+                if status in completed and (check_recent or repeat):
+                    details["task_session_id"] = sid
+                    return response(f"刚才的后台任务{completed[status]}，可在任务中心查看。", "task_control")
     if d.get("missing_task"):
         return response(
             "当前没有可取消或查询的在办任务。"
