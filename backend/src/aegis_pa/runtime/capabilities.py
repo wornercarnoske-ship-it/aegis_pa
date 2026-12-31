@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from aegis_pa.runtime.tools import ToolRegistry, ToolSpec
@@ -170,7 +170,7 @@ DEFAULT_CAPABILITY_DOMAINS: tuple[CapabilityDomain, ...] = (
         tier="native",
         tool_names=("memory_search", "memory_read_topic", "memory_remember"),
         risk_level="W1",
-        keywords=("记住", "偏好", "过敏", "记忆", "记得", "备忘", "remember"),
+        keywords=(),
     ),
     CapabilityDomain(
         key="history_recall",
@@ -320,6 +320,12 @@ class CapabilityRegistry:
     ) -> None:
         self.tool_registry = tool_registry
         self._domains: dict[str, CapabilityDomain] = {d.key: d for d in domains}
+        if tool_registry.direct_memory and "memory" in self._domains:
+            self._domains["memory"] = replace(
+                self._domains["memory"], title="个人资料和会议查询",
+                summary="按需读取本人文档或查询已授权的会议。写入须由本人直接发起。",
+                tool_names=("memory_list","memory_read","meeting_query"),
+            )
 
     def validate_builtin_tools(self) -> None:
         # A deliberately partial SDK registry is valid. Check only fully assembled app/worker profiles.

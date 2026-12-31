@@ -54,7 +54,7 @@ class FakeM3Router:
 async def test_memory_supersession_taint_quarantine_and_dreaming(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
-    db = DatabaseManager(f"sqlite+aiosqlite:///{tmp_path / 'mem.db'}")
+    db = DatabaseManager(f"sqlite+aiosqlite:///{tmp_path / 'mem.db'}", personal_memory_mode="legacy")
     await db.init_schema()
     embeddings = LocalEmbeddingService(cache_dir=None, enable_onnx=False)
 
@@ -114,7 +114,13 @@ async def test_memory_supersession_taint_quarantine_and_dreaming(tmp_path: Path)
         )
 
         # Run offline 3-stage Dreaming (Light -> REM -> Deep)
-        report = await dreaming.run_consolidation()
+        from unittest.mock import AsyncMock
+        from pa_model_fixture import reply
+        dreaming.llm_router=AsyncMock()
+        dreaming.llm_router.stream_chat.return_value=reply([
+            dict(fact_key="travel.hotel_budget",content="酒店预算封顶 700 元",node_index=2),
+            dict(fact_key="travel.checkout",content="偏好延迟退房",node_index=2)])
+        report = await dreaming.run_consolidation(use_llm_extractor=True)
         assert report["promoted_count"] == report["superseded_count"] == 0
         assert report["candidate_count"] == 2
         profiles = mem_store.profile_service

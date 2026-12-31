@@ -161,7 +161,8 @@ class Retrieval:
         vector = []
         vector_degraded = False
         space = None
-        if not code:
+        direct = self.db.personal_memory_mode == "direct"
+        if not code and not direct:
             try:
                 async with asyncio.timeout(2):
                     space, batch = await encode(self.encoder, [q])
@@ -260,7 +261,7 @@ class Retrieval:
         mode = "rrf"
         if code:
             items = [i for i in items if codes <= identifiers(i["excerpt"])]
-        if f.rerank and len(items) > 1 and not code:
+        if not direct and f.rerank and len(items) > 1 and not code:
             try:
                 async with asyncio.timeout(4):
                     items, mode = await self._rerank(q, items)

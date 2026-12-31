@@ -116,5 +116,6 @@ def create_vector_backend(settings: Settings, db: DatabaseManager) -> WritableVe
             token=settings.milvus_token,
             memory_collection=settings.milvus_memory_collection,
             kb_collection=settings.milvus_kb_collection,
+            personal=getattr(settings, "personal_memory_mode", "legacy") == "legacy",
         )
     raise ValueError(f"Unsupported AEGIS_VECTOR_BACKEND: {settings.aegis_vector_backend}")

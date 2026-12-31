@@ -9,6 +9,7 @@ from pydantic import Field
 
 from aegis_pa.api.auth import require_local_auth
 from aegis_pa.memory.assistant import ask
+from aegis_pa.memory.model import ModelUnavailable
 from aegis_pa.memory.common import Conflict
 from aegis_pa.memory.contracts import Contract, PersonalRequest
 from aegis_pa.runtime.deadline import Deadline
@@ -89,6 +90,8 @@ async def delegated_read(p: ReadRequest, request: Request, response: Response):
         raise HTTPException(400, "Invalid deadline")
     response.headers["Cache-Control"] = "no-store"
     try:
+        if remaining<=0:
+            raise TimeoutError
         deadline = Deadline.start(remaining)
         async with deadline.timeout():
             ctx = await state.redis_cp.cache_get(_key(grant))
@@ -124,6 +127,8 @@ async def delegated_read(p: ReadRequest, request: Request, response: Response):
         raise HTTPException(
             504, "Request expired", headers={"X-Halliday-Deadline-Outcome": "caller_exhausted"}
         ) from None
+    except ModelUnavailable:
+        raise HTTPException(503,"暂时无法核实个人资料。") from None
     except PermissionError:
         raise HTTPException(
             403, "个人授权已失效，请重新授权。" if p.mode == "dialog" else "Account not connected"

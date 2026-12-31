@@ -17,9 +17,10 @@ from aegis_pa.db.memory import Event, Profile, Segment, Source, now, owner, utc
 from aegis_pa.db.models import MemoryItemRecord, SessionNodeRecord, TenantDocumentRecord
 from aegis_pa.harness.safety import TurnTaintState
 from aegis_pa.llm.router import LLMRouter
+from aegis_pa.memory import preference_dream
 from aegis_pa.memory.archive import compact
 from aegis_pa.memory.common import Conflict, clean, ident, unshadowed_memory
-from aegis_pa.memory.dream_topics import Record, Topics, normalize_dates, topic_path
+from aegis_pa.memory.dream_topics import Record, Topics, organize, topic_path
 from aegis_pa.memory.markdown_memory import (
     AUDIT,
     INDEX,
@@ -35,9 +36,8 @@ from aegis_pa.memory.markdown_memory import (
     render_index,
     validate_user,
 )
-from aegis_pa.memory.preference_policy import eligible_owner, explicit_value, quoted
 from aegis_pa.memory.profiles import Profiles, hidden_legacy_lines, unaudited
-from aegis_pa.memory.store import TEMPORARY, MemoryStore, is_recall_echo
+from aegis_pa.memory.store import MemoryStore, is_recall_echo
 from aegis_pa.runtime.context_projector import ContextProjector
 from aegis_pa.security.vault import CredentialVault
 from aegis_pa.tenancy import tenant_scope
@@ -45,62 +45,12 @@ from aegis_pa.tenancy import tenant_scope
 logger = logging.getLogger(__name__)
 LEASE = "memory_meta/dream_lease.json"
 AUDIT_LIMIT = 50
-# Deterministic preference extractors (0 LLM tax, 100% traceable, exact numbers preserved)
-_PREF_RULES: list[tuple[str, str, re.Pattern[str]]] = [
-    (
-        "travel.hotel_budget",
-        "preference",
-        re.compile(
-            r"(?:酒店|住宿).{0,16}(?:预算|封顶|不超过|以内|上限)\s*(?:为|是|改为|改成|改到|降到|提高到)?\s*(\d{2,5})\s*元?"
-        ),
-    ),
-    (
-        "travel.hotel_brand",
-        "preference",
-        re.compile(
-            r"(?:以前|平时|喜欢|偏好|现在)(?:住|选)\s*(万豪|希尔顿|亚朵|全季|桔子水晶|汉庭|洲际|凯悦|丽思卡尔顿)"
-        ),
-    ),
-    (
-        "user.city",
-        "preference",
-        re.compile(
-            r"(?:我|目前|现在)(?:常驻|住在|搬到|定居在)\s*(北京|上海|深圳|广州|杭州|成都|南京|武汉|西安|香港|东京|新加坡)"
-        ),
-    ),
-    (
-        "travel.room_pref",
-        "preference",
-        re.compile(
-            r"(?:偏好|喜欢|要求)(?:住)?(大床房|双床房|无烟房|不抽烟|延迟退房|可带宠物|安静楼层)"
-        ),
-    ),
-    (
-        "finance.watchlist",
-        "preference",
-        re.compile(
-            r"(?:关注|自选股|持仓)(?:股票)?(?:有|是|加入)?\s*([A-Z]{2,5}|\d{6}|茅台|腾讯|苹果|英伟达|特斯拉)"
-        ),
-    ),
-]
-_PREF_RULES.extend(
-    [
-        ("dietary.allergy", "preference", re.compile(r"(?:我|本人).{0,24}过敏")),
-        (
-            "communication.style",
-            "preference",
-            re.compile(r"(?:以后|偏好|喜欢|始终|请用).{0,20}(?:回复|回答|沟通|简洁|简短|详细)"),
-        ),
-    ]
-)
-_EXTERNAL = re.compile(
-    r"来自(?:外部)?(?:邮件|网页)|(?:网页|邮件)(?:里|中)?(?:说|写|内容)|https?://", re.IGNORECASE
-)
+# Parsing only previously serialized Markdown in the legacy migration path.
 _MANAGED = re.compile(r"^- `([\w.-]+)` (.+)$", re.MULTILINE)
 
 
 def eligible(text: str) -> bool:
-    return bool(text.strip() and not is_recall_echo(text) and not _EXTERNAL.search(text))
+    return bool(text.strip() and not is_recall_echo(text))
 
 
 def session_fields(doc: str) -> dict:
@@ -126,6 +76,7 @@ class Batch:
     docs: dict = field(default_factory=dict)
     preferences: list = field(default_factory=list)
     signals: list = field(default_factory=list)
+    organized: list = field(default_factory=list)
     nodes: list = field(default_factory=list)
     suggestions: list = field(default_factory=list)
     sources: dict = field(default_factory=dict)
@@ -154,46 +105,6 @@ class Batch:
     @property
     def day(self):
         return self.stamp.astimezone(SHANGHAI).date()
-
-    def collect(self, text, when, source, session, *, project="", node=None, evidence=None):
-        if not eligible(text) or TEMPORARY.search(text) or text.rstrip().endswith(("?", "？")):
-            return
-        day = utc(when).astimezone(SHANGHAI).date()
-        self.order[source] = utc(when).isoformat()
-        if node:
-            self.node_sessions[node] = session
-        can_propose = eligible_owner(text)
-        for sentence in re.split(r"[。！？\n;；，,]+", text):
-            sentence = compact(sentence)
-            if not sentence or "?" in sentence or sentence.endswith(("吗", "呢")):
-                continue
-            matched = False
-            for key, _, pattern in _PREF_RULES:
-                if pattern.search(sentence):
-                    matched = True
-                    if not can_propose:
-                        continue
-                    direct = explicit_value(text, key) if node else None
-                    self.preferences.append(
-                        {
-                            "fact_key": key,
-                            "value": direct or sentence[:180],
-                            "when": utc(when),
-                            "source": source,
-                            "source_node": node,
-                            "evidence_id": evidence,
-                        }
-                    )
-            if not matched and not evidence:
-                self.signals.append(
-                    {
-                        "project": project,
-                        "text": sentence,
-                        "source": source,
-                        "session": session,
-                        "day": day,
-                    }
-                )
 
 
 class DreamingEngine:
@@ -231,7 +142,12 @@ class DreamingEngine:
         return sha if saved else None
 
     async def run_consolidation(
-        self, *, lookback_nodes: int = 120, use_llm_extractor: bool = False, interval: int = 0
+        self,
+        *,
+        lookback_nodes: int = 120,
+        use_llm_extractor: bool = False,
+        interval: int = 0,
+        session_id: str | None = None,
     ) -> dict[str, Any]:
         stamp = now()
         batch = Batch(stamp, {})
@@ -240,6 +156,21 @@ class DreamingEngine:
         if not lease:
             return {**report, "status": "busy"}
         try:
+            if self.db.personal_memory_mode == "direct":
+                result = await preference_dream.consolidate(
+                    self,
+                    batch,
+                    LEASE,
+                    lease,
+                    automatic=bool(interval),
+                    session_id=session_id,
+                    size=lookback_nodes,
+                )
+                if result["status"] == "ok":
+                    lease = None
+                return result
+            if session_id:
+                raise ValueError("旧版整理不支持指定会话")
             raw = await self.artifacts.get_text(STATE)
             state = parse_state(raw)
             if (
@@ -255,6 +186,12 @@ class DreamingEngine:
             if use_llm_extractor and self.llm_router and batch.nodes:
                 batch.suggestions = await self._extract_longtail_with_llm(batch.nodes[-20:])
                 report["llm_extracted_count"] = len(batch.suggestions)
+            async with self.db.session() as db:
+                await self._explicit_facts(db, batch)
+            if batch.signals and self.llm_router:
+                batch.organized = await organize(
+                    self.llm_router, sorted(batch.signals, key=lambda s: batch.order[s["source"]])
+                )
             await self._deep(batch, lease)
             lease = None
             if report["memory_md_updated"]:
@@ -305,56 +242,19 @@ class DreamingEngine:
                 text = fields.get(name, "")
                 if (not text and name != "summary") or (text and not eligible(text)):
                     continue
-                for part in re.split(r"[。；;]", text):
-                    if not part and text:
-                        continue
-                    b.signals.append(
-                        {
-                            "project": fields["project"],
-                            "text": part,
-                            "source": path,
-                            "session": path,
-                            "day": day,
-                            "title": fields["title"],
-                            "todo": name != "summary",
-                        }
-                    )
-            if self.vault and fields["category"] == "meeting_copilot":
-                await self._meeting_owner(b, sid, path)
+                b.signals.append(
+                    {
+                        "project": fields["project"],
+                        "text": text,
+                        "source": path,
+                        "session": path,
+                        "day": day,
+                        "title": fields["title"],
+                        "todo": name != "summary",
+                    }
+                )
         cursor["sessions"] = revisions
         await self._owner_nodes(b, size)
-
-    async def _meeting_owner(self, b, source_id, path):
-        async with self.db.session() as db:
-            source = await db.scalar(
-                select(Source).where(
-                    *Source.scope(), Source.id == source_id, Source.status == "ready"
-                )
-            )
-            if not source:
-                raise RevisionConflict(path)
-            segments = await db.stream_scalars(
-                select(Segment)
-                .where(
-                    *Segment.scope(),
-                    Segment.source_id == source_id,
-                    Segment.revision == source.revision,
-                )
-                .order_by(Segment.page, Segment.ordinal)
-                .execution_options(yield_per=100)
-            )
-            async for segment in segments:
-                for line in self.vault.decrypt_json(segment.id, segment.sealed)["lines"]:
-                    if line["speaker"].casefold() != "self":
-                        b.report["blocked_non_owner"] += 1
-                        continue
-                    b.collect(
-                        line["text"],
-                        utc(source.started_at) + timedelta(milliseconds=line["start_ms"]),
-                        path,
-                        path,
-                        evidence=segment.id,
-                    )
 
     async def _owner_nodes(self, b, size):
         n = SessionNodeRecord
@@ -408,19 +308,13 @@ class DreamingEngine:
                         b.report["blocked_non_owner"] += 1
                     elif is_recall_echo(node.content):
                         b.report["blocked_recall_echo"] += 1
-                    elif eligible(node.content) and not TEMPORARY.search(node.content):
+                    elif eligible(node.content):
                         b.nodes.append(node)
                 if len(nodes) < size:
                     break
         b.nodes = [n for n in b.nodes if n.id not in b.dirty]
-        for node in b.nodes:
-            b.collect(
-                node.content,
-                node.created_at,
-                f"session_nodes/{node.id}",
-                node.session_id,
-                node=node.id,
-            )
+        # The legacy catalog may retain confirmed records. Do not turn raw
+        # personal dialogue into topic pages or associate it with meetings.
 
     async def _extract_longtail_with_llm(
         self, owner_nodes: list[SessionNodeRecord]
@@ -455,14 +349,11 @@ class DreamingEngine:
                 max_tokens=500,
             )
             raw = resp.content.strip()
-            m = re.search(r"\[[\s\S]*\]", raw)
-            if not m:
-                return []
-            parsed = json.loads(m.group(0))
+            parsed = json.loads(raw)
             if not isinstance(parsed, list):
                 return []
-        except Exception as exc:  # noqa: BLE001 - 可选模型失败时仍须完成规则整理
-            logger.warning("可选偏好抽取失败，保留规则结果 %s", type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - 模型失败时不产生新候选
+            logger.warning("偏好抽取失败，未生成候选 %s", type(exc).__name__)
             return []
 
         out: list[dict[str, Any]] = []
@@ -497,7 +388,7 @@ class DreamingEngine:
         return out
 
     async def _profile_source(self, db, p: Profile, b):
-        if not eligible(p.value) or TEMPORARY.search(p.value):
+        if not eligible(p.value):
             return None
         if p.source_node:
             node = await db.scalar(select(SessionNodeRecord).filter_by(**owner(), id=p.source_node))
@@ -508,8 +399,7 @@ class DreamingEngine:
                 or node.role != "user"
                 or node.provenance != "owner_direct"
                 or not eligible(node.content)
-                or not eligible_owner(node.content)
-                or not quoted(clean(node.content), p.value)
+                or p.value not in clean(node.content)
             ):
                 return None
             b.node_sessions[node.id] = node.session_id
@@ -534,9 +424,7 @@ class DreamingEngine:
             lines = self.vault.decrypt_json(segment.id, segment.sealed)["lines"]
             matches = [line for line in lines if p.value in compact(line["text"])]
             if not matches or any(
-                line["speaker"].casefold() != "self"
-                or not eligible(line["text"])
-                or not eligible_owner(line["text"])
+                line["speaker"].casefold() != "self" or not eligible(line["text"])
                 for line in matches
             ):
                 return None
@@ -555,16 +443,16 @@ class DreamingEngine:
                 )
                 .values(status="blocked", valid_to=now())
             )
-        # 对话和会议只提供候选来源，模型摘要不能代替原话。
+        # 仅接收有来源的模型候选，历史会议只作查询资料。
         proposals = sorted(b.preferences, key=lambda item: item["when"])
         proposals.extend(
-            dict(
-                fact_key=c["fact_key"],
-                value=c["content"],
-                source_node=c["node_id"],
-                evidence_id=None,
-                model=True,
-            )
+            {
+                "fact_key": c["fact_key"],
+                "value": c["content"],
+                "source_node": c["node_id"],
+                "evidence_id": None,
+                "model": True,
+            }
             for c in b.suggestions
             if c["fact_key"]
         )
@@ -636,7 +524,6 @@ class DreamingEngine:
                 and re.fullmatch(r"[\w.-]+", key)
                 and key not in vals
                 and eligible(item.content)
-                and not TEMPORARY.search(item.content)
             ):
                 vals[key] = compact(item.content)
                 refs[key] = f"memory_items/{item.id}"
@@ -731,9 +618,6 @@ class DreamingEngine:
                 )
             if old:
                 b.changes.append(f"覆盖 {key} {old} -> {value}（{refs[key]}）")
-                before, after = re.findall(r"\d+", old), re.findall(r"\d+", value)
-                if len(before) == len(after) == 1 and (old, value) != (before[0], after[0]):
-                    b.changes.append(f"{key} {before[0]} -> {after[0]}（{refs[key]}）")
             else:
                 b.changes.append(f"新增 {key} {value}（{refs[key]}）")
         for key in existing:
@@ -774,7 +658,6 @@ class DreamingEngine:
             if (
                 node.id in b.dirty
                 or not eligible(node.content)
-                or TEMPORARY.search(node.content)
                 or item.content not in clean(node.content)
             ):
                 continue
@@ -823,9 +706,9 @@ class DreamingEngine:
                     continue
                 evidence[source] = sid
             day = utc(event.occurred_at).astimezone(SHANGHAI).date()
-            value = normalize_dates(compact(event.value), day)
+            value = compact(event.value)
             if event.reason:
-                value += f"（{normalize_dates(compact(event.reason), day)}）"
+                value += f"（{compact(event.reason)}）"
             if event.due_at:
                 value += f" 截止 {utc(event.due_at).astimezone(SHANGHAI).date()}"
             status = {"completed": "done", "cancelled": "cancelled", "disputed": "disputed"}.get(
@@ -857,9 +740,8 @@ class DreamingEngine:
                 stale.add(ref)
                 del b.state["event_sources"][ref]
         topics.forget(stale)
-        await self._explicit_facts(db, b)
-        for signal in sorted(b.signals, key=lambda s: b.order[s["source"]]):
-            topics.consider(**signal)
+        for signal, plan in b.organized:
+            topics.consider(signal, plan)
         await self._events(db, b, topics)
         user = await self._profiles(db, b)
         files, entries = topics.finish()
@@ -929,23 +811,26 @@ class DreamingEngine:
     async def run_due(self, interval: int):
         # 控制面只枚举租户和账号，进入 tenant_scope 后再读业务内容。
         async with self.db.admin_session() as db:
-            pairs = (
-                await db.execute(
-                    union(
-                        *(
-                            select(t.tenant_id, t.user_id)
-                            for t in (
-                                Source,
-                                SessionNodeRecord,
-                                Profile,
-                                Event,
-                                MemoryItemRecord,
-                                TenantDocumentRecord,
-                            )
+            if self.db.personal_memory_mode == "direct":
+                doc = TenantDocumentRecord
+                stmt = select(doc.tenant_id, doc.user_id).where(
+                    doc.doc_key == preference_dream.ENABLED
+                )
+            else:
+                stmt = union(
+                    *(
+                        select(t.tenant_id, t.user_id)
+                        for t in (
+                            Source,
+                            SessionNodeRecord,
+                            Profile,
+                            Event,
+                            MemoryItemRecord,
+                            TenantDocumentRecord,
                         )
                     )
                 )
-            ).all()
+            pairs = (await db.execute(stmt)).all()
         for tenant_id, user_id in pairs:
             with tenant_scope(tenant_id=tenant_id, user_id=user_id):
                 try:
@@ -954,11 +839,16 @@ class DreamingEngine:
                     logger.exception("租户记忆整理失败")
 
     def start_periodic(self, settings) -> asyncio.Task | None:
-        if not settings.dreaming_enabled:
+        direct = self.db.personal_memory_mode == "direct"
+        if not direct and not settings.dreaming_enabled:
             return None
-        return asyncio.create_task(
-            self.run_periodic(settings.dreaming_interval_seconds), name="memory-dreaming"
+        # 直接模式按每个用户的本地时间和授权决定是否执行。
+        interval = (
+            min(settings.dreaming_interval_seconds, 300)
+            if direct
+            else settings.dreaming_interval_seconds
         )
+        return asyncio.create_task(self.run_periodic(interval), name="memory-dreaming")
 
     async def run_periodic(self, interval: int):
         while True:

@@ -24,6 +24,7 @@ async def test_live_meeting_to_confirmed_workflow(tmp_path: Path):
         AEGIS_ENTERPRISE_MODE=False,
         AEGIS_ENABLE_INLINE_SCHEDULER=False,
         AEGIS_ENABLE_LOCAL_MAIL_CAL_SANDBOX=False,
+        AEGIS_PERSONAL_MEMORY_MODE="legacy",
         AEGIS_MEMORY_EXTRACT=True,
         AEGIS_MEMORY_LLM_RERANK=True,
     )

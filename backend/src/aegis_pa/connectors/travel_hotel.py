@@ -263,7 +263,7 @@ def register_travel_hotel_tools(
             return ToolOutcome(content="请提供要查询酒店的城市名称（如 上海、东京）。", ok=False)
 
         scope = public_scope.get()
-        names_only = scope and scope.inline_hotel and not (max_price or min_rating or requirements or area)
+        names_only = scope and scope.inline_hotel and not scope.require_room_prices and not (max_price or min_rating or requirements or area)
         cache_key = hotel_cache_key(
             city, area=area, max_price_cny=max_price, min_rating=min_rating,
             requirements=requirements, names_only=names_only,
@@ -274,11 +274,12 @@ def register_travel_hotel_tools(
                 cached["content"], cached["details"], max_price, scope.terms if scope else [], cached=True,
             )
 
+        rate_limit = max_price if max_price is not None else (99999 if scope and scope.require_room_prices else None)
         if (
-            type(max_price) in (int, float) and 0 < max_price <= 99999
+            type(rate_limit) in (int, float) and 0 < rate_limit <= 99999
             and not min_rating and not requirements and getattr(settings, "tavily_api_key", "")
             and scope and scope.permits("hotel_search", args)
-            and (rates := await posted_rates(settings, city, area, max_price))
+            and (rates := await posted_rates(settings, city, area, rate_limit))
         ):
             # A property card is a stronger binding than adjacent search snippets.
             # Project only the checked fields. Never send page markup to the model.

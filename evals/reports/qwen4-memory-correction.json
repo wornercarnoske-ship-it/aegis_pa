@@ -1,0 +1,26 @@
+{
+  "model": "qwen4-35b-a3b",
+  "calls": 8,
+  "passed": 2,
+  "total": 2,
+  "results": [
+    {
+      "round": 1,
+      "calls": 4,
+      "suite": "memory",
+      "id": "correction",
+      "ok": true,
+      "actual": "6 steps",
+      "ms": 3756
+    },
+    {
+      "round": 2,
+      "calls": 4,
+      "suite": "memory",
+      "id": "correction",
+      "ok": true,
+      "actual": "6 steps",
+      "ms": 2957
+    }
+  ]
+}

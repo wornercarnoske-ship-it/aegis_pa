@@ -28,8 +28,8 @@ logger = logging.getLogger(__name__)
 
 EAGER_TOOLS = frozenset({
     "weather_forecast", "datetime_calc", "stock_quote", "web_search", "hotel_search",
-    "email_search", "calendar_list", "memory_search", "memory_read_topic",
-    "memory_remember", "dispatch_subagent", "tool_search", "call_deferred_tool", "load_skill",
+    "email_search", "calendar_list",
+    "dispatch_subagent", "tool_search", "call_deferred_tool", "load_skill",
 })
 
 
@@ -168,6 +168,7 @@ class ToolRegistry:
 
     def __init__(self, projector: ContextProjector) -> None:
         self._specs: dict[str, ToolSpec] = {}
+        self.direct_memory = False
         self._projector = projector
         self._write_locks = tuple(asyncio.Lock() for _ in range(256))
         self._tenant_tools: dict[str, dict[str, ToolSpec]] = {}
@@ -248,7 +249,7 @@ class ToolRegistry:
         return self._write_locks[hash(key) % len(self._write_locks)]
 
     def register(self, spec: ToolSpec) -> None:
-        if spec.name in EAGER_TOOLS:
+        if spec.name in EAGER_TOOLS or (not self.direct_memory and spec.name in {"memory_search", "memory_read_topic", "memory_remember"}):
             spec.exposure = "eager"
         self._specs[spec.name] = spec
 

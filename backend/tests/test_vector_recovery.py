@@ -35,6 +35,7 @@ async def integrated(tmp_path):
         pytest.skip("Requires isolated Milvus, PostgreSQL, Redis and Kafka")
     suffix = uuid.uuid4().hex
     cfg = Settings(
+        AEGIS_PERSONAL_MEMORY_MODE="legacy",
         _env_file=None,
         AEGIS_SESSION_SECRET=secrets.token_urlsafe(32),
         AEGIS_EXECUTION_MODE="distributed",

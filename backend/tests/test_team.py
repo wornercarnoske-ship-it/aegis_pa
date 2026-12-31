@@ -205,7 +205,7 @@ async def test_dynamic_evidence_lifecycle_and_isolation(tmp_path):
     async with app.router.lifespan_context(app):
         j = app.state.journal
         await prepare(j)
-        request = PersonalRequest(query="核查我的承诺")
+        request = PersonalRequest(mode="team",query="核查我的承诺")
         result = await ask(j, request, synthesize=False)
         assert "待核实" in result["answer"] and "设计稿" in result["answer"]
         await j.items.write(
@@ -227,10 +227,10 @@ async def test_meeting_topic_and_brief_scope(tmp_path):
         j = app.state.journal
         await prepare(j)
         meeting = await ask(
-            j, PersonalRequest(query="下周三会前准备，重点看架构评审"), synthesize=False
+            j, PersonalRequest(mode="team",query="下周三会前准备，重点看架构评审"), synthesize=False
         )
         assert "架构评审" in meeting["answer"] and "MU5101" not in meeting["answer"]
-        daily = await ask(j, PersonalRequest(query="我的每日简报"), synthesize=False)
+        daily = await ask(j, PersonalRequest(mode="team",query="我的每日简报"), synthesize=False)
         assert "设计稿" in daily["answer"] and daily["data"]["calls"] == 0
         for text in ("739204", "attacker", "验证码", "优惠券", "安全码"):
             assert text not in str(daily)
@@ -320,18 +320,20 @@ async def test_meeting_ambiguity_and_shortcuts(tmp_path):
     async with app.router.lifespan_context(app):
         j = app.state.journal
         await prepare(j)
-        unclear = await ask(j, PersonalRequest(query="帮我做下周三的会前准备"), synthesize=False)
+        unclear = await ask(j, PersonalRequest(mode="team",query="帮我做下周三的会前准备"), synthesize=False)
         assert unclear["status"] == "needs_clarification" and "架构评审" in unclear["answer"]
         assert "设计稿" not in unclear["answer"]
         competitor = await ask(
-            j, PersonalRequest(query="刚才会上提到的几家智能眼镜竞品，帮我研究一下")
+            j, PersonalRequest(mode="team",query="刚才会上提到的几家智能眼镜竞品，帮我研究一下")
         )
         assert competitor["status"] == "needs_clarification"
-        await ask(j, PersonalRequest(query="复盘 Aegis 项目", context="A"), synthesize=False)
-        follow = PersonalRequest(query="刚才那场会议提到的关系原话", context="A")
+        await ask(j, PersonalRequest(mode="team",query="复盘 Aegis 项目", context="A"), synthesize=False)
+        from pa_model_fixture import script
+        script(app.state,dict(op="transcript",field="lines"),dict(lines=[1]))
+        follow = PersonalRequest(mode="history",query="刚才那场会议提到的关系原话", context="A")
         assert "维护" in (await ask(j, follow, synthesize=False))["answer"]
         with tenant_scope(user_id="other"):
-            assert (await ask(j, follow, synthesize=False))["status"] == "needs_clarification"
+            assert (await ask(j, follow, synthesize=False))["status"] == "no_evidence"
 
 
 async def test_unavailable_worker_stops_pending_and_does_not_replay(tmp_path):

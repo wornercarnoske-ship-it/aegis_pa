@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from aegis_pa.api.auth import require_local_auth
 from aegis_pa.memory.assistant import ask
+from aegis_pa.memory.model import ModelUnavailable
 from aegis_pa.memory.common import Conflict
 from aegis_pa.memory.contracts import (
     Filter,
@@ -28,6 +29,8 @@ from aegis_pa.tenancy import get_tenant_context
 async def get_journal(request: Request):
     try:
         yield request.app.state.journal
+    except ModelUnavailable:
+        raise HTTPException(503,"暂时无法核实个人资料。") from None
     except PermissionError:
         raise HTTPException(403, "请先授权对应账户") from None
     except TimeoutError:
@@ -112,8 +115,8 @@ async def preferences(
 
 
 @router.post("/preferences/{key}/confirm")
-async def confirm(key: str, j: Journal = service):
-    return await j.profiles.confirm(key)
+async def confirm(key: str, unit: str | None = None, j: Journal = service):
+    return await j.profiles.confirm(key, unit=unit)
 
 
 @router.delete("/preferences/{key}")

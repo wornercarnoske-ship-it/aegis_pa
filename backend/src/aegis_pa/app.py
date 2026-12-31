@@ -19,6 +19,8 @@ from aegis_pa.api.assistant import router as assistant_router
 from aegis_pa.api.deadlines import DeadlineMiddleware
 from aegis_pa.api.delegation import router as delegation_router
 from aegis_pa.api.journal import router as journal_router
+from aegis_pa.api.meetings import router as meetings_router
+from aegis_pa.api.notes import router as notes_router
 from aegis_pa.api.m2_routes import m2_router
 from aegis_pa.api.m3_routes import m3_router
 from aegis_pa.api.routes import router as api_router
@@ -95,6 +97,7 @@ def create_app(
             pool_size=cfg.aegis_db_pool_size,
             max_overflow=cfg.aegis_db_max_overflow,
             enable_rls=cfg.aegis_db_enable_rls,
+            personal_memory_mode=cfg.personal_memory_mode,
             enable_pgvector=cfg.aegis_vector_backend.strip().lower() == "pgvector",
             rls_role=cfg.aegis_db_rls_role,
         )
@@ -149,7 +152,8 @@ def create_app(
         vector_backend = create_vector_backend(cfg, db)
         if hasattr(vector_backend, "close"):
             cleanup.callback(vector_backend.close)
-        await vector_backend.ensure_ready()
+        if cfg.personal_memory_mode == "legacy":
+            await vector_backend.ensure_ready()
         memory_store = MemoryStore(
             vector_backend=vector_backend,
             db=db,
@@ -275,6 +279,7 @@ def create_app(
         subagent_dispatcher.journal = journal
         await mcp_manager.sync_current_tenant(background=True)
         runtime.journal = journal
+        memory_store.journal = journal
         projector.skill_loader = SkillLoader(tool_registry, subagent_dispatcher, journal.skills)
         projector.profile_provider = journal.profiles.session_guidance
         projector.memory_artifacts = memory_store.artifacts
@@ -382,6 +387,8 @@ def create_app(
     app.include_router(m2_router)
     app.include_router(m3_router)
     app.include_router(journal_router)
+    app.include_router(meetings_router)
+    app.include_router(notes_router)
     app.include_router(delegation_router)
 
     @app.get("/metrics", include_in_schema=False)

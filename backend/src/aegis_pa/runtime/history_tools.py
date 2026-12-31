@@ -5,14 +5,15 @@ import re
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, or_, select, text, tuple_
+from sqlalchemy import JSON, cast, column, func, or_, select, table, text, tuple_, type_coerce
+from sqlalchemy.exc import OperationalError
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.models import SessionNodeRecord, SessionRecord
 from aegis_pa.harness.safety import safe_history_text
 from aegis_pa.runtime.session_tree import _tokenize_history
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
-from aegis_pa.tenancy import TenantContext, get_tenant_context
+from aegis_pa.tenancy import TenantContext, get_tenant_context, tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,45 @@ class HistoryRecallService:
     def __init__(self, db: DatabaseManager) -> None:
         self.db = db
 
+    def _visible(self, ctx: TenantContext):
+        """Apply the same owner and privacy filters before ranking, anchoring or paging."""
+        n = SessionNodeRecord
+        owner = (n.tenant_id == ctx.tenant_id, n.user_id == ctx.user_id)
+        visible = (*owner, n.role.in_(("user", "assistant")), n.provenance != "harness_recovery")
+        if self.db.personal_memory_mode != "direct":
+            return visible
+
+        from aegis_pa.memory.profiles import revoked_sources
+
+        # Both columns contain JSON encoded as text. SQLite's JSON_EXTRACT accepts
+        # text as-is, while PostgreSQL's JSON operators require an explicit cast.
+        as_json = cast if self.db.is_postgres else type_coerce
+        voice_reply = as_json(n.meta_json, JSON)["voice_reply"].as_string()
+        private = as_json(n.details_json, JSON)["private_memory"].as_boolean().is_(True)
+        with tenant_scope(ctx):
+            forgotten = revoked_sources()
+        sources = (
+            select(func.coalesce(voice_reply, n.parent_id, n.id).label("id"))
+            .where(*owner, n.role == "assistant", private)
+            .union(select(n.id).where(*owner,n.role=="user",private),forgotten)
+            .subquery()
+        )
+        # A turn can span multiple tool calls. Follow the parent chain only as
+        # far as the next user turn. Concurrent voice replies have their own link.
+        hidden = select(sources.c.id).cte(recursive=True)
+        hidden = hidden.union(
+            select(n.id).where(
+                *owner, n.role != "user", n.parent_id == hidden.c.id, voice_reply.is_(None)
+            )
+        )
+        return (
+            *visible,
+            n.provenance != "private_memory",
+            ~private,
+            n.id.not_in(select(hidden.c.id)),
+            func.coalesce(voice_reply, "").not_in(select(hidden.c.id)),
+        )
+
     async def search(
         self,
         *,
@@ -53,117 +93,65 @@ class HistoryRecallService:
             return {"matches": [], "query": ""}
 
         eff_limit = max(1, min(12, int(limit)))
-        hits: list[dict[str, Any]] = []
 
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
-            # 1) Fast FTS5 search on SQLite joined with strict tenant/user scoping
+            n, s = SessionNodeRecord, SessionRecord
+            stmt = (
+                select(n.id, n.session_id, n.role, n.content, n.created_at, s.session_kind, s.title)
+                .join(s, s.id == n.session_id)
+                .where(*self._visible(ctx), s.tenant_id == ctx.tenant_id, s.user_id == ctx.user_id)
+            )
+            if session_id:
+                stmt = stmt.where(n.session_id == session_id)
+            rows = []
             if not self.db.is_postgres:
-                q_toks = [t for t in _tokenize_history(q).split() if t]
-                if q_toks:
-                    fts_expr = " OR ".join(f'"{t.replace(chr(34), "")}"' for t in dict.fromkeys(q_toks[:12]))
-                    try:
-                        sql_str = (
-                            "SELECT n.id, n.session_id, s.session_kind, s.title, n.role, n.content, n.created_at "
-                            "FROM session_nodes_fts f "
-                            "JOIN session_nodes n ON n.id = f.node_id "
-                            "JOIN sessions s ON s.id = n.session_id "
-                            "WHERE session_nodes_fts MATCH :expr "
-                            "  AND n.tenant_id = :tenant_id "
-                            "  AND n.user_id = :user_id "
-                            "  AND n.provenance != 'harness_recovery' "
-                            "  AND n.role IN ('user', 'assistant') "
-                        )
-                        params: dict[str, Any] = {
-                            "expr": fts_expr,
-                            "tenant_id": ctx.tenant_id,
-                            "user_id": ctx.user_id,
-                            "lim": eff_limit * 3,
-                        }
-                        if session_id:
-                            sql_str += " AND n.session_id = :sid "
-                            params["sid"] = session_id
-                        sql_str += " ORDER BY bm25(session_nodes_fts) ASC LIMIT :lim"
-                        rows = (await sess.execute(text(sql_str), params)).fetchall()
-                        for r in rows:
-                            hits.append(
-                                {
-                                    "node_id": r[0],
-                                    "session_id": r[1],
-                                    "session_kind": r[2] or "main",
-                                    "session_title": r[3] or "",
-                                    "role": r[4],
-                                    "content": safe_history_text(str(r[5] or "")),
-                                    "created_at": str(r[6] or ""),
-                                }
-                            )
-                    except Exception as exc:
-                        logger.debug("SQLite FTS5 history_search fallback: %s", exc)
-
-            # 2) Fallback / PostgreSQL parameterized lexical scan under FORCE RLS
-            if not hits:
-                stmt = (
-                    select(SessionNodeRecord, SessionRecord.session_kind, SessionRecord.title)
-                    .join(SessionRecord, SessionRecord.id == SessionNodeRecord.session_id)
-                    .where(
-                        SessionNodeRecord.tenant_id == ctx.tenant_id,
-                        SessionNodeRecord.user_id == ctx.user_id,
-                        SessionNodeRecord.role.in_(("user", "assistant")), SessionNodeRecord.provenance != "harness_recovery",
+                tokens = _tokenize_history(q).split()[:12]
+                if tokens:
+                    expr = " OR ".join(f'"{t.replace(chr(34), "")}"' for t in dict.fromkeys(tokens))
+                    fts = table("session_nodes_fts", column("node_id"))
+                    search = (
+                        stmt.join(fts, fts.c.node_id == n.id)
+                        .where(text("session_nodes_fts MATCH :expr"))
+                        .order_by(text("bm25(session_nodes_fts)"))
+                        .limit(eff_limit * 3)
                     )
-                )
-                if session_id:
-                    stmt = stmt.where(SessionNodeRecord.session_id == session_id)
-                q_low = q.lower()
+                    try:
+                        rows = (await sess.execute(search, {"expr": expr})).all()
+                    except OperationalError:
+                        logger.debug("SQLite FTS5 unavailable, using lexical history_search")
+            # PostgreSQL and databases without an FTS hit use a lexical scan.
+            q_low = q.lower()
+            terms = []
+            if not rows:
                 terms = re.findall(r"[a-z0-9_.\-]+|[\u4e00-\u9fff]{1,4}", q_low)[:12]
-                column = func.lower(SessionNodeRecord.content)
-                exact = column.contains(q_low, autoescape=True)
-                stmt = stmt.where(or_(exact, *(column.contains(t, autoescape=True) for t in terms)))
-                stmt = stmt.order_by(exact.desc(), SessionNodeRecord.created_at.desc(), SessionNodeRecord.id.desc())
-                rows_orm = (await sess.execute(stmt.limit(400))).all()
-                scored: list[tuple[float, dict[str, Any]]] = []
-                for node, skind, stitle in rows_orm:
-                    body = safe_history_text(str(node.content or ""))
-                    low = body.lower()
-                    score = 0.0
-                    if q_low in low:
-                        score += 10.0
-                    for term in terms:
-                        if term in low:
-                            score += 2.0 if len(term) >= 2 else 0.5
-                    if score > 0:
-                        scored.append(
-                            (
-                                score,
-                                {
-                                    "node_id": node.id,
-                                    "session_id": node.session_id,
-                                    "session_kind": skind or "main",
-                                    "session_title": stitle or "",
-                                    "role": node.role,
-                                    "content": body,
-                                    "created_at": node.created_at.isoformat() if node.created_at else "",
-                                },
-                            )
-                        )
-                scored.sort(key=lambda x: x[0], reverse=True)
-                hits = [item for _, item in scored[: eff_limit * 2]]
+                content = func.lower(n.content)
+                exact = content.contains(q_low, autoescape=True)
+                stmt = stmt.where(or_(exact, *(content.contains(t, autoescape=True) for t in terms)))
+                stmt = stmt.order_by(exact.desc(), n.created_at.desc(), n.id.desc())
+                rows = (await sess.execute(stmt.limit(400))).all()
 
-        # Prioritize exact phrase hits first
-        q_low = q.lower()
-        hits.sort(key=lambda h: (0 if q_low in h["content"].lower() else 1))
-        top = hits[:eff_limit]
-        formatted_matches = [
-            {
-                "node_id": h["node_id"],
-                "session_id": h["session_id"],
-                "session_kind": h["session_kind"],
-                "session_title": h["session_title"],
-                "role": h["role"],
-                "created_at": h["created_at"],
-                "snippet": h["content"][:260],
+        # Preserve FTS rank on ties and prioritize exact phrase matches in both modes.
+        scored = []
+        for row in rows:
+            body = safe_history_text(str(row.content or ""))
+            low = body.lower()
+            exact_hit = q_low in low
+            score = sum(2.0 if len(term) >= 2 else 0.5 for term in terms if term in low)
+            if terms and not (exact_hit or score):
+                continue
+            match = {
+                "node_id": row.id,
+                "session_id": row.session_id,
+                "session_kind": row.session_kind or "main",
+                "session_title": row.title or "",
+                "role": row.role,
+                "created_at": row.created_at.isoformat() if row.created_at else "",
+                "snippet": body[:260],
             }
-            for h in top
-        ]
-        return {"query": q, "matches": formatted_matches, "total": len(formatted_matches)}
+            scored.append(((exact_hit, score), match))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        matches = [row for _, row in scored[:eff_limit]]
+        return {"query": q, "matches": matches, "total": len(matches)}
 
     async def read(
         self,
@@ -184,11 +172,7 @@ class HistoryRecallService:
 
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             target_sid = session_id
-            stmt = select(SessionNodeRecord).where(
-                SessionNodeRecord.tenant_id == ctx.tenant_id,
-                SessionNodeRecord.user_id == ctx.user_id,
-                SessionNodeRecord.role.in_(("user", "assistant")), SessionNodeRecord.provenance != "harness_recovery",
-            )
+            stmt = select(SessionNodeRecord).where(*self._visible(ctx))
             if target_sid:
                 stmt = stmt.where(SessionNodeRecord.session_id == target_sid)
             if start_iso:

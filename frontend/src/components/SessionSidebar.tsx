@@ -321,7 +321,7 @@ export function SessionSidebar({
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
           >
             <Clock className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
-            <span className="flex-1 truncate">巡检、记忆与 MCP</span>
+            <span className="flex-1 truncate">巡检、技能与 MCP</span>
             {unreadMemory > 0 && (
               <span
                 className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
@@ -338,7 +338,7 @@ export function SessionSidebar({
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
           >
             <BookOpen className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
-            个人画像 (USER.md)
+            个人记忆
           </button>
 
           <div className="flex items-center justify-between gap-2 px-1 pt-1.5 text-[11px] text-[var(--text-muted)]">

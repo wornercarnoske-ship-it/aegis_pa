@@ -394,6 +394,7 @@ class PublicScope:
 
     enforce_location: bool = False
     inline_hotel: bool = False
+    require_room_prices: bool = False
     voice: bool = False
     research_seed: str = ""
     research_done: bool = False

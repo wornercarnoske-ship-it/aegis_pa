@@ -66,6 +66,7 @@ async def _serve_worker(settings: Settings, cleanup: AsyncExitStack) -> None:
         pool_size=settings.aegis_db_pool_size,
         max_overflow=settings.aegis_db_max_overflow,
         enable_rls=settings.aegis_db_enable_rls,
+        personal_memory_mode=settings.personal_memory_mode,
         enable_pgvector=settings.aegis_vector_backend.strip().lower() == "pgvector",
         rls_role=settings.aegis_db_rls_role,
     )
@@ -111,7 +112,8 @@ async def _serve_worker(settings: Settings, cleanup: AsyncExitStack) -> None:
     vector_backend = create_vector_backend(settings, db)
     if hasattr(vector_backend, "close"):
         cleanup.callback(vector_backend.close)
-    await vector_backend.ensure_ready()
+    if settings.personal_memory_mode == "legacy":
+        await vector_backend.ensure_ready()
     memory_store = MemoryStore(
         vector_backend=vector_backend,
         db=db,
@@ -201,6 +203,7 @@ async def _serve_worker(settings: Settings, cleanup: AsyncExitStack) -> None:
     subagent.journal = journal
     await mcp_manager.sync_current_tenant(background=True)
     runtime.journal = journal
+    memory_store.journal = journal
     projector.skill_loader = SkillLoader(tool_registry, subagent, journal.skills)
     projector.profile_provider = journal.profiles.session_guidance
     projector.memory_artifacts = memory_store.artifacts

@@ -3,8 +3,9 @@
 from datetime import timedelta
 
 import pytest
+from pa_model_fixture import catalog_fixture, proposals, script
 from sqlalchemy import select, update
-from test_markdown_memory import page, remember, user
+from test_markdown_memory import page, user
 from workbench import workbench
 
 from aegis_pa.db.memory import Profile, Segment, now
@@ -19,6 +20,13 @@ from aegis_pa.tenancy import tenant_scope
 @pytest.fixture
 async def h(tmp_path):
     app = workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        yield app.state
+
+
+@pytest.fixture
+async def legacy_h(tmp_path):
+    app = workbench(tmp_path, AEGIS_PERSONAL_MEMORY_MODE="legacy")
     async with app.router.lifespan_context(app):
         yield app.state
 
@@ -39,6 +47,7 @@ async def say(h, message):
 async def test_M01_M02_unchanged_owner(h, key, value, utterance):
     profiles = h.journal.profiles
     initial = await profiles.write(Preference(fact_key=key, value=value))
+    script(h, *proposals())
     await say(h, utterance)
     await h.dreaming.run_consolidation()
     assert await profiles.list(history=True) == [initial]
@@ -56,6 +65,7 @@ async def test_M01_M02_unchanged_owner(h, key, value, utterance):
     ],
 )
 async def test_M03_no_positive_inference(h, utterance):
+    script(h, *proposals())
     await say(h, utterance)
     await h.dreaming.run_consolidation()
     assert not await h.journal.profiles.list(history=True)
@@ -63,18 +73,30 @@ async def test_M03_no_positive_inference(h, utterance):
 
 
 async def test_M04_scoped_trip(h):
-    sid, _ = await say(h, "这趟酒店预算800元")
-    await remember(h, sid, "800", "记住，这趟酒店预算800元")
+    from aegis_pa.assistant.direct_memory import manage
+    from aegis_pa.memory.notes import Notes
+
+    text = "记住，这趟酒店预算800元"
+    sid, n = await say(h, text)
+    script(h, dict(op="add", value="这趟酒店预算800元"))
+    await manage(h.journal, text, node_id=n["id"], capability="memory")
     await h.dreaming.run_consolidation()
+    assert "800" in (await Notes(h.db).list())["items"][0]["content"]
     assert not await h.journal.profiles.effective()
-    assert "800" in await h.journal.profiles.session_guidance(sid, "预算")
-    assert not await h.journal.profiles.session_guidance("another", "预算")
+    assert "800" not in await h.projector.preload_profile(sid)
 
 
-async def test_M05_explicit_and_idempotent(h):
+async def test_M05_explicit_and_idempotent(legacy_h):
+    h = legacy_h
+    catalog_fixture(h)
     key = "travel.hotel_budget"
     await h.journal.profiles.write(Preference(fact_key=key, value="700"))
     _, node = await say(h, "请长期记住我的酒店预算为800元")
+    old = await h.journal.profiles.write(
+        Preference(fact_key=key, value="800"), source_node=node["id"]
+    )
+    assert old["status"] == "candidate"
+    await h.journal.profiles.confirm(old["id"])
     for _ in range(2):
         await h.dreaming.run_consolidation()
         (current,) = await h.journal.profiles.list()
@@ -87,6 +109,7 @@ async def test_M06_stale_candidate(h):
     profiles = h.journal.profiles
     key = "user.city"
     await profiles.write(Preference(fact_key=key, value="上海"))
+    script(h, *proposals(("user.city", "深圳")))
     await say(h, "我常驻深圳")
     await h.dreaming.run_consolidation()
     assert (await profiles.list())[0]["value"] == "上海"
@@ -100,7 +123,8 @@ async def test_M06_stale_candidate(h):
 async def test_M07_forget_prevents_reimport(h):
     profiles = h.journal.profiles
     sid, _ = await say(h, "酒店预算")
-    saved = await remember(h, sid, "731", "请记住我的酒店预算为731元")
+    script(h, *proposals())
+    saved = await profiles.write(Preference(fact_key="travel.hotel_budget", value="731元"))
     await h.dreaming.run_consolidation()
     await profiles.forget(saved["id"])
     assert "731" not in await h.projector.preload_profile(sid)
@@ -111,10 +135,13 @@ async def test_M07_forget_prevents_reimport(h):
     assert not await profiles.list(history=True)
 
 
-async def test_M08_tool_and_meeting_protect_full_utterance(h):
+async def test_M08_tool_and_meeting_protect_full_utterance(legacy_h):
+    h = legacy_h
+    catalog_fixture(h)
     text = "帮客户订酒店，客户喜欢双床房"
     sid, node = await say(h, text)
     tool = h.tool_registry.get_spec("memory_remember")
+    script(h, dict(op="skip"))
     out = await tool.handler(
         {
             "content": "喜欢双床房",
@@ -131,13 +158,8 @@ async def test_M08_tool_and_meeting_protect_full_utterance(h):
     assert h.dreaming.start_periodic(h.settings) is None
     await h.dreaming.run_due(1)
     assert not await h.journal.profiles.list()
-    (candidate,) = await h.journal.profiles.list(history=True)
-    assert candidate["status"] == "candidate" and candidate["value"] == "我喜欢无烟房"
-    await h.journal.profiles.confirm(candidate["id"])
-    for _ in range(2):
-        await h.dreaming.run_consolidation()
-        assert (await h.artifact_store.get_text(USER)).count("手写内容") == 1
-        assert "无烟房" in await h.artifact_store.get_text(USER)
+    assert not await h.journal.profiles.list(history=True)
+    assert "无烟房" not in await h.artifact_store.get_text(USER)
 
 
 @pytest.mark.parametrize("token", ["汉字", "ひらがな", "서울", "مرحبا", "Москве"])
@@ -293,6 +315,7 @@ async def test_M08_legacy_preview_is_redacted_and_repair_is_idempotent(h):
     assert (await review_profiles(h.journal.db, apply=True))["revisions"] == preview["revisions"]
     assert not (await review_profiles(h.journal.db, apply=True))["revisions"]
     assert await h.artifact_store.get_text(USER) == "手写段落\n"
+    script(h, *proposals())
     await h.journal.profiles.confirm("safe")
     await h.dreaming.run_consolidation()
     assert "成都" in await h.artifact_store.get_text(USER)
@@ -301,6 +324,7 @@ async def test_M08_legacy_preview_is_redacted_and_repair_is_idempotent(h):
 async def test_M06_revalidate_after_source_changed(h):
     from aegis_pa.db.models import SessionNodeRecord
 
+    script(h, *proposals(("user.city", "北京")))
     _, origin = await say(h, "我常驻北京")
     await h.dreaming.run_consolidation()
     (candidate,) = await h.journal.profiles.list(history=True)
@@ -315,7 +339,9 @@ async def test_M06_revalidate_after_source_changed(h):
     assert not await h.journal.profiles.list()
 
 
-async def test_M07_meeting_revocation_removes_candidates_and_cache(h):
+async def test_M07_meeting_revocation_removes_candidates_and_cache(legacy_h):
+    h = legacy_h
+    catalog_fixture(h)
     from aegis_pa.memory.maintenance import preview_terms, switch_terms
 
     archive, profiles = h.journal.archive, h.journal.profiles
@@ -323,6 +349,12 @@ async def test_M07_meeting_revocation_removes_candidates_and_cache(h):
         page("owner", lines=[("Self", "我常驻上海"), ("Self", "我喜欢大床房")])
     )
     await h.dreaming.run_consolidation()
+    # Simulate a pre-migration meeting candidate. New meetings never populate the profile.
+    from pa_model_fixture import legacy_meeting
+
+    assert not await profiles.list(history=True)
+    await legacy_meeting(h, "user.city", "我常驻上海")
+    await legacy_meeting(h, "travel.room_pref", "我喜欢大床房")
     (city,) = await profiles.list(history=True, key="user.city")
     (candidate,) = await profiles.list(history=True, key="travel.room_pref")
     await profiles.confirm(city["id"])
@@ -340,9 +372,15 @@ async def test_M07_meeting_revocation_removes_candidates_and_cache(h):
     assert not await h.memory_store.hybrid_search("上海")
 
 
-async def test_M05_two_explicit_updates_share_batch(h):
-    await say(h, "请记住我的酒店预算为750元")
-    await say(h, "请长期记住我的酒店预算为830元")
+async def test_M05_two_explicit_updates_share_batch(legacy_h):
+    h = legacy_h
+    catalog_fixture(h)
+    for value in ("750", "830"):
+        _, node = await say(h, f"请长期记住我的酒店预算为{value}元")
+        p = await h.journal.profiles.write(
+            Preference(fact_key="travel.hotel_budget", value=value), source_node=node["id"]
+        )
+        await h.journal.profiles.confirm(p["id"])
     await h.dreaming.run_consolidation()
     (active,) = await h.journal.profiles.list()
     assert active["value"] == "830"
@@ -353,6 +391,7 @@ async def test_M05_two_explicit_updates_share_batch(h):
 
 
 async def test_M06_late_taint_before_confirmation(h):
+    script(h, *proposals(("user.city", "成都")))
     sid, origin = await say(h, "我常驻成都")
     await h.dreaming.run_consolidation()
     (pending,) = await h.journal.profiles.list(history=True)

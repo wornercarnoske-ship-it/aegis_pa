@@ -5,7 +5,7 @@ import os
 import re
 import socket
 import uuid
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -341,6 +341,12 @@ class SessionTreeStore:
                 if rec.task_status == "CANCELLED" and task_status != "CANCELLED":
                     return self._session_dict(rec)
                 rec.task_status = task_status
+                if task_status=="SUCCEEDED" and self.db.personal_memory_mode=="direct":
+                    from aegis_pa.infra.artifact_store import DatabaseArtifactStore
+                    from aegis_pa.memory.preference_dream import SIGNAL
+                    from aegis_pa.tenancy import tenant_scope
+                    with tenant_scope(ctx):
+                        await DatabaseArtifactStore(self.db).bind(sess).put_text(SIGNAL,session_id)
             if result_summary is not None:
                 rec.result_summary = result_summary
             if artifact_refs is not None:
@@ -439,6 +445,24 @@ class SessionTreeStore:
     ) -> None:
         """Stage a node in the caller's transaction, including the head and local search index."""
         sess.add(rec)
+        if self.db.personal_memory_mode=="direct" and (
+            rec.node_type=="compaction" or rec.role=="user" and rec.provenance=="owner_direct"
+        ):
+            # Persist the eligibility boundary with the source. Compaction never
+            # destroys the immutable source nodes, only changes the projected tail.
+            from aegis_pa.infra.artifact_store import DatabaseArtifactStore
+            from aegis_pa.memory.preference_dream import ENABLED,SIGNAL
+            from aegis_pa.tenancy import tenant_scope
+            with tenant_scope(tenant_id=rec.tenant_id,user_id=rec.user_id):
+                docs=DatabaseArtifactStore(self.db).bind(sess)
+                if rec.node_type=="compaction":
+                    await docs.put_text(SIGNAL,rec.id)
+                else:
+                    stamp = rec.created_at or datetime.now(UTC)
+                    tz=json.loads(rec.meta_json or "{}").get("timezone")
+                    if tz:
+                        await docs.put_text("memory_meta/local_zone",tz)
+                    await docs.put_text(ENABLED, (stamp - timedelta(microseconds=1)).isoformat(), expected_sha256="")
         if advance_head:
             await sess.execute(
                 update(SessionRecord)
@@ -557,6 +581,31 @@ class SessionTreeStore:
     ) -> list[dict[str, Any]]:
         """Return the current summary and the raw tail on this specific branch."""
         path = await self._walk_path(session_id, head_id, tenant or get_tenant_context(), compact=True)
+        if self.db.personal_memory_mode == "direct" and path:
+            # Upstream of both compaction and model-specific projection. The owner can
+            # still see the original messages through get_branch_path.
+            from aegis_pa.memory.profiles import Profiles
+            from aegis_pa.tenancy import tenant_scope
+
+            with tenant_scope(tenant or get_tenant_context()):
+                hidden = await Profiles(self.db).forgotten_sources(
+                    n["id"] for n in path if n["role"] == "user"
+                )
+            for n in path:
+                if (n.get("details") or {}).get("private_memory"):
+                    hidden.add(n["id"])
+                    if reply := (n.get("meta") or {}).get("voice_reply"):
+                        hidden.add(reply)
+            mask = False
+            for node in path:
+                if node["role"] == "user":
+                    mask = node["id"] in hidden
+                if (mask or node["id"] in hidden or (node.get("meta") or {}).get("voice_reply") in hidden) and node["node_type"] != "compaction":
+                    node.update(
+                        content="[私人记录已隐藏]", details={},
+                        tool_calls=[{**c, "arguments": "{}"} for c in node.get("tool_calls") or []],
+                        meta={**(node.get("meta") or {}), "reasoning_content": ""},
+                    )
         summary = next((n for n in reversed(path) if n["node_type"] == "compaction"), None)
         if not summary:
             return path

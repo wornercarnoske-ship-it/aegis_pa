@@ -18,7 +18,6 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PrivateAttr, 
 from aegis_pa.api.auth import COOKIE_NAME, resolve_authenticated_tenant, verify_tenant_token
 from aegis_pa.assistant.context import WorkingContext
 from aegis_pa.assistant.execution import execute
-from aegis_pa.assistant.meeting import asks_current_meeting
 from aegis_pa.infra.worker_pool import BackpressureError
 from aegis_pa.runtime.deadline import OUTCOME_HEADER, deadline_scope
 from aegis_pa.tenancy import TenantContext, tenant_scope
@@ -203,7 +202,7 @@ async def answer(state, ctx, req, budget, emit=None):
                 run_id = hashlib.sha256(rec["id"].encode()).hexdigest()
                 turn = WorkingContext(state, main["id"], run_id)
                 snapshot = await turn.begin(
-                    req.text, private=bool(req._meeting_id and asks_current_meeting(req.text))
+                    req.text, private=bool(req._meeting_id), timezone=req.timezone
                 )
                 result = await execute(state, turn, req, snapshot, budget, partial)
                 result.update(type="answer", is_final=True, error_code="", error_msg="")
@@ -267,7 +266,7 @@ async def workbench_reply(
     try:
         clock = clock.capped(max(0, clock.remaining_ms - 300))
         async with clock.timeout():
-            snapshot = await turn.begin(req.text)
+            snapshot = await turn.begin(req.text, timezone=req.timezone)
             result = await execute(state, turn, req, snapshot, clock, no_stream, active=active)
     except (Exception, asyncio.CancelledError) as exc:
         result = failure("INTERRUPTED")

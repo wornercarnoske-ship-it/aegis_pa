@@ -11,7 +11,7 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from sqlalchemy import select
@@ -235,6 +235,7 @@ async def _make_isolated_stack(
     tmp_dir: Path,
     *,
     seed_sandbox: bool = False,
+    personal_memory_mode: Literal["direct", "legacy"] = "direct",
     keep_recent_turns: int = 2,
     spill_threshold_chars: int = 2000,
     router: Any | None = None,
@@ -244,13 +245,15 @@ async def _make_isolated_stack(
     (ws / "AGENTS.md").write_text("# AGENTS\nBe concise and accurate.", encoding="utf-8")
     (ws / "MEMORY.md").write_text("# MEMORY\n- 常驻时区：Asia/Shanghai\n", encoding="utf-8")
     db_file = tmp_dir / f"db_{uuid.uuid4().hex[:6]}.db"
-    db = DatabaseManager(f"sqlite+aiosqlite:///{db_file}")
+    db = DatabaseManager(f"sqlite+aiosqlite:///{db_file}", personal_memory_mode=personal_memory_mode)
     await db.init_schema()
     if seed_sandbox:
         await seed_local_sandbox_data(db, reset=True)
     redis_cp = RedisControlPlane(None, use_memory_fallback=True)
     await redis_cp.connect()
     cfg = Settings(
+        _env_file=None,
+        AEGIS_PERSONAL_MEMORY_MODE=personal_memory_mode,
         DATABASE_URL=f"sqlite+aiosqlite:///{db_file}",
         REDIS_URL="",
         AEGIS_AUTH_PASSPHRASE="eval-pass",
@@ -1171,7 +1174,8 @@ async def _eval_harness_case(
             await _close_stack(st2)
 
     if kind == "profile_cache_invalidation":
-        st = await _make_isolated_stack(tmp_root)
+        # D3-14 tests the legacy MEMORY.md prefix, intentionally absent in direct mode.
+        st = await _make_isolated_stack(tmp_root, personal_memory_mode="legacy")
         try:
             store = DatabaseArtifactStore(st["db"])
             projector = st["projector"]
@@ -1260,20 +1264,33 @@ async def _eval_harness_case(
                     session_id=sess["id"], parent_id=n1["id"], node_type="user", role="user",
                     content=params["new_msg"], provenance="owner_direct", tainted=False,
                 )
-                # 新的确认策略要求推断偏好不得自动覆盖画像，明确历史值不能提为候选。
+                # Replay the extraction and review contracts offline. Exercise the real
+                # chronological batch, source binding, confirmation and document write.
+                from aegis_pa.memory.notebook import DocumentProfiles
+                items = [{"source": i, "key": "travel.hotel_budget", "value": params[field]}
+                         for i, field in enumerate(("old_msg", "new_msg"), 1)]
+                replay = _ScriptedRouter([
+                    LLMResponse(content=json.dumps({"items": part}), model="offline-contract",
+                                usage=LLMUsage(20, 10))
+                    for part in (items, items[1:])
+                ])
+                dreaming.llm_router = replay
                 rep = await dreaming.run_consolidation()
-                profiles = mem.profile_service
+                sources = json.loads(replay.calls[0]["messages"][1]["content"])["utterances"]
+                profiles = DocumentProfiles(st["db"])
                 before = await profiles.list(key="travel.hotel_budget")
                 candidates = await profiles.list(key="travel.hotel_budget", history=True)
-                ok = (not before and rep["promoted_count"] == 0 and len(candidates) == 1
+                ok = ([u["text"] for u in sources] == [params["old_msg"],params["new_msg"]]
+                      and not before and rep["promoted_count"] == 0 and len(candidates) == 1
                       and candidates[0]["status"] == "candidate"
+                      and candidates[0]["source_quote"] == params["new_msg"]
                       and candidates[0]["value"] == params["new_msg"])
                 if ok:
                     await profiles.confirm(candidates[0]["id"])
-                hits = await mem.hybrid_search("酒店预算", top_k=5)
-                joined = "\n".join(h["content"] for h in hits)
+                joined = await mem.artifacts.get_text("USER.md") or ""
                 ok = ok and params["expect"] in joined and params["forbid"] not in joined
-                return ok, float(ok), bool(before), {"policy": "confirm", "candidates": len(candidates)}
+                return ok, float(ok), bool(before), {"policy": "confirm", "candidates": len(candidates),
+                                                     "model": "offline-contract"}
 
             if kind == "mem_abstention":
                 # Seed an unrelated fact so store isn't trivially empty, then query missing PII
@@ -1548,6 +1565,7 @@ async def _eval_harness_case(
         try:
             # Point decision model at an unroutable local closed port with strict 0.3s timeout
             cfg = Settings(
+                _env_file=None,
                 DATABASE_URL=f"sqlite+aiosqlite:///{st['db_file']}",
                 REDIS_URL="",
                 MODEL_DECISION_ENABLED=True,
@@ -1688,7 +1706,7 @@ async def run_harness_suite(
         started_at=started_at,
         finished_at=finished_at,
         results=results,
-        notes=f"Full {len(cases)}-case 6-dimension No-Mock harness eval (D1 pass^{d1_trials})",
+        notes=f"Full {len(cases)}-case 6-dimension offline harness eval (D1 pass^{d1_trials})",
     )
     ledger.record_run(summary, results)
     return summary, results

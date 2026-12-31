@@ -62,12 +62,14 @@ class MilvusVectorBackend:
         *,
         uri: str,
         token: str = "",
+        personal: bool = True,
         memory_collection: str = "aegis_personal_memory",
         kb_collection: str = "aegis_public_kb",
         dim: int = EMBEDDING_DIM,
     ) -> None:
         if memory_collection == kb_collection:
             raise ValueError("Memory and KB collections must be different")
+        self.personal = personal
         self.collection_id = None
         self.uri = uri
         self.token = token
@@ -88,7 +90,7 @@ class MilvusVectorBackend:
 
     def _ensure_collections_sync(self) -> None:
         client = self._get_client()
-        if not client.has_collection(self.memory_collection):
+        if self.personal and not client.has_collection(self.memory_collection):
             schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
             schema.add_field("id", DataType.VARCHAR, is_primary=True, max_length=64)
             schema.add_field("tenant_id", DataType.VARCHAR, max_length=64)
@@ -110,7 +112,8 @@ class MilvusVectorBackend:
                 index_params=index_params,
                 consistency_level="Strong",
             )
-        self.collection_id = client.describe_collection(self.memory_collection)["collection_id"]
+        if self.personal:
+            self.collection_id = client.describe_collection(self.memory_collection)["collection_id"]
         if client.has_collection(self.kb_collection):
             fields = client.describe_collection(self.kb_collection)["fields"]
             if not any(f["name"] == "entry_id" and f.get("is_primary") for f in fields):
@@ -137,7 +140,8 @@ class MilvusVectorBackend:
                 index_params=index_params,
                 consistency_level="Strong",
             )
-        client.load_collection(self.memory_collection)
+        if self.personal:
+            client.load_collection(self.memory_collection)
         client.load_collection(self.kb_collection)
 
     async def ensure_ready(self) -> None:

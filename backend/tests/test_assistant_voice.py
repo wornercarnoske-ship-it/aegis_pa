@@ -156,7 +156,8 @@ async def test_cancelled_turn_is_recoverable_from_the_tree(tmp_path):
             snapshot = await second.begin("我想定宾馆")
             assert snapshot["entities"] == {"city": "上海"}
             assert snapshot["recent_turns"][-1]["interrupted"]
-            assert len(snapshot["recent_turns"]) == 2
+            # An unclassified concurrent request stays private until it finishes.
+            assert len(snapshot["recent_turns"]) == 1
 
 
 async def test_no_model_or_worker_needed_for_current_time(tmp_path):
@@ -189,6 +190,8 @@ async def test_current_meeting_requires_trusted_binding(tmp_path):
         assert (await c.post("turn", json=req, headers=duplicate)).status_code == 400
         invalid_id = {**headers, "X-Halliday-Meeting-Id": ".."}
         assert (await c.post("turn", json=req, headers=invalid_id)).status_code == 400
+        from pa_model_fixture import script
+        script(app.state,"history")
         disabled = await c.post("turn", json=req, headers=headers)
         assert disabled.json()["route"] == "meeting"
         replay = await c.post("turn", json=req, headers={**headers, "X-Halliday-Meeting-Id": "m-2"})

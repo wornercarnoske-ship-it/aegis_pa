@@ -40,7 +40,7 @@ class MemoryIndex:
 
 async def test_vector_protocol_and_injected_retrieval(tmp_path):
     # This contract explicitly compares SQLite vectors against the pgvector adapter.
-    app = workbench(tmp_path, vector_backend="pgvector")
+    app = workbench(tmp_path, vector_backend="pgvector", AEGIS_PERSONAL_MEMORY_MODE="legacy")
     async with app.router.lifespan_context(app):
         journal = app.state.journal
         assert isinstance(PgVectorBackend(journal.db), VectorIndexBackend)

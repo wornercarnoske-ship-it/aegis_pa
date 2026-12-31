@@ -9,7 +9,6 @@ from pydantic import ValidationError
 from aegis_pa.db.memory import Event, PageJob, Profile, Segment, owner, utc
 from aegis_pa.memory.common import clean, ident, parse_object, terms
 from aegis_pa.memory.contracts import Item, Preference
-from aegis_pa.memory.preference_policy import eligible_owner
 from aegis_pa.memory.profiles import Profiles
 from aegis_pa.memory.store import is_recall_echo
 
@@ -52,9 +51,7 @@ def parse_batch(data, source, batch, vault):
             speakers = {line["speaker"].lower() for line in lines if quote in line["text"]}
             try:
                 if name == "preferences":
-                    if speakers != {"self"} or any(
-                        not eligible_owner(line["text"]) for line in lines if quote in line["text"]
-                    ):
+                    if speakers != {"self"}:
                         continue
                     p = Preference(fact_key=entry["fact_key"], value=quote)
                     uid = ident(seg.id, "pref", p.fact_key)

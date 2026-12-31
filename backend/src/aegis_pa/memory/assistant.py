@@ -40,8 +40,8 @@ def sent_count_subject(query: str) -> str | None:
     text = query.strip()
     match = re.fullmatch(
         r'([^「“"]+)主题(?:恰好|正好)?(?:为|是|等于)?\s*[「“"]([^「」“”"\\\r\n]{1,120})[」”"]'
-        r'(?:的邮件)?(?:有|共|共有)?(?:几封|多少封|多少邮件)[？?，,。 ]*'
-        r'(?:(?:只说|只报|只返回)数量[，, ]*)?(?:(?:不要|别)发(?:信|送邮件))?[。！! ]*',
+        r"(?:的邮件)?(?:有|共|共有)?(?:几封|多少封|多少邮件)[？?，,。 ]*"
+        r"(?:(?:只说|只报|只返回)数量[，, ]*)?(?:(?:不要|别)发(?:信|送邮件))?[。！! ]*",
         text,
     )
     if not match or not match[2].strip():
@@ -79,9 +79,11 @@ def classify(p: PersonalRequest):
         ("voice", r"语音提问|我.*问过|voice history"),
         ("history", r"原话|会议记录|会上|为什么|哪次会|会议中|讨论|minutes of|transcript"),
         ("decisions", r"决定|决策|最终|结论|定在|decisions?"),
-        ("preferences", r"偏好|习惯|预算|画像|preferences?"),
         ("email", r"邮件|邮箱|gmail|e-?mail|inbox"),
-        ("calendar", r"日历|日程|空闲|会议|安排|有空|calendar|schedule|meeting|\bam i (?:free|available)\b"),
+        (
+            "calendar",
+            r"日历|日程|空闲|会议|安排|有空|calendar|schedule|meeting|\bam i (?:free|available)\b",
+        ),
     ):
         if re.search(pattern, q, re.I):
             return mode
@@ -184,7 +186,10 @@ async def _account(j, p, mode, start, end):
     field = {"calendar_list": "events", "email_search": "items"}.get(name)
     if field and (
         not isinstance(result.details.get(field), list)
-        or (not result.details[field] and (result.details.get("has_more") or result.details.get("calendar_count") == 0))
+        or (
+            not result.details[field]
+            and (result.details.get("has_more") or result.details.get("calendar_count") == 0)
+        )
     ):
         return unavailable
     label = result.details.get("source", "")
@@ -208,7 +213,9 @@ async def _account(j, p, mode, start, end):
         answer = clean(result.content)[:800]
     if label.startswith("local"):
         answer = "【本地沙箱】" + answer
-    return dict(status="answered", answer=omit_unrequested_codes(p.query, answer), tool=name, source=label)
+    return dict(
+        status="answered", answer=omit_unrequested_codes(p.query, answer), tool=name, source=label
+    )
 
 
 async def _history(j, p, f, coverage, synthesize):
@@ -316,9 +323,9 @@ async def _history(j, p, f, coverage, synthesize):
                 selected = [d for d in evidence if d["ref"] in refs]
                 answer = clean(obj["answer"].strip())[:900]
                 supported = " ".join(d["quote"] + " " + d["date"] for d in selected)
-                if not set(re.findall(r"\d+", answer)) <= set(re.findall(r"\d+", supported)) or not supported_claims(
-                    answer, [d["quote"] for d in selected], decisions=True
-                ):
+                if not set(re.findall(r"\d+", answer)) <= set(
+                    re.findall(r"\d+", supported)
+                ) or not supported_claims(answer, [d["quote"] for d in selected], decisions=True):
                     answer = ""
             elif refs == []:
                 return {
@@ -371,18 +378,94 @@ async def ask(
     deadline=None,
     grant_key="",
 ):
-    mode = classify(p)
+    if delegated and WRITE.search(p.query) and not sent_mail_read(p.query):
+        return {"status": "forbidden", "answer": "此入口只支持读取。"}
+    if getattr(j, "direct", False) and p.mode == "auto":
+        from typing import Literal
+
+        from aegis_pa.memory.model import ModelUnavailable, Output, decide_json
+
+        class Mode(Output):
+            mode: Literal[
+                "team",
+                "history",
+                "open",
+                "decisions",
+                "preferences",
+                "calendar",
+                "email",
+                "skill",
+                "statistics",
+                "voice",
+                "forbidden",
+            ]
+
+        try:
+            mode = (
+                await decide_json(
+                    j.router,
+                    "private_lookup",
+                    'Select {"mode":"..."} for an owner read-only query. Use preferences for personal notes and settings, history for completed meetings including decisions, dialogue and promises, statistics for counts/durations, open for pending tasks, voice for prior voice queries, calendar for schedules or availability, email for mail, team for multi-source analysis, skill for invoking a workflow, forbidden for write requests or unsupported tasks.',
+                    {"question": p.query},
+                    Mode,
+                    limit=50,
+                )
+            ).mode
+        except ModelUnavailable:
+            return {"status": "unavailable", "answer": "暂时无法核实查询，未执行操作。"}
+        if mode == "forbidden":
+            return {"status": "forbidden", "answer": "这里只支持只读查询。"}
+    else:
+        mode = classify(p)
     write = WRITE.search(p.query) and not (mode == "email" and sent_mail_read(p.query))
     if delegated and (mode == "skill" or write):
         return {"status": "forbidden", "answer": "此入口仅支持只读查询。"}
-    if write and not re.search(
-        r"原话|说过|提到|为什么|承诺|答应|待办|讨论", p.query
-    ):
+    if write and not re.search(r"原话|说过|提到|为什么|承诺|答应|待办|讨论", p.query):
         return {"status": "forbidden", "answer": "这里只支持查询。我没有执行写入或对外发送。"}
+    if getattr(j, "direct", False) and mode in {"preferences", "history", "decisions"}:
+        if p.as_of or p.project or p.item_key or (mode == "preferences" and (p.start or p.end)):
+            return {
+                "status": "needs_clarification",
+                "answer": "请直接说明要查看的个人记录，或按场次和日期查询会议。",
+            }
+        if mode == "preferences":
+            from aegis_pa.assistant.direct_memory import manage
+
+            answer, _, _ = await manage(j, p.query)
+        else:
+            from aegis_pa.memory.meeting_dialog import recall_history
+            from aegis_pa.tenancy import get_tenant_context
+
+            cache_key = "meeting_cursor:" + ident(
+                get_tenant_context().namespace, p.context, grant_key
+            )
+            previous = await j.redis.cache_get(cache_key) if j.redis else None
+            answer, cursor = await recall_history(
+                j,
+                p.query,
+                pending=previous,
+                reference=p.reference_time,
+                timezone=p.timezone,
+                start=p.start,
+                end=p.end,
+            )
+            evidence = cursor.pop("evidence", [])
+            if cursor.get("clarify"):
+                return {"status": "needs_clarification", "answer": answer}
+            if j.redis:
+                await j.redis.cache_set(cache_key, cursor, ttl_seconds=600)
+            return {
+                "status": "answered" if cursor else "no_evidence",
+                "answer": answer,
+                "evidence": evidence,
+            }
+        return {"status": "answered", "answer": answer, "tokens": 0}
     if mode == "dialog":
         from aegis_pa.memory.dialog import answer_dialog
 
-        return await answer_dialog(j, p, synthesize=synthesize, grant_key=grant_key, deadline=deadline)
+        return await answer_dialog(
+            j, p, synthesize=synthesize, grant_key=grant_key, deadline=deadline
+        )
     if mode == "team":
         from aegis_pa.memory.team import answer_team
 
@@ -394,7 +477,11 @@ async def ask(
     try:
         subject = sent_count_subject(p.query) if mode == "email" else None
         date_text = p.query.partition("主题")[0] if subject else p.query
-        start, end = (p.start, p.end) if p.start or p.end else interval(date_text, p.reference_time, p.timezone)
+        start, end = (
+            (p.start, p.end)
+            if p.start or p.end
+            else interval(date_text, p.reference_time, p.timezone)
+        )
     except ValueError:
         return {"status": "needs_clarification", "answer": "请确认要查询的起止日期。"}
     if start and end and start >= end:
@@ -403,8 +490,6 @@ async def ask(
         return await _account(j, p, mode, start, end)
     if mode == "preferences":
         prefs = await j.profiles.effective(p.context)
-        if re.search(r"预算|budget", p.query, re.I):
-            prefs = [v for v in prefs if "budget" in v["fact_key"].lower() or "预算" in v["value"]]
         return {
             "status": "answered" if prefs else "no_evidence",
             "answer": "、".join(i["fact_key"] + "=" + i["value"] for i in prefs[:8])
@@ -488,4 +573,4 @@ async def ask(
             answer=outcome["results"].get("draft") or "已整理，请查看流程结果。",
             data=outcome,
         )
-    return await _history(j, p, f, coverage, synthesize)
+    return await _history(j, p, f, coverage, synthesize and not getattr(j, "direct", False))

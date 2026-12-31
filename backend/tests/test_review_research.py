@@ -2,6 +2,7 @@
 import asyncio
 
 from workbench import workbench
+from pa_model_fixture import catalog_fixture
 from test_markdown_memory import page
 from test_tool_alignment import start
 
@@ -24,11 +25,14 @@ def test_no_unverified_results_or_invalid_schema():
 
 
 async def test_revoke_during_generation(tmp_path):
-    app = workbench(tmp_path)
+    app = workbench(tmp_path, AEGIS_PERSONAL_MEMORY_MODE="legacy")
     async with app.router.lifespan_context(app):
         h = app.state
+        catalog_fixture(h)
         msg = await h.journal.archive.ingest(page("rev", "决定发布版本", lines=[("Self","我常驻上海")]))
         await h.dreaming.run_consolidation()
+        from pa_model_fixture import legacy_meeting
+        await legacy_meeting(h,"user.city","我常驻上海")
         candidate, = await h.journal.profiles.list(history=True)
         await h.journal.profiles.confirm(candidate["id"])
         await h.dreaming.run_consolidation()

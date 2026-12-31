@@ -17,7 +17,7 @@ from aegis_pa.tenancy import tenant_scope
 
 @pytest.fixture
 async def memory(tmp_path):
-    db = DatabaseManager("sqlite+aiosqlite:///:memory:")
+    db = DatabaseManager("sqlite+aiosqlite:///:memory:",personal_memory_mode="legacy")
     encoder = LocalEmbeddingService(enable_onnx=False)
     try:
         await db.init_schema()

@@ -26,6 +26,7 @@ from aegis_pa.memory.markdown_memory import (
     readable_path,
     time_weight,
 )
+from aegis_pa.memory.notebook import DocumentProfiles
 from aegis_pa.memory.vector_backend import VectorUnavailable, vector_target
 from aegis_pa.memory.vector_sync import backfill_daily, cleanup_one, queue_cleanup
 from aegis_pa.runtime.tools import ToolOutcome, ToolRegistry, ToolSpec
@@ -77,17 +78,6 @@ def is_recall_echo(text_val: str) -> bool:
     return any(marker in text_val for marker in _RECALL_LOOP_MARKERS)
 
 
-TEMPORARY = re.compile(r"这次|本次|这趟|仅限|仅本轮|this trip|this time", re.I)
-
-
-def preference_key(content: str) -> str:
-    if re.search(r"(酒店|住宿).*(预算|上限|封顶)", content):
-        return "travel.hotel_budget"
-    if re.search(r"常驻|搬到|定居", content):
-        return "user.city"
-    return "user.preference." + _canonical_hash(content)[:16]
-
-
 class MemoryStore:
     """5-layer traceable hybrid memory store (pgvector + BM25 RRF + 0.6B filter + supersession chain).
 
@@ -110,7 +100,10 @@ class MemoryStore:
         vector_backend=None,
     ) -> None:
         self.db = db
-        self.vector_backend = vector_backend if hasattr(vector_backend, "memory_collection") else None
+        self.direct = db.personal_memory_mode == "direct"
+        self.vector_backend = (
+            vector_backend if hasattr(vector_backend, "memory_collection") else None
+        )
         self.workspace_dir = workspace_dir
         self.artifacts = DatabaseArtifactStore(db)
         self.markdown = MarkdownMemory(self.artifacts)
@@ -122,7 +115,9 @@ class MemoryStore:
         self.stateless_mode = stateless_mode
         from aegis_pa.memory.profiles import Profiles
 
-        self.profile_service = Profiles(db, self.vector_backend)
+        self.profile_service = (
+            DocumentProfiles(db) if self.direct else Profiles(db, self.vector_backend)
+        )
         self._bg_write_tasks: set[asyncio.Task[Any]] = set()
 
     async def write_memory(
@@ -198,8 +193,10 @@ class MemoryStore:
             }
 
         chash = _canonical_hash(clean_content)
-        space, vectors = await self.embeddings.embed_with_space([clean_content])
-        vec = vectors[0]
+        space = vec = None
+        if not self.direct:
+            space, vectors = await self.embeddings.embed_with_space([clean_content])
+            vec = vectors[0]
         mid = f"mem_{uuid.uuid4().hex[:12]}"
         superseded_ids: list[str] = []
 
@@ -216,20 +213,29 @@ class MemoryStore:
                 )
             ).scalar_one_or_none()
             if dup is not None:
-                return {"stored": False, "duplicate": True, "id": dup.id, "reason": "exact_duplicate_blocked"}
+                return {
+                    "stored": False,
+                    "duplicate": True,
+                    "id": dup.id,
+                    "reason": "exact_duplicate_blocked",
+                }
 
             # Conflict supersession chain: scoped strictly to this tenant+user
             if fact_key:
                 olds = (
-                    await sess.execute(
-                        select(MemoryItemRecord).where(
-                            MemoryItemRecord.tenant_id == ctx.tenant_id,
-                            MemoryItemRecord.user_id == ctx.user_id,
-                            MemoryItemRecord.fact_key == fact_key,
-                            MemoryItemRecord.status == "active",
+                    (
+                        await sess.execute(
+                            select(MemoryItemRecord).where(
+                                MemoryItemRecord.tenant_id == ctx.tenant_id,
+                                MemoryItemRecord.user_id == ctx.user_id,
+                                MemoryItemRecord.fact_key == fact_key,
+                                MemoryItemRecord.status == "active",
+                            )
                         )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 for old in olds:
                     old.status = "superseded"
                     old.superseded_by = mid
@@ -252,10 +258,12 @@ class MemoryStore:
                 status="active",
                 source_session_id=source_session_id,
                 source_node_id=source_node_id,
-                embedding_json=None if self.vector_backend else json.dumps(vec),
+                embedding_json=None if self.direct or self.vector_backend else json.dumps(vec),
                 pg_vector_target=(
                     vector_target(None, self.embeddings)
-                    if not self.vector_backend and space == self.embeddings.space
+                    if not self.direct
+                    and not self.vector_backend
+                    and space == self.embeddings.space
                     else None
                 ),
                 expires_at=expires_at,
@@ -263,12 +271,14 @@ class MemoryStore:
             sess.add(rec)
             await sess.flush()
 
-            if self.db.is_postgres and not self.vector_backend:
+            if not self.direct and self.db.is_postgres and not self.vector_backend:
                 vec_lit = "[" + ",".join(f"{x:.6f}" for x in vec) + "]"
                 try:
                     await sess.execute(
-                        text("UPDATE memory_items SET embedding = CAST(:vec AS vector) "
-                             "WHERE id = :id AND tenant_id = :tid AND user_id = :uid"),
+                        text(
+                            "UPDATE memory_items SET embedding = CAST(:vec AS vector) "
+                            "WHERE id = :id AND tenant_id = :tid AND user_id = :uid"
+                        ),
                         {"vec": vec_lit, "id": mid, "tid": ctx.tenant_id, "uid": ctx.user_id},
                     )
                 except Exception as exc:
@@ -277,7 +287,9 @@ class MemoryStore:
                 fts_tokens = rec.search_terms
                 try:
                     await sess.execute(
-                        text("INSERT INTO memory_items_fts (memory_id, tokens) VALUES (:id, :tokens)"),
+                        text(
+                            "INSERT INTO memory_items_fts (memory_id, tokens) VALUES (:id, :tokens)"
+                        ),
                         {"id": mid, "tokens": fts_tokens},
                     )
                 except Exception as exc:
@@ -285,10 +297,16 @@ class MemoryStore:
 
         # The committed row is the durable request for the indexer. An interrupted
         # fast path can be retried by the journal without creating another item.
-        if self.vector_backend:
+        if not self.direct and self.vector_backend:
             try:
-                await backfill_daily(self.db, self.vector_backend, self.embeddings,
-                                     item_id=mid, batch=(space, vectors), tenant=ctx)
+                await backfill_daily(
+                    self.db,
+                    self.vector_backend,
+                    self.embeddings,
+                    item_id=mid,
+                    batch=(space, vectors),
+                    tenant=ctx,
+                )
             except Exception:
                 logger.warning("Daily vector deferred for %s", mid, exc_info=True)
 
@@ -327,20 +345,25 @@ class MemoryStore:
         now_cmp = now_utc if self.db.is_postgres else now_utc.replace(tzinfo=None)
         ctx = get_tenant_context()
         async with self.db.session() as sess:
-            removed = (await sess.scalars(
-                delete(MemoryItemRecord).where(
-                    MemoryItemRecord.tenant_id == ctx.tenant_id,
-                    MemoryItemRecord.user_id == ctx.user_id,
-                    MemoryItemRecord.expires_at.is_not(None),
-                    MemoryItemRecord.expires_at <= now_cmp,
-                ).returning(MemoryItemRecord)
-            )).all()
+            removed = (
+                await sess.scalars(
+                    delete(MemoryItemRecord)
+                    .where(
+                        MemoryItemRecord.tenant_id == ctx.tenant_id,
+                        MemoryItemRecord.user_id == ctx.user_id,
+                        MemoryItemRecord.expires_at.is_not(None),
+                        MemoryItemRecord.expires_at <= now_cmp,
+                    )
+                    .returning(MemoryItemRecord)
+                )
+            ).all()
             pending = []
             for item in removed:
                 pending.extend(await queue_cleanup(sess, self.vector_backend, item, 0))
                 if not self.db.is_postgres:
-                    await sess.execute(text("DELETE FROM memory_items_fts WHERE memory_id=:id"),
-                                       {"id":item.id})
+                    await sess.execute(
+                        text("DELETE FROM memory_items_fts WHERE memory_id=:id"), {"id": item.id}
+                    )
         for key in pending:
             if key:
                 await cleanup_one(self.db, self.vector_backend, key=key)
@@ -362,18 +385,26 @@ class MemoryStore:
         q = query.strip()
         if not _tokenize_bm25(q):
             return []
-        raw = bool(re.search(r"原话|逐字|会上|会议|会议记录|verbatim|transcript", q, re.I))
+        # This is a compatibility API for the legacy indexed corpus, never
+        # use direct Markdown profiles as a source for that index.
+        if self.direct:
+            return await self._daily_search(
+                q,
+                top_k=top_k,
+                include_superseded=include_superseded,
+                use_06b_rerank=use_06b_rerank,
+                session_id=session_id,
+                run_id=run_id,
+            )
         context = ctx_session_id.get() if session_id == "mem_search" else session_id
         profiles = (
-            []
-            if include_superseded or raw
-            else await self.profile_service.list("session:" + context)
+            [] if include_superseded else await self.profile_service.list("session:" + context)
         )
         keys = {p["fact_key"] for p in profiles}
         matches = []
         tokens = query_terms(q)
         for p in profiles:
-            label = p["fact_key"].replace("hotel_budget", "酒店预算").replace("city", "常驻城市")
+            label = p["fact_key"]
             score = _bm25_score(tokens, p["fact_key"] + " " + label + " " + p["value"])
             if score:
                 matches.append(
@@ -395,7 +426,7 @@ class MemoryStore:
         if codes:
             matches = [m for m in matches if codes <= identifiers(m["content"])]
         matches.sort(key=lambda v: v["profile_score"], reverse=True)
-        if matches and re.search(r"偏好|画像|预算|常驻|习惯|过敏|budget|preference", q, re.I):
+        if matches:
             return matches[:top_k]
 
         hits = []
@@ -415,7 +446,7 @@ class MemoryStore:
                         "superseded_by": None,
                     }
                 )
-        if raw and self.retrieval is not None:
+        if hits and not include_superseded and self.retrieval is not None:
             items = hits
         else:
             daily = await self._daily_search(
@@ -432,7 +463,7 @@ class MemoryStore:
                 reverse=True,
             )
             items = matches + combined
-        if hits and not raw:
+        if hits:
             # 日常事实重排也可能跨过撤权时刻，返回前再次核对证据版本。
             from aegis_pa.db.memory import Segment, Source
 
@@ -488,21 +519,27 @@ class MemoryStore:
 
         m, n = MemoryItemRecord, SessionNodeRecord
         base = select(m.id).where(
-            m.tenant_id == ctx.tenant_id, m.user_id == ctx.user_id,
-            m.tainted.is_(False), m.status.in_(allowed_statuses), unshadowed_memory(),
+            m.tenant_id == ctx.tenant_id,
+            m.user_id == ctx.user_id,
+            m.tainted.is_(False),
+            m.status.in_(allowed_statuses),
+            unshadowed_memory(),
             (m.expires_at.is_(None)) | (m.expires_at > now_cmp),
         )
         async with self.db.session() as sess:
             if not await sess.scalar(base.limit(1)):
                 return []
-        q_space, (q_vec,) = await self.embeddings.embed_with_space([q])
+        if not self.direct:
+            q_space, (q_vec,) = await self.embeddings.embed_with_space([q])
         daily_degraded = False
         vector_ranks: dict[str, int] = {}
         lexical_candidate_ids: list[str] = []
 
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as sess:
             # --- Path A: Full-corpus semantic candidate retrieval (Top-50, tenant + TTL scoped) ---
-            if self.vector_backend:
+            if self.direct:
+                use_06b_rerank = False
+            elif self.vector_backend:
                 try:
                     ranked = await self.vector_backend.search(
                         db=sess, base=base, space="daily:" + q_space, vector=q_vec, limit=50
@@ -521,8 +558,13 @@ class MemoryStore:
                             f"AND (expires_at IS NULL OR expires_at > :now_utc) AND embedding IS NOT NULL AND pg_vector_target=:target "
                             f"ORDER BY (embedding <=> CAST(:vec AS vector)) + 0 LIMIT 50"
                         ),
-                        {"vec": vec_lit, "tid": ctx.tenant_id, "uid": ctx.user_id, "now_utc": now_utc,
-                         "target":vector_target(None, self.embeddings)},
+                        {
+                            "vec": vec_lit,
+                            "tid": ctx.tenant_id,
+                            "uid": ctx.user_id,
+                            "now_utc": now_utc,
+                            "target": vector_target(None, self.embeddings),
+                        },
                     )
                     for rank_idx, r in enumerate(vres.fetchall(), start=1):
                         vector_ranks[str(r[0])] = rank_idx
@@ -533,7 +575,11 @@ class MemoryStore:
                 # --- Path B (Postgres): Full-corpus lexical candidate retrieval (tenant + TTL scoped) ---
                 lex_terms = sorted(set(q_tokens), key=lambda t: (-len(t), t))[:12]
                 cond_clauses = []
-                lex_params: dict[str, Any] = {"tid": ctx.tenant_id, "uid": ctx.user_id, "now_utc": now_utc}
+                lex_params: dict[str, Any] = {
+                    "tid": ctx.tenant_id,
+                    "uid": ctx.user_id,
+                    "now_utc": now_utc,
+                }
                 for i, term in enumerate(lex_terms):
                     pkey = f"lt_{i}"
                     cond_clauses.append(f"(content ILIKE :{pkey} OR fact_key ILIKE :{pkey})")
@@ -559,7 +605,9 @@ class MemoryStore:
                 # --- Path B (SQLite): Tenant-filtered FTS5 lookup (filters BEFORE LIMIT 80!) ---
                 unique_q = list(dict.fromkeys(q_tokens))[:24]
                 if unique_q:
-                    fts_expr = " OR ".join(f'"{t.replace(chr(34), "")}"' for t in unique_q if t.strip())
+                    fts_expr = " OR ".join(
+                        f'"{t.replace(chr(34), "")}"' for t in unique_q if t.strip()
+                    )
                     if fts_expr:
                         try:
                             fres = await sess.execute(
@@ -584,17 +632,21 @@ class MemoryStore:
                             logger.debug("SQLite FTS5 lookup skipped: %s", exc)
 
             # Fallback full-corpus vector scan (strictly scoped to tenant_id + user_id + non-expired)
-            if not vector_ranks and not self.vector_backend:
-                stream_stmt = (
-                    select(MemoryItemRecord.id, MemoryItemRecord.embedding_json, MemoryItemRecord.fact_key, MemoryItemRecord.content, MemoryItemRecord.pg_vector_target)
-                    .where(
-                        MemoryItemRecord.tenant_id == ctx.tenant_id,
-                        MemoryItemRecord.user_id == ctx.user_id,
-                        MemoryItemRecord.tainted.is_(False),
-                        MemoryItemRecord.status.in_(allowed_statuses),
-                        unshadowed_memory(),
-                        (MemoryItemRecord.expires_at.is_(None)) | (MemoryItemRecord.expires_at > now_cmp),
-                    )
+            if not self.direct and not vector_ranks and not self.vector_backend:
+                stream_stmt = select(
+                    MemoryItemRecord.id,
+                    MemoryItemRecord.embedding_json,
+                    MemoryItemRecord.fact_key,
+                    MemoryItemRecord.content,
+                    MemoryItemRecord.pg_vector_target,
+                ).where(
+                    MemoryItemRecord.tenant_id == ctx.tenant_id,
+                    MemoryItemRecord.user_id == ctx.user_id,
+                    MemoryItemRecord.tainted.is_(False),
+                    MemoryItemRecord.status.in_(allowed_statuses),
+                    unshadowed_memory(),
+                    (MemoryItemRecord.expires_at.is_(None))
+                    | (MemoryItemRecord.expires_at > now_cmp),
                 )
                 all_light = (await sess.execute(stream_stmt)).all()
                 if not all_light:
@@ -619,41 +671,64 @@ class MemoryStore:
                     lex_fallback.sort(key=lambda kv: kv[1], reverse=True)
                     lexical_candidate_ids = [rid for rid, _ in lex_fallback[:80]]
 
-            exact = list(await sess.scalars(
-                base.where(m.content.icontains(q, autoescape=True)).order_by(m.updated_at.desc(),m.id).limit(30)
-            ))
-            summaries = select(n.session_id).where(
-                n.tenant_id == ctx.tenant_id, n.user_id == ctx.user_id,
-                n.node_type=="compaction", n.tainted.is_(False),
-                n.content.icontains(q, autoescape=True),
-            ).order_by(n.created_at.desc()).limit(10)
-            nearby = list(await sess.scalars(
-                base.where(m.source_session_id.in_(summaries)).order_by(m.updated_at.desc(),m.id).limit(30)
-            ))
-            candidate_id_set = set(vector_ranks) | set(lexical_candidate_ids) | set(exact) | set(nearby)
+            exact = list(
+                await sess.scalars(
+                    base.where(m.content.icontains(q, autoescape=True))
+                    .order_by(m.updated_at.desc(), m.id)
+                    .limit(30)
+                )
+            )
+            summaries = (
+                select(n.session_id)
+                .where(
+                    n.tenant_id == ctx.tenant_id,
+                    n.user_id == ctx.user_id,
+                    n.node_type == "compaction",
+                    n.tainted.is_(False),
+                    n.content.icontains(q, autoescape=True),
+                )
+                .order_by(n.created_at.desc())
+                .limit(10)
+            )
+            nearby = list(
+                await sess.scalars(
+                    base.where(m.source_session_id.in_(summaries))
+                    .order_by(m.updated_at.desc(), m.id)
+                    .limit(30)
+                )
+            )
+            candidate_id_set = (
+                set(vector_ranks) | set(lexical_candidate_ids) | set(exact) | set(nearby)
+            )
             if not candidate_id_set:
                 return []
 
             rows = (
-                await sess.execute(
-                    select(MemoryItemRecord).where(
-                        MemoryItemRecord.id.in_(candidate_id_set),
-                        MemoryItemRecord.tenant_id == ctx.tenant_id,
-                        MemoryItemRecord.user_id == ctx.user_id,
-                        MemoryItemRecord.tainted.is_(False),
-                        MemoryItemRecord.status.in_(allowed_statuses),
-                        unshadowed_memory(),
-                        (MemoryItemRecord.expires_at.is_(None)) | (MemoryItemRecord.expires_at > now_cmp),
+                (
+                    await sess.execute(
+                        select(MemoryItemRecord).where(
+                            MemoryItemRecord.id.in_(candidate_id_set),
+                            MemoryItemRecord.tenant_id == ctx.tenant_id,
+                            MemoryItemRecord.user_id == ctx.user_id,
+                            MemoryItemRecord.tainted.is_(False),
+                            MemoryItemRecord.status.in_(allowed_statuses),
+                            unshadowed_memory(),
+                            (MemoryItemRecord.expires_at.is_(None))
+                            | (MemoryItemRecord.expires_at > now_cmp),
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
         # Defense-in-depth timezone-safe TTL filter
         rows = [
             r
             for r in rows
             if r.expires_at is None
-            or (r.expires_at if r.expires_at.tzinfo else r.expires_at.replace(tzinfo=timezone.utc)) > now_utc
+            or (r.expires_at if r.expires_at.tzinfo else r.expires_at.replace(tzinfo=timezone.utc))
+            > now_utc
         ]
         if not rows:
             return []
@@ -680,7 +755,10 @@ class MemoryStore:
             score = scores[r.id]
             if score > 0:
                 decay = time_weight(
-                    r.layer, r.updated_at, now=now_utc, last_recalled_at=recalled.get(r.id),
+                    r.layer,
+                    r.updated_at,
+                    now=now_utc,
+                    last_recalled_at=recalled.get(r.id),
                     status=r.status,
                 )
                 scored.append((score * decay, decay, r))
@@ -730,10 +808,14 @@ class MemoryStore:
         if final_items:
             # 模型重排前后都检查权限。时间可能已跨过 TTL。
             async with self.db.session() as sess:
-                visible = set(await sess.scalars(base.where(
-                    m.id.in_([x["id"] for x in final_items]),
-                    (m.expires_at.is_(None)) | (m.expires_at > datetime.now(timezone.utc)),
-                )))
+                visible = set(
+                    await sess.scalars(
+                        base.where(
+                            m.id.in_([x["id"] for x in final_items]),
+                            (m.expires_at.is_(None)) | (m.expires_at > datetime.now(timezone.utc)),
+                        )
+                    )
+                )
             final_items = [x for x in final_items if x["id"] in visible]
         return final_items
 
@@ -792,7 +874,9 @@ def register_memory_tools(registry: ToolRegistry, memory_store: MemoryStore) -> 
             query, top_k=top_k, include_superseded=include_history
         )
         if revision != await memory_store.markdown.revision():
-            return ToolOutcome("来源已撤销或更新，请重新检索。", ok=False, provenance="private_memory")
+            return ToolOutcome(
+                "来源已撤销或更新，请重新检索。", ok=False, provenance="private_memory"
+            )
         if not items:
             return ToolOutcome(
                 content=f"[Memory Recall] 未检索到与 '{query}' 相关的长期记忆（请勿编造用户偏好或事实）。",
@@ -881,20 +965,37 @@ def register_memory_tools(registry: ToolRegistry, memory_store: MemoryStore) -> 
                     node.tainted.is_(False),
                 )
             )
-        norm_content = re.sub(r"\s+", "", content.strip()).casefold()
-        norm_prompt = re.sub(r"\s+", "", str(prompt or "")).casefold()
-        if not prompt or not norm_content or norm_content not in norm_prompt or is_recall_echo(prompt):
+        if not prompt or is_recall_echo(prompt):
             return ToolOutcome(content="未通过本人原话校验，未保存。", ok=False)
-        scoped = bool(TEMPORARY.search(prompt) or TEMPORARY.search(content))
-        if category == "preference" or scoped:
+        from aegis_pa.memory.notebook import source as trusted_source
+
+        async with memory_store.db.session() as db:
+            try:
+                await trusted_source(db, source)
+            except ValueError:
+                return ToolOutcome(content="来源不可用或含外部数据。", ok=False)
+        from aegis_pa.assistant.direct_memory import PROMPT, Action
+        from aegis_pa.memory.model import decide_json
+
+        action = await decide_json(
+            memory_store.llm_router,
+            "personal_memory",
+            PROMPT,
+            dict(request=scrub_pii_for_memory(prompt)[0], records={}),
+            Action,
+        )
+        if action.op not in {"set", "add", "budget_unit"} or not action.value:
+            return ToolOutcome(content="未确认保存意愿或范围，未保存。", ok=False)
+        content = action.value
+        fact_key = action.key
+        category = "fact" if action.op == "add" else "preference"
+        if category == "preference":
             from aegis_pa.memory.contracts import Preference
 
-            context = "session:" + sid if scoped else "default"
+            context = "default"
             try:
                 entry = await memory_store.profile_service.write(
-                    Preference(
-                        fact_key=fact_key or preference_key(prompt), value=content, context=context
-                    ),
+                    Preference(fact_key=fact_key, value=content, context=context),
                     source_node=source,
                 )
             except ValueError:
@@ -904,13 +1005,11 @@ def register_memory_tools(registry: ToolRegistry, memory_store: MemoryStore) -> 
             value = entry["value"]
             if entry["status"] == "candidate":
                 receipt = f"已将「{value}」记录为待确认偏好，尚未生效。"
-            elif scoped:
-                receipt = f"已保存本次会话例外「{value}」。"
             else:
                 receipt = f"已保存本人偏好「{value}」。"
             return ToolOutcome(
                 content=receipt,
-                details={"card_type": "memory_write", **entry},
+                details={"card_type": "memory_write", "standalone": not action.also, **entry},
                 provenance="private_memory",
             )
         res = await memory_store.write_memory(
@@ -940,43 +1039,68 @@ def register_memory_tools(registry: ToolRegistry, memory_store: MemoryStore) -> 
             provenance="private_memory",
         )
 
-    registry.register(
-        ToolSpec(
-            name="memory_read_topic",
-            description="从 MEMORY.md 指向的专题读取项目或人物背景。仅在用户明确回查旧资料时读取 archive/。",
-            parameters={
-                "type": "object", "additionalProperties": False,
-                "properties": {
-                    "path": {"type":"string", "description":"topics/ 或 archive/ 下的 .md 路径"},
-                    "start_line": {"type":"integer", "minimum":1, "default":1},
-                    "limit": {"type":"integer", "minimum":1, "maximum":200, "default":120},
-                    "headings_only": {"type":"boolean", "default":False},
-                },
-                "required": ["path"],
-            },
-            risk_level="R0", provenance="private_memory", category="memory", handler=memory_read_topic,
-        )
-    )
+    registry.direct_memory = memory_store.direct
+    if memory_store.direct:
+        from aegis_pa.memory.document_tools import register_reads
 
-    registry.register(
-        ToolSpec(
-            name="memory_search",
-            description="混合检索用户的长期偏好、历史事实和会议原话，返回命中的会议出处（pgvector 语义 + BM25 词项 RRF 融合；查不到则诚实告知，绝不编造）。",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string", "description": "检索关键词，如 酒店预算、偏好城市、常用联系人"},
-                    "top_k": {"type": "integer", "minimum": 1, "maximum": 10, "description": "返回条数，默认 5"},
-                    "include_superseded": {"type": "boolean", "description": "是否包含已被新偏好取代的历史记录，默认 false"},
+        register_reads(registry, memory_store)
+        return
+    if not memory_store.direct:
+        registry.register(
+            ToolSpec(
+                name="memory_read_topic",
+                description="从 MEMORY.md 指向的专题读取项目或人物背景。仅在用户明确回查旧资料时读取 archive/。",
+                parameters={
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "topics/ 或 archive/ 下的 .md 路径",
+                        },
+                        "start_line": {"type": "integer", "minimum": 1, "default": 1},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 120},
+                        "headings_only": {"type": "boolean", "default": False},
+                    },
+                    "required": ["path"],
                 },
-                "required": ["query"],
-            },
-            risk_level="R0",
-            provenance="private_memory",
-            category="memory",
-            handler=memory_search,
+                risk_level="R0",
+                provenance="private_memory",
+                category="memory",
+                handler=memory_read_topic,
+            )
         )
-    )
+
+        registry.register(
+            ToolSpec(
+                name="memory_search",
+                description="混合检索用户的长期偏好、历史事实和会议原话，返回命中的会议出处（pgvector 语义 + BM25 词项 RRF 融合；查不到则诚实告知，绝不编造）。",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "检索关键词，如 酒店预算、偏好城市、常用联系人",
+                        },
+                        "top_k": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 10,
+                            "description": "返回条数，默认 5",
+                        },
+                        "include_superseded": {
+                            "type": "boolean",
+                            "description": "是否包含已被新偏好取代的历史记录，默认 false",
+                        },
+                    },
+                    "required": ["query"],
+                },
+                risk_level="R0",
+                provenance="private_memory",
+                category="memory",
+                handler=memory_search,
+            )
+        )
 
     registry.register(
         ToolSpec(
@@ -985,8 +1109,14 @@ def register_memory_tools(registry: ToolRegistry, memory_store: MemoryStore) -> 
             parameters={
                 "type": "object",
                 "properties": {
-                    "content": {"type": "string", "description": "逐字摘录本人本轮给出的事实或偏好，保留数值和单位，不补充原文没有的条件。"},
-                    "category": {"type": "string", "enum": ["preference", "fact", "contact", "intent"]},
+                    "content": {
+                        "type": "string",
+                        "description": "逐字摘录本人本轮给出的事实或偏好，保留数值和单位，不补充原文没有的条件。",
+                    },
+                    "category": {
+                        "type": "string",
+                        "enum": ["preference", "fact", "contact", "intent"],
+                    },
                     "fact_key": {
                         "type": "string",
                         "description": "可选唯一事实键（用于覆盖更新旧偏好），如 travel.hotel_budget、travel.hotel_pref、user.city",

@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -173,6 +173,11 @@ class Settings(BaseSettings):
     tenant_default_rpm: int = Field(default=120, alias="AEGIS_TENANT_DEFAULT_RPM")
     tenant_default_tpm: int = Field(default=300_000, alias="AEGIS_TENANT_DEFAULT_TPM")
     tenant_default_max_concurrency: int = Field(default=10, alias="AEGIS_TENANT_DEFAULT_MAX_CONCURRENCY")
+    personal_memory_mode: Literal["direct", "legacy"] = Field(
+        default="direct", alias="AEGIS_PERSONAL_MEMORY_MODE"
+    )
+    meeting_history_url: str = Field(default="", alias="AEGIS_MEETING_HISTORY_URL")
+    meeting_history_secret: str = Field(default="", alias="AEGIS_MEETING_HISTORY_SECRET", repr=False)
     dreaming_enabled: bool = Field(default=False, alias="AEGIS_DREAMING_ENABLED")
     dreaming_interval_seconds: int = Field(default=86400, ge=1, alias="AEGIS_DREAMING_INTERVAL_SECONDS")
     memory_extract: bool = Field(default=False, alias="AEGIS_MEMORY_EXTRACT")
@@ -231,6 +236,7 @@ class Settings(BaseSettings):
             "port": self.aegis_port,
             "database_backend": "postgresql" if self.database_url.startswith("postgresql") else "sqlite",
             "vector_backend": self.aegis_vector_backend,
+            "personal_memory_mode": self.personal_memory_mode,
             "queue_backend": self.aegis_queue_backend,
             "redis_configured": bool(self.redis_url),
             "models": {

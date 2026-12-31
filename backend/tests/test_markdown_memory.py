@@ -9,6 +9,7 @@ import httpx
 import pytest
 from sqlalchemy import update
 from workbench import auth, workbench
+from pa_model_fixture import catalog_fixture
 
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.db.memory import now
@@ -60,8 +61,9 @@ def test_legacy_index_warns_once_per_owner_and_revision(caplog):
 
 @pytest.fixture
 async def h(tmp_path):
-    app = workbench(tmp_path)
+    app = workbench(tmp_path, AEGIS_PERSONAL_MEMORY_MODE="legacy")
     async with app.router.lifespan_context(app):
+        catalog_fixture(app.state)
         yield app.state
 
 
@@ -95,7 +97,13 @@ async def user(h, sid, text, **kwargs):
     )
 
 
-async def remember(h, sid, value, prompt):
+async def remember(h, sid, value, prompt, *, scoped=False):
+    from pa_model_fixture import script
+    if scoped:
+        from aegis_pa.memory.contracts import Preference
+        return await h.journal.profiles.write(Preference(fact_key="travel.hotel_budget",
+            value=value,context="session:"+sid))
+    script(h,dict(op="set",key="travel.hotel_budget",value=value))
     node = await user(h, sid, prompt)
     tool = h.tool_registry.get_spec("memory_remember")
     result = await tool.handler(
@@ -108,6 +116,8 @@ async def remember(h, sid, value, prompt):
         }
     )
     assert result.ok, result.content
+    if result.details["status"]=="candidate":
+        return await h.journal.profiles.confirm(result.details["id"])
     return result.details
 
 
@@ -172,7 +182,7 @@ async def test_prefix_and_explicit_scope(h):
     assert "800 -> 1200" in await store.get_text(AUDIT)
     settled = {key: digest(await store.get_text(key)) for key in (USER, INDEX)}
     for cue in ("这次", "本次", "这趟", "仅限这次"):
-        entry = await remember(h, sid, "1500", f"记住，{cue}酒店预算1500")
+        entry = await remember(h, sid, "1500", f"记住，{cue}酒店预算1500",scoped=True)
         assert entry["context"] == f"session:{sid}"
         assert (await projection(h, sid))[:2] == changed[:2]
         assert settled == {key: digest(await store.get_text(key)) for key in (USER, INDEX)}
@@ -233,9 +243,12 @@ async def test_speaker_taint_echo_and_ownership(h):
     await h.journal.profiles.write(Preference(fact_key="user.city", value="香港"), candidate=True)
     result = await h.dreaming.run_consolidation(lookback_nodes=2)
     assert (
-        result["blocked_non_owner"] and result["blocked_tainted"] and result["blocked_recall_echo"]
+        result["blocked_tainted"] and result["blocked_recall_echo"]
     )
     assert "无烟房" not in await h.artifact_store.get_text(USER)
+    from pa_model_fixture import legacy_meeting
+    assert not await h.journal.profiles.list(history=True,key="travel.room_pref")
+    await legacy_meeting(h,"travel.room_pref","我喜欢无烟房")
     candidate, = await h.journal.profiles.list(history=True, key="travel.room_pref")
     assert candidate["status"] == "candidate" and candidate["evidence_id"]
     await h.journal.profiles.confirm(candidate["id"])
@@ -251,6 +264,7 @@ async def test_speaker_taint_echo_and_ownership(h):
 
 
 async def test_ingest_revise_revoke_and_chat_closure(h):
+    catalog_fixture(h,[{}],[{}])
     archive = h.journal.archive
     store = h.artifact_store
     stamp = now()
@@ -294,6 +308,8 @@ async def test_shanghai_schedule_and_no_resurrection(h):
     monday = today - timedelta(days=today.weekday())
     start = datetime.combine(monday, datetime.min.time(), tzinfo=SHANGHAI).astimezone(UTC)
     archive = h.journal.archive
+    catalog_fixture(h,[dict(key="上线排期",text=f"决定{monday+timedelta(days=4)}上线")],
+        [dict(key="上线排期",text=f"上线改为{monday+timedelta(days=8)}")])
     await archive.ingest(page("a1", "正式决定本周五上线", started=start))
     await h.dreaming.run_consolidation()
     latest = await archive.ingest(
@@ -319,6 +335,7 @@ async def test_shanghai_schedule_and_no_resurrection(h):
 
 
 async def test_promotion_gates_and_confirmations(h):
+    catalog_fixture(h,[dict(publish=False)],[dict(publish=False),{}])
     a = h.journal.archive
     store = h.artifact_store
     await a.ingest(page("s1", "提及同步问题；讨论重试"))
@@ -387,6 +404,7 @@ async def test_split_archive_and_recall(h):
 
 
 async def test_tool_paging_and_tenant_isolation(h):
+    catalog_fixture(h,[{}])
     store = h.artifact_store
     read = h.tool_registry.get_spec("memory_read_topic")
     search = h.tool_registry.get_spec("memory_search")
@@ -454,7 +472,7 @@ async def test_decay_refresh_and_due_priority(h):
 
 
 async def test_manual_entry_legacy_compatibility_and_audit(tmp_path, caplog):
-    app = workbench(tmp_path)
+    app = workbench(tmp_path, AEGIS_PERSONAL_MEMORY_MODE="legacy")
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -519,7 +537,7 @@ async def test_postgres_shared_lease_and_atomic_commit(h, tmp_path):
     url = os.getenv("AEGIS_TEST_DATABASE_URL")
     if not url:
         pytest.skip("Requires isolated PostgreSQL with pgvector")
-    db = DatabaseManager(url)
+    db = DatabaseManager(url, personal_memory_mode="legacy")
     try:
         await db.init_schema()
         with tenant_scope(tenant_id=uuid4().hex, user_id="writer"):
@@ -546,8 +564,11 @@ async def test_postgres_shared_lease_and_atomic_commit(h, tmp_path):
 
 
 async def test_explicit_fact_and_rolling_summary(h):
+    catalog_fixture(h,[dict(kind="person",name="张总")])
     sid = (await h.tree_store.create_session())["id"]
     node = await user(h, sid, "请记住客户张总需要报价单")
+    from pa_model_fixture import script
+    script(h,dict(op="add",value="客户张总需要报价单",key="quote"))
     saved = await h.tool_registry.get_spec("memory_remember").handler(
         {
             "content": "客户张总需要报价单",
@@ -576,6 +597,7 @@ async def test_explicit_fact_and_rolling_summary(h):
 
 
 async def test_time_order_beats_filename_and_revision_order(h):
+    catalog_fixture(h,[dict(key="上线排期"),dict(key="上线排期")])
     stamp = now() - timedelta(hours=1)
     for session, summary, minutes in (("a", "排期改为下周二", 30), ("z", "决定本周五上线", 0)):
         await h.journal.archive.ingest(
@@ -623,6 +645,7 @@ async def test_same_session_id_in_two_categories(h):
 
 
 async def test_conflict_after_light_keeps_cursor_and_recent_read(h):
+    catalog_fixture(h,[{}],[{}])
     from aegis_pa.memory.dreaming import LEASE, Batch
 
     engine = h.dreaming
@@ -658,6 +681,8 @@ async def test_explicit_value_scrubbed_and_scoped_source(h):
     sid = (await h.tree_store.create_session())["id"]
     content = "报销卡号 4111111111111111"
     node = await user(h, sid, "请记住" + content)
+    from pa_model_fixture import script
+    script(h,dict(op="set",key="travel.reimbursement",value="报销卡号 [REDACTED:BANK_CARD]"))
     spec = h.tool_registry.get_spec("memory_remember")
     result = await spec.handler(
         {
@@ -677,7 +702,10 @@ async def test_explicit_value_scrubbed_and_scoped_source(h):
 async def test_late_taint_and_candidate_cannot_restore_profile(h):
     sid = (await h.tree_store.create_session())["id"]
     origin = await user(h, sid, "我常驻北京")
-    await h.dreaming.run_consolidation()
+    from pa_model_fixture import script
+    h.dreaming.llm_router=h.llm_router
+    script(h,[dict(fact_key="user.city",content="我常驻北京",node_index=1)])
+    await h.dreaming.run_consolidation(use_llm_extractor=True)
     candidate, = await h.journal.profiles.list(history=True, key="user.city")
     assert candidate["status"] == "candidate"
     assert "北京" not in await h.artifact_store.get_text(USER)
@@ -699,7 +727,7 @@ async def test_late_taint_and_candidate_cannot_restore_profile(h):
 
 
 async def test_managed_workspace_rejects_non_index_and_stale_overflow(tmp_path):
-    app = workbench(tmp_path)
+    app = workbench(tmp_path, AEGIS_PERSONAL_MEMORY_MODE="legacy")
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -709,6 +737,7 @@ async def test_managed_workspace_rejects_non_index_and_stale_overflow(tmp_path):
         ) as c,
     ):
         h = app.state
+        catalog_fixture(h,[{}])
         with tenant_scope(tenant_id="managed", user_id="owner"):
             await h.journal.archive.ingest(page("new", "明天交付"))
         assert (await c.post("memory/dream")).is_success

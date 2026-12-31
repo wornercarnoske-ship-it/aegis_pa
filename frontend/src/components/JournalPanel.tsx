@@ -22,25 +22,6 @@ type Item = {
   reason: string;
 };
 type Page = { items: Item[]; total: number; next_offset: number | null };
-type Source = {
-  id: string;
-  title: string;
-  category?: string;
-  started_at: string;
-  status: string;
-  summary: string;
-};
-type Catalog = {
-  more: boolean;
-  items: Source[];
-  coverage: {
-    sources: number;
-    meetings: number;
-    lexical_ready: number;
-    vector_ready: number;
-    events_ready: number;
-  };
-};
 type Skill = {
   id: string;
   name: string;
@@ -62,27 +43,13 @@ type Evidence = {
   items: { start_ms: number; speaker: string; text: string }[];
   time_basis: string;
 };
-type Answer = {
-  answer: string;
-  status: string;
-  data?: { scenario?: string; branches?: {role:string; count:number; partial:boolean}[] };
-  evidence?: { ref?: number | string; id?: string; title?: string; quote?: string; role?: string; topic?: string; url?: string; text?: string; cited?: boolean }[];
-};
-type Job = {
-  id: string;
-  source_id: string;
-  page: number;
-  error: string;
-  event_state: string;
-  vector_state: string;
-};
 const base = "/api/memory/";
 const btn =
   "rounded-md border border-[var(--border-strong)] px-2 py-1.5 hover:bg-[var(--bg-subtle)] disabled:opacity-50";
 const box = "rounded-xl border border-[var(--border-hairline)] p-3 space-y-2";
 const input =
   "min-w-0 flex-1 rounded-md border border-[var(--border-strong)] p-2 bg-[var(--bg-canvas)]";
-const tabs = ["会议回查", "画像", "决定与待办", "技能", "提醒"] as const;
+const tabs = ["决定与待办", "技能", "提醒"] as const;
 const labels: Record<string, string> = {
   decision: "决定",
   commitment: "承诺",
@@ -96,10 +63,6 @@ const labels: Record<string, string> = {
   candidate: "待确认",
   daily_brief: "每日简报",
   memory: "会议原文",
-  account: "收件箱",
-  sent: "已发送",
-  review: "反方证据",
-  research: "公开调研",
   draft: "草稿",
   published: "已启用",
   disabled: "已停用",
@@ -107,12 +70,6 @@ const labels: Record<string, string> = {
   due: "到期提醒",
   scheduled: "定时整理",
   suggestion: "建议保存流程",
-  ready: "已就绪",
-  partial: "部分资料",
-  catalog_only: "仅目录",
-  queued: "等待处理",
-  failed: "失败",
-  skipped: "未启用",
   meetings: "会议",
   decisions: "决定",
   commitments: "承诺",
@@ -167,39 +124,26 @@ function formatReport(report: Report) {
 const blank: Page = { items: [], total: 0, next_offset: null };
 
 export function JournalPanel({ onChanged }: { onChanged?: () => void } = {}) {
-  const [tab, setTab] = useState<(typeof tabs)[number]>("会议回查");
-  const [question, setQuestion] = useState("");
-  const [reply, setReply] = useState<Answer>();
+  const [tab, setTab] = useState<(typeof tabs)[number]>("决定与待办");
   const [quote, setQuote] = useState<Evidence>();
-  const [catalog, setCatalog] = useState<Catalog>();
-  const [profiles, setProfiles] = useState<Fact[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [inbox, setInbox] = useState<Notice[]>([]);
-  const [jobs, setJobs] = useState<Job[]>([]);
   const [mode, setMode] = useState("open");
   const [page, setPage] = useState<Page>(blank);
   const [offset, setOffset] = useState(0);
-  const [meetingOffset, setMeetingOffset] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState("");
-  const [file, setFile] = useState<File>();
   const load = useCallback(async () => {
-    const [src, pr, ev, sk, n, j] = await Promise.all([
-      read<Catalog>("sources/list?offset=" + meetingOffset, {}),
-      read<Fact[]>("preferences?history=true"),
+    const [ev, sk, n] = await Promise.all([
       read<Page>("events/list", { mode, offset }),
       read<Skill[]>("skills"),
       read<Notice[]>("notices"),
-      read<Job[]>("jobs"),
     ]);
-    setCatalog(src);
-    setProfiles(pr);
     setPage(ev);
     setSkills(sk);
     setInbox(n);
-    setJobs(j);
-  }, [mode, offset, meetingOffset]);
+  }, [mode, offset]);
   useEffect(() => {
     void load().catch((e) => setError(e.message));
   }, [load]);
@@ -220,15 +164,6 @@ export function JournalPanel({ onChanged }: { onChanged?: () => void } = {}) {
       setQuote(await read<Evidence>("evidence/" + id));
     });
   }
-  const forget = (path: string) => {
-    if (confirm("确认删除？与这条资料关联的记忆也会清除。")) {
-      setQuote(undefined);
-      setReply(undefined);
-      setOutput("");
-      void act(() => remove(path));
-    }
-  };
-  const coverage = catalog?.coverage;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-1">
@@ -283,215 +218,6 @@ export function JournalPanel({ onChanged }: { onChanged?: () => void } = {}) {
         </aside>
       )}
       <fieldset disabled={busy} className="space-y-3 min-w-0">
-        {tab === "会议回查" && (
-          <>
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setQuote(undefined);
-                setReply(undefined);
-                void act(async () =>
-                  setReply(await read<Answer>("ask", { query: question })),
-                );
-              }}
-            >
-              <input
-                className={input}
-                required
-                maxLength={2000}
-                aria-label="查询个人记忆"
-                placeholder="上次会议为什么延期？"
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-              />
-              <button className={btn}>查询</button>
-            </form>
-            {reply && (
-              <div className={box}>
-                <p className="whitespace-pre-wrap break-words">
-                  {reply.answer}
-                </p>
-                {reply.data?.branches && (
-                  <p className="text-sm text-[var(--text-muted)]">
-                    {reply.status === "partial" && "仅覆盖可核实的资料 · "}
-                    {reply.data.branches.map(b => (labels[b.role] ?? b.role) + " " + b.count + (b.partial ? "（部分）" : "")).join(" / ")}
-                  </p>
-                )}
-                {reply.evidence?.map((x,i) => {
-                  if (x.cited === false) return null;
-                  const id = x.id || (typeof x.ref === "string" ? x.ref : undefined);
-                  if (id) return <button key={i} className={btn} onClick={() => evidence(id)}>
-                    原文 {i+1} · {x.title ?? x.quote?.slice(0, 32) ?? x.text?.slice(0,32)}
-                  </button>;
-                  if (x.url && /^https?:\/\//i.test(x.url)) return <a key={i} className="block underline" href={x.url} target="_blank" rel="noreferrer noopener">{x.topic} · {x.text?.slice(0,55)}</a>;
-                  return <p key={i} className="text-xs">{labels[x.role ?? ""]} · {x.text}</p>;
-                })}
-              </div>
-            )}
-            {coverage && (
-              <p>
-                已导入 {coverage.sources} 份资料 · 全文 {coverage.lexical_ready}{" "}
-                · 向量 {coverage.vector_ready} · 会议事项抽取{" "}
-                {coverage.events_ready}/{coverage.meetings}
-              </p>
-            )}
-            <details className={box}>
-              <summary>导入已授权的时间轴 JSON</summary>
-              <p>每份文件一页，最多 128 句、256 KiB。仅上传已获许可的内容。</p>
-              <input
-                type="file"
-                accept=".json"
-                onChange={(e) => setFile(e.target.files?.[0])}
-              />
-              <button
-                className={btn}
-                disabled={!file}
-                onClick={() =>
-                  void act(async () => {
-                    if (!file || file.size > 262144) throw Error("文件过大");
-                    return read("sources/pages", JSON.parse(await file.text()));
-                  })
-                }
-              >
-                导入
-              </button>
-            </details>
-            <div className="flex gap-2">
-              {meetingOffset > 0 && (
-                <button
-                  className={btn}
-                  onClick={() => setMeetingOffset((x) => Math.max(0, x - 25))}
-                >
-                  上一页
-                </button>
-              )}
-              {catalog?.more && (
-                <button
-                  className={btn}
-                  onClick={() => setMeetingOffset((x) => x + 25)}
-                >
-                  下一页
-                </button>
-              )}
-            </div>
-            {catalog?.items.map((s) => (
-              <div key={s.id} className={box}>
-                <strong>{s.title}</strong> · {stamp(s.started_at)} ·{" "}
-                {labels[s.status]}
-                <p>{s.summary}</p>
-                <div className="flex flex-wrap items-center gap-1">
-                  {jobs
-                    .filter(
-                      (j) =>
-                        j.source_id === s.id && j.vector_state !== "skipped",
-                    )
-                    .map((j) => (
-                      <button
-                        className={btn}
-                        key={j.id}
-                        onClick={() =>
-                          void act(() =>
-                            read(
-                              "jobs/" +
-                                j.id +
-                                "/retry" +
-                                (s.category === "meeting_copilot" ? "?extract=true" : ""),
-                              {},
-                            ),
-                          )
-                        }
-                      >
-                        第 {j.page + 1} 页 · {j.error || labels[j.event_state]}{" "}
-                        · 整理
-                      </button>
-                    ))}
-                  <button
-                    className={btn + " ml-auto"}
-                    onClick={() => forget("sources/" + s.id)}
-                  >
-                    删除资料
-                  </button>
-                </div>
-              </div>
-            ))}
-          </>
-        )}
-        {tab === "画像" && (
-          <>
-            <form
-              className="flex flex-wrap gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const form = e.currentTarget;
-                const values = Object.fromEntries(new FormData(form));
-                void act(async () => {
-                  await read("preferences", values);
-                  form.reset();
-                });
-              }}
-            >
-              <input
-                className={input}
-                name="fact_key"
-                placeholder="travel.hotel_budget"
-                pattern="[a-z][a-z0-9_.-]{1,63}"
-                title="请使用小写字母开头，仅含小写字母、数字、下划线、点或连字符"
-                required
-              />
-              <input
-                name="value"
-                required
-                placeholder="700 元"
-                className={input}
-              />
-              <input
-                name="context"
-                defaultValue="default"
-                required
-                aria-label="作用范围"
-                className={input}
-              />
-              <button className={btn}>保存偏好</button>
-            </form>
-            {profiles.map((f) => (
-              <div className={box} key={f.id}>
-                <p>
-                  {f.fact_key} · {f.context} · {labels[f.status]}
-                </p>
-                <p>{f.value}</p>
-                {f.evidence_id && (
-                  <button
-                    className={btn}
-                    onClick={() => evidence(f.evidence_id!)}
-                  >
-                    核对出处
-                  </button>
-                )}
-                {f.status === "candidate" && (
-                  <button
-                    className={btn}
-                    onClick={() =>
-                      void act(() =>
-                        read("preferences/" + f.id + "/confirm", {}),
-                      )
-                    }
-                  >
-                    确认
-                  </button>
-                )}
-                {f.status !== "superseded" && (
-                  <button
-                    className={btn}
-                    onClick={() => forget("preferences/" + f.id)}
-                  >
-                    {f.status === "candidate" ? "忽略" : "删除该范围全部版本"}
-                  </button>
-                )}
-              </div>
-            ))}
-          </>
-        )}
         {tab === "决定与待办" && (
           <>
             <div className="flex items-center gap-2">

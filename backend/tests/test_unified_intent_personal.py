@@ -108,6 +108,8 @@ async def test_isolated_account_reads_do_not_leak_across_owners(tmp_path):
     tenant = "voice-account"
     async with app.router.lifespan_context(app):
         await seed_owner_account(app, tenant)
+        from pa_model_fixture import script
+        script(app.state,*(dict(mode=m) for m in ("email","email","email","calendar","open") for _ in range(2)))
         for question, expected in READ_CASES:
             for user in ("owner", "other"):
                 with tenant_scope(tenant_id=tenant, user_id=user):
@@ -132,6 +134,8 @@ async def test_exact_sent_count_is_read_only_and_owner_scoped(tmp_path):
     assert plan["kind"] == "personal" and plan["mode"] == "email"
     async with app.router.lifespan_context(app):
         await seed_owner_account(app, "sent")
+        from pa_model_fixture import script
+        script(app.state,dict(mode="email"),dict(mode="email"))
         for user, count in (("owner", 1), ("other", 0)):
             with tenant_scope(tenant_id="sent", user_id=user):
                 reply = await ask(app.state.journal, PersonalRequest(query=query), delegated=True)

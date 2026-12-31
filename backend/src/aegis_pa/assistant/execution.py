@@ -6,7 +6,8 @@ import re
 import time
 from datetime import UTC, datetime
 
-from aegis_pa.assistant.meeting import asks_current_meeting, explicit_meeting_lookup, recall
+from aegis_pa.assistant.direct_memory import hotel_preference, manage
+from aegis_pa.assistant.meeting import recall
 from aegis_pa.connectors.travel_hotel import _nightly_price
 from aegis_pa.harness.safety import TurnTaintState, redact_sensitive_text
 from aegis_pa.intent import decide, extract_public_entities
@@ -15,7 +16,10 @@ from aegis_pa.intent.controls import control
 from aegis_pa.llm.route_budget import STAGE_SECONDS
 from aegis_pa.llm.router import ToolCallItem
 from aegis_pa.memory.assistant import ask
+from aegis_pa.memory.common import Conflict
 from aegis_pa.memory.contracts import PersonalRequest
+from aegis_pa.memory.meeting_dialog import recall_history
+from aegis_pa.memory.model import ModelUnavailable
 from aegis_pa.runtime.answer_step import omit_unrequested_codes
 from aegis_pa.runtime.approval_dialog import cancel_pending
 from aegis_pa.runtime.capabilities import DEFAULT_CAPABILITY_DOMAINS, blocked_reply
@@ -89,6 +93,9 @@ async def hotel(state, turn, decision, context, clock):
     ):
         raise PermissionError("Hotel search denied")
     scope.inline_hotel = True
+    # An owner default is not permission to send that price to a public search provider.
+    if not args.get("max_price_cny") and scope.hotel_budget_state == "absent":
+        scope.require_room_prices = bool(context.get("profile_hotel_limit"))
     token = public_scope.set(scope)
     try:
         # Filtered searches can require web retrieval and extraction. Leave
@@ -112,7 +119,7 @@ async def hotel(state, turn, decision, context, clock):
     finally:
         public_scope.reset(token)
     rows = result.details.get("hotels", [])[:6] if result.ok else []
-    ceiling = args.get("max_price_cny")
+    ceiling = args.get("max_price_cny") or context.get("profile_hotel_limit")
     options = []
     unpriced = []
     for row in rows:
@@ -141,7 +148,11 @@ async def hotel(state, turn, decision, context, clock):
             f"{city}每晚 {ceiling} 元以内可参考{'、'.join(options)}。"
             "以上是驴窝预订网的公开起价，未核实入住当天的房价和余房。"
         ), info
-    return f"{city}可参考{'、'.join(options)}。价格以预订平台为准，请自行确认下单。", info
+    constraint = f"每晚{ceiling}元以内" if ceiling else ""
+    return (
+        f"{city}{constraint}可参考{'、'.join(options)}。价格以预订平台为准，请自行确认下单。",
+        info,
+    )
 
 
 async def task_control(state, turn, text, active, decision, clock, details, *, pending=None):
@@ -387,9 +398,7 @@ async def _execute(state, turn, req, context, clock, active):
         )
         if receipt:
             return response(receipt, "approval")
-    if req._meeting_id and explicit_meeting_lookup(req.text):
-        excerpt, tokens = await recall(state, turn, req)
-        return response(excerpt, "meeting", tokens=tokens)
+    context["bound_meeting"] = bool(req._meeting_id)
     context = dict(
         context, reference_time=_reference(turn), timezone=req.timezone or "Asia/Shanghai"
     )
@@ -400,6 +409,84 @@ async def _execute(state, turn, req, context, clock, active):
         language=req.language,
         user_id=turn.ctx.user_id,
     )
+    cap = d.get("capability")
+    personal_mode = d.get("mode")
+    markdown = getattr(state.journal, "direct", False)
+    if req._meeting_id and (personal_mode in {"history", "decisions"} or cap == "meeting"):
+        details.update(private_context=True, private_memory=True)
+        excerpt, tokens = await recall(state, turn, req)
+        return response(excerpt, "meeting", tokens=tokens)
+    if (
+        markdown
+        and d["kind"] != "mixed"
+        and (
+            cap in {"meeting", "memory", "memory_read", "memory_task"}
+            or personal_mode in {"preferences", "history", "decisions"}
+        )
+    ):
+        details.update(private_context=True, private_memory=True)
+        kwargs = dict(
+            pending=context.get("pending"),
+            timezone=context["timezone"],
+            reference=context["reference_time"],
+        )
+        try:
+            if cap == "meeting" or personal_mode in {"history", "decisions"}:
+                answer, cursor = await recall_history(state.journal, req.text, **kwargs)
+                details["pending"] = cursor
+                return response(answer, "meeting")
+            reply, cursor, action = await manage(
+                state.journal,
+                req.text,
+                node_id=turn.node["id"],
+                capability=cap or "memory_read",
+                **kwargs,
+            )
+        except Conflict:
+            return response("个人记忆已变化，请重新确认。", "clarification")
+        except (KeyError, ValueError):
+            return response("无法确认这条记录，未更改记忆。请明确要处理的事项。", "clarification")
+        except ModelUnavailable:
+            return response("暂时无法核实请求，未执行操作。请重试。", "clarification")
+        details["pending"] = cursor
+        if action and action.also:
+            # Follow-up runs after commit. Never leak the preference clause to public search.
+            try:
+                from aegis_pa.intent.router import _hotel_plan
+
+                if action.also == "hotel":
+                    plan = _hotel_plan(action.request, context, req.language, False, False)
+                    if plan["action"] == "clarify":
+                        return response(reply + " " + plan["question"], "personal")
+                    if not plan["slots"].get("max_price_cny"):
+                        context["profile_hotel_limit"] = await hotel_preference(state, req.text)
+                    extra, _ = await hotel(state, turn, plan, context, clock)
+                else:
+                    from aegis_pa.qa import run
+
+                    if not public_request(action.request):
+                        raise PermissionError
+                    decision = await decide(action.request, context={}, language=req.language)
+                    sel = decision.get("selection")
+                    if not sel or sel.intent != action.also:
+                        raise ValueError
+                    extra = (
+                        await run(
+                            query=action.request,
+                            out_language=req.language,
+                            timezone=req.timezone,
+                            latitude=req.latitude,
+                            longitude=req.longitude,
+                            response_mode="summary",
+                            user_id=turn.ctx.user_id,
+                            history=[],
+                            decision=sel,
+                        )
+                    )["answer"]
+            except Exception:
+                extra = "后续查询未完成，请单独重试查询。"
+            return response(reply + " " + extra, "mixed")
+        return response(reply, "personal")
     if d.get("mode") or d.get("capability") in {"compose_mail", "calendar_write", "synthesis"}:
         details["private_context"] = True
     if (
@@ -428,8 +515,10 @@ async def _execute(state, turn, req, context, clock, active):
             "已保持原状，未执行操作。" if req.language.startswith("zh") else "No changes made.",
             "task_control",
         )
-    check_recent = d.get("missing_task") and re.search(r"刚才|刚刚", req.text) and not re.search(
-        r"取消|停止|停掉", req.text
+    check_recent = (
+        d.get("missing_task")
+        and re.search(r"刚才|刚刚", req.text)
+        and not re.search(r"取消|停止|停掉", req.text)
     )
     if not active and (check_recent or d.get("background")):
         previous = ((getattr(turn, "before", None) or {}).get("turns") or [{}])[-1]
@@ -438,17 +527,26 @@ async def _execute(state, turn, req, context, clock, active):
             task = await state.tree_store.get_session(sid)
             if task and task["parent_session_id"] == turn.sid:
                 status = task.get("task_status")
-                completed = {"SUCCEEDED": "已完成", "CANCELLED": "已取消", "FAILED": "未完成", "TIMED_OUT": "已超时"}
+                completed = {
+                    "SUCCEEDED": "已完成",
+                    "CANCELLED": "已取消",
+                    "FAILED": "未完成",
+                    "TIMED_OUT": "已超时",
+                }
                 # Coalesce an immediate identical read after a fast completion.
                 # Do not suppress explicit retries of a failed job or new writes.
                 repeat = (
-                    status == "SUCCEEDED" and d.get("capability") in {"research", "synthesis"}
-                    and previous.get("route") == "background" and public_request(req.text)
+                    status == "SUCCEEDED"
+                    and d.get("capability") in {"research", "synthesis"}
+                    and previous.get("route") == "background"
+                    and public_request(req.text)
                     and task.get("task_goal") == req.text.strip()
                 )
                 if status in completed and (check_recent or repeat):
                     details["task_session_id"] = sid
-                    return response(f"刚才的后台任务{completed[status]}，可在任务中心查看。", "task_control")
+                    return response(
+                        f"刚才的后台任务{completed[status]}，可在任务中心查看。", "task_control"
+                    )
     if d.get("missing_task"):
         return response(
             "当前没有可取消或查询的在办任务。"
@@ -456,13 +554,6 @@ async def _execute(state, turn, req, context, clock, active):
             else "No matching task is active.",
             "task_control",
         )
-    if (
-        req._meeting_id
-        and d.get("mode") in {"history", "decisions"}
-        and asks_current_meeting(req.text)
-    ):
-        excerpt, tokens = await recall(state, turn, req)
-        return response(excerpt, "meeting", tokens=tokens)
     if active and (
         d.get("interruption") or d["action"] in {"status", "cancel", "reply", "update", "review"}
     ):
@@ -483,7 +574,20 @@ async def _execute(state, turn, req, context, clock, active):
             details["pending"] = {"kind": "hotel"}
         return response(d["question"], "clarification", public=d["kind"] == "hotel")
     if d["kind"] == "hotel":
+        try:
+            default = (
+                None
+                if not markdown or d["slots"].get("max_price_cny")
+                else await hotel_preference(state, req.text)
+            )
+        except ModelUnavailable:
+            return response("暂时无法核实个人预算，请提供本次预算后重试。", "clarification")
+        if default:
+            context["profile_hotel_limit"] = default
         answer, data = await hotel(state, turn, d, context, clock)
+        if default:
+            details.update(private_context=True, private_memory=True)
+            return response(f"按你的出差偏好，每晚 {default} 元以内。{answer}", "hotel")
         details.update(data)
         if data.get("city") == d["slots"].get("city") and "max_price_cny" in d["slots"]:
             details["owner_limit_cny"] = d["slots"]["max_price_cny"]
@@ -515,6 +619,8 @@ async def _execute(state, turn, req, context, clock, active):
         return response(result["answer"], "personal", tokens=result.get("tokens"))
 
     if d["kind"] == "personal":
+        if d["mode"] in {"preferences", "open", "decisions", "history", "voice"}:
+            details.update(private_context=True, private_memory=True)
         return await personal()
 
     async def submit():

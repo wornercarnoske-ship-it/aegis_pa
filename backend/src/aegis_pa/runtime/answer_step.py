@@ -51,10 +51,6 @@ _TOOL_DATA_SIGNATURES: dict[str, re.Pattern[str]] = {
     "fx_convert": re.compile(r"(?:汇率.{0,12}\d+\.\d+|\d+(?:\.\d+)?\s*(?:CNY|USD|JPY|EUR|GBP|HKD))"),
     "news_search": re.compile(r"(?:https?://|\b\d{1,2}月\d{1,2}日\b|\b202\d-\d{2}-\d{2}\b)"),
 }
-_MEMORY_LOOKUP_RE = re.compile(
-    r"memory_search|(?:查|搜|检索|回查|回忆).{0,12}(?:长期)?记忆|(?:从|在)(?:我的)?(?:长期)?记忆(?:里|中).{0,8}(?:查|搜|找)",
-    re.IGNORECASE,
-)
 _TOOL_GROUNDING_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("hotel_search", re.compile(r"(?:查|搜|找|检索|比价|推荐).{0,24}(?:酒店|宾馆|住宿)")),
     ("stock_quote", re.compile(r"(?:查|看|最新).{0,16}(?:股价|股票|行情)")),
@@ -73,9 +69,6 @@ def _detect_missing_required_tool(
     """Detect when the LLM fabricated live external data (prices/tables/quotes) while skipping an available lookup tool."""
     if not user_prompt or not assistant_text:
         return None
-    # A claim that the user never shared a fact needs a lookup too (unless already attempted/failed).
-    if "memory_search" in available_tool_names and _MEMORY_LOOKUP_RE.search(user_prompt):
-        return "memory_search"
     if ("datetime_calc" in available_tool_names and asks_interval(user_prompt)
             and re.search(r"[一二两三四五六七八九十百零0-9]+\s*(?:天|晚|日)", assistant_text)
             and not re.search("请提供|请确认|缺少|无法|不能确定|不清楚", assistant_text)):
@@ -100,7 +93,6 @@ def hold_draft(turn: TurnState) -> bool:
     remaining = turn.offered - turn.successful - set(turn.blocked_counts.keys())
     return bool(
         ("datetime_calc" in remaining and asks_interval(prompt))
-        or ("memory_search" in remaining and _MEMORY_LOOKUP_RE.search(prompt))
         or (
             any(
                 name in remaining and pattern.search(prompt)
@@ -252,7 +244,7 @@ async def _require_lookup(run: RunState, turn: TurnState, tool: str) -> str | No
     )
     await run.correction(
         f"[Harness Tool-Required Guard] 请先调用 {tool} 检索，再根据本次工具结果作答。"
-        "个人记忆检索应使用精简关键词。查询失败时请明确说明，不能声称已查到或未找到记录。"
+        "个人资料只能依据授权读取的内容回答。查询失败时请明确说明，不能声称已查到或未找到记录。"
     )
     return None
 

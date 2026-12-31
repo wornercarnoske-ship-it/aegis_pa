@@ -580,6 +580,11 @@ async def get_inspector_snapshot(session_id: str, request: Request) -> dict[str,
 async def get_workspace_memory(request: Request) -> dict[str, Any]:
     store = request.app.state.artifact_store
     from aegis_pa.memory.markdown_memory import INDEX, STATE, parse_state
+    if request.app.state.memory_store.direct:
+        from aegis_pa.memory.notebook import notebook
+        async with notebook(request.app.state.db) as (book,_):
+            index=book.visible_index()
+        return {"memory_md":index,"agents_md":await store.get_text("AGENTS.md") or ""}
     docs = await request.app.state.memory_store.artifacts.get_texts((INDEX, STATE))
     memory = "" if parse_state(docs.get(STATE))["review"] else docs.get(INDEX)
     if memory is None:
@@ -596,6 +601,19 @@ async def update_workspace_memory(body: UpdateMemoryRequest, request: Request) -
 
     state = request.app.state
     store = state.memory_store.artifacts
+    if state.memory_store.direct:
+        from aegis_pa.memory.notebook import notebook,check_content
+        try:
+            async with notebook(state.db) as (book,_):
+                if book.notes:
+                    raise HTTPException(status_code=409,detail="请在个人记事中逐条修改，索引随记事自动更新。")
+                if body.content:
+                    check_content(body.content)
+                book.index=body.content
+                book.dirty.add(INDEX)
+            return {"saved":True,"chars":len(body.content)}
+        except ValueError as exc:
+            raise HTTPException(status_code=422,detail=str(exc)) from exc
     previous = await store.get_text(INDEX)
     # 旧工作台的手写笔记兼容到首次迁移，此后不能破坏一对一目录。
     topics = await store.list_keys("topics/")
@@ -616,6 +634,12 @@ async def get_workspace_user_profile(request: Request) -> dict[str, Any]:
     from aegis_pa.memory.markdown_memory import INDEX, STATE, USER, parse_state
 
     store = request.app.state.memory_store.artifacts
+    if request.app.state.memory_store.direct:
+        from aegis_pa.memory.notebook import notebook
+        async with notebook(request.app.state.db) as (book,_):
+            user, index=book.user,book.visible_index()
+        return {"user_md":user,"memory_index_md":index,
+                "agents_md":await request.app.state.artifact_store.get_text("AGENTS.md") or ""}
     docs = await store.get_texts((USER, INDEX, STATE))
     memory = "" if parse_state(docs.get(STATE))["review"] else (docs.get(INDEX) or "")
     return {
@@ -627,18 +651,15 @@ async def get_workspace_user_profile(request: Request) -> dict[str, Any]:
 
 @router.put("/workspace/user-profile", dependencies=[Depends(require_local_auth)])
 async def update_workspace_user_profile(body: UpdateMemoryRequest, request: Request) -> dict[str, Any]:
-    from aegis_pa.memory.markdown_memory import USER, digest, validate_user
+    from aegis_pa.memory.common import Conflict
 
     state = request.app.state
-    store = state.memory_store.artifacts
     try:
-        validate_user(body.content)
+        await state.journal.profiles.update_document(body.content)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    previous = await store.get_text(USER)
-    saved, _ = await store.put_text(USER, body.content, expected_sha256=digest(previous))
-    if not saved:
-        raise HTTPException(status_code=409, detail="个人画像已被更新，请刷新后重试")
+    except Conflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     state.projector.invalidate_tenant_profile()
     return {"saved": True, "chars": len(body.content)}
 

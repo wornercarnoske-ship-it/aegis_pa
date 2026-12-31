@@ -224,6 +224,7 @@ class AegisHarness:
             pool_size=cfg.aegis_db_pool_size,
             max_overflow=cfg.aegis_db_max_overflow,
             enable_rls=cfg.aegis_db_enable_rls,
+            personal_memory_mode=cfg.personal_memory_mode,
             enable_pgvector=cfg.aegis_vector_backend.strip().lower() == "pgvector",
             rls_role=cfg.aegis_db_rls_role,
         )

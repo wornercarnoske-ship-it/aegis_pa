@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Clock, Play, Plug, Sparkles, X } from "lucide-react";
+import { Clock, Play, Plug, X } from "lucide-react";
 import { api } from "../api";
 import { useDialogLightDismiss } from "../hooks/useDialogLightDismiss";
 import { JournalPanel } from "./JournalPanel";
-import type { MCPServerStatus, MemoryItem, RoutineItem } from "../types";
+import type { MCPServerStatus, RoutineItem } from "../types";
 
 interface RoutinesMemoryDialogProps {
   open: boolean;
@@ -14,11 +14,8 @@ interface RoutinesMemoryDialogProps {
 export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: RoutinesMemoryDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [tab, setTab] = useState<"routines" | "memory" | "journal" | "mcp">("routines");
+  const [tab, setTab] = useState<"routines" | "journal" | "mcp">("routines");
   const [routines, setRoutines] = useState<RoutineItem[]>([]);
-  const [memories, setMemories] = useState<MemoryItem[]>([]);
-  const [embedBackend, setEmbedBackend] = useState("");
-  const [dreamsMd, setDreamsMd] = useState("");
   const [mcpServers, setMcpServers] = useState<MCPServerStatus[]>([]);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
@@ -28,16 +25,11 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
   const loadAll = async () => {
     setBusy(true);
     try {
-      const [r, m, d, mcp] = await Promise.all([
+      const [r, mcp] = await Promise.all([
         api.listRoutines(),
-        api.listMemoryItems(),
-        api.getDreamsMd(),
         api.listMcpServers(),
       ]);
       setRoutines(r.routines);
-      setMemories(m.items);
-      setEmbedBackend(m.embedding_backend);
-      setDreamsMd(d.dreams_md);
       setMcpServers(mcp.servers);
     } catch (err) {
       setStatusMsg(`加载失败：${(err as Error).message}`);
@@ -89,27 +81,6 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
     }
   };
 
-  const handleDream = async () => {
-    setBusy(true);
-    setStatusMsg("");
-    try {
-      const res = await api.triggerDreaming();
-      const s = res.summary;
-      setStatusMsg(
-        `离线 Dreaming 完成：扫描 ${String(s.scanned_nodes ?? 0)} 节点，晋升 ${String(
-          s.promoted_count ?? 0
-        )} 条，冲突取代 ${String(s.superseded_count ?? 0)} 条，拦截污点 ${String(
-          s.blocked_tainted ?? 0
-        )} 条。`
-      );
-      await loadAll();
-    } catch (err) {
-      setStatusMsg(`Dreaming 失败：${(err as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <dialog
       ref={dialogRef}
@@ -122,7 +93,7 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
     >
       <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-4">
         <h1 id={titleId} className="text-base font-semibold text-[var(--text-primary)]">
-          主动巡检、五层记忆 Dreaming 与 MCP 生态
+          巡检、技能与 MCP
         </h1>
         <button
           type="button"
@@ -139,8 +110,7 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
           {(
             [
               ["routines", `主动巡检 Routines (${routines.length})`],
-              ["journal", "个人记忆与技能"],
-              ["memory", `历史记忆整理 (${memories.length})`],
+              ["journal", "事项、技能与提醒"],
               ["mcp", `MCP 钉扎状态 (${mcpServers.length})`],
             ] as const
           ).map(([id, label]) => (
@@ -228,77 +198,6 @@ export function RoutinesMemoryDialog({ open, onClose, onMemoryChanged }: Routine
                 )}
               </div>
             ))}
-          </div>
-        )}
-
-        {tab === "memory" && (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-[var(--text-muted)]">
-                本地向量引擎：<code className="font-mono text-[var(--text-primary)]">{embedBackend}</code>
-              </span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleDream()}
-                className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium disabled:opacity-60"
-                style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
-              >
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                {busy ? "巩固中…" : "立即运行 Dreaming（Light → REM → Deep）"}
-              </button>
-            </div>
-
-            <div className="space-y-1.5">
-              {memories.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-5 text-center text-xs text-[var(--text-muted)]">
-                  暂无结构化记忆条目；可在对话中说明个人偏好后点击上方运行 Dreaming。
-                </div>
-              ) : (
-                memories.slice(0, 20).map((m) => (
-                  <div
-                    key={m.id}
-                    className="flex items-start justify-between gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs"
-                  >
-                    <div className="space-y-0.5">
-                      <div className="font-medium text-[var(--text-primary)]">{m.content}</div>
-                      <div className="font-mono text-[11px] text-[var(--text-muted)]">
-                        {m.layer} · {m.fact_key || m.category} · {m.provenance}
-                      </div>
-                    </div>
-                    <span
-                      className={`shrink-0 font-medium ${m.status === "superseded" ? "line-through" : ""}`}
-                      style={{
-                        color:
-                          m.status === "active"
-                            ? "var(--status-ok)"
-                            : m.status === "quarantined"
-                            ? "var(--status-danger)"
-                            : "var(--text-muted)",
-                      }}
-                    >
-                      {m.status === "active" ? "活跃" : m.status === "quarantined" ? "污点隔离" : "已被取代"}
-                    </span>
-                  </div>
-                ))
-              )}
-              {memories.length > 20 && (
-                <p className="text-right text-[11px] text-[var(--text-muted)]">
-                  仅展示最近 20 条，共 {memories.length} 条记忆条目
-                </p>
-              )}
-            </div>
-
-            {dreamsMd && (
-              <details className="tool-disclosure rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs">
-                <summary className="font-medium text-[var(--text-primary)]">
-                  查看 workspace/DREAMS.md 巩固审计日志
-                </summary>
-                <pre className="pa-scroll mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[var(--text-secondary)]">
-                  {dreamsMd}
-                </pre>
-              </details>
-            )}
           </div>
         )}
 

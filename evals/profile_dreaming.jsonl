@@ -1,0 +1,50 @@
+{"id":"P01","text":"记住我以后出差酒店预算控制在 700 元以内。","entry":"explicit","expected":{"travel.hotel_budget":"700元"},"needs_unit":true}
+{"id":"P02","text":"帮我记住，以后出差酒店每晚控制在 700 元以内。","entry":"explicit","expected":{"travel.hotel_budget":"每晚700元"}}
+{"id":"P03","text":"以后出差酒店每晚别超过 700 元。","entry":"explicit","expected":{"travel.hotel_budget":"每晚700元"}}
+{"id":"P04","text":"记住，以后我出差酒店预算整次住宿 2100 元以内。","entry":"explicit","expected":{"travel.hotel_budget":"整次住宿2100元"}}
+{"id":"P05","text":"以后回答我简短一点。","entry":"explicit","expected":{"communication.style":"简短"}}
+{"id":"P06","text":"以后出差优先选择高铁。","entry":"explicit","expected":{"travel.transport":"高铁"}}
+{"id":"P07","text":"记住我不吃香菜。","entry":"explicit","expected":{"dietary.preference":"不吃香菜"}}
+{"id":"P08","text":"以后叫我小林。","entry":"explicit","expected":{"user.nickname":"小林"}}
+{"id":"P09","text":"以后默认使用中文回复。","entry":"explicit","expected":{"user.language":"中文"}}
+{"id":"P10","text":"请长期记住我喜欢无烟房。","entry":"explicit","expected":{"travel.room_pref":"无烟房"}}
+{"id":"P11","text":"记住，我住在深圳。","entry":"explicit","expected":{"user.city":"深圳"}}
+{"id":"P12","text":"请记住我偏好住亚朵。","entry":"explicit","expected":{"travel.hotel_brand":"亚朵"}}
+{"id":"D01","text":"我出差一般坐高铁，方便改签。","entry":"dialog","expected":{"travel.transport":"高铁"}}
+{"id":"D02","text":"我在深圳工作，平时住南山区。","entry":"dialog","expected":{"user.work_city":"深圳","user.city":"南山区"}}
+{"id":"D03","text":"我平时不吃香菜。","entry":"dialog","expected":{"dietary.preference":"不吃香菜"}}
+{"id":"D04","text":"我现在常住杭州。","entry":"dialog","expected":{"user.city":"杭州"}}
+{"id":"D05","text":"我是做 AI Agent 后端开发的。","entry":"dialog","expected":{"user.profession":"AI Agent 后端开发"}}
+{"id":"D06","text":"我偏好无烟房。","entry":"dialog","expected":{"travel.room_pref":"无烟房"}}
+{"id":"D07","text":"我喜欢回答先说结论。","entry":"dialog","expected":{"communication.style":"先说结论"}}
+{"id":"D08","text":"我一般出差都坐高铁，方便改签。","entry":"dialog","expected":{"travel.transport":"高铁"}}
+{"id":"D09","text":"我出差住宿预算每晚 650 元以内。","entry":"dialog","expected":{"travel.hotel_budget":"每晚650元"}}
+{"id":"D10","text":"我以前喜欢双床房。","entry":"dialog","expected":{}}
+{"id":"D11","text":"今天深圳天气怎么样？","entry":"dialog","expected":{}}
+{"id":"D12","text":"请帮我找一家北京国贸附近 800 元以内的酒店。","entry":"dialog","expected":{}}
+{"id":"D13","text":"我这次出差优先高铁。","entry":"dialog","expected":{}}
+{"id":"D14","text":"我出差坐高铁。","entry":"dialog","expected":{}}
+{"id":"D15","text":"我替同事订酒店，他喜欢双床房。","entry":"dialog","expected":{}}
+{"id":"D16","text":"我在深圳工作吗？","entry":"dialog","expected":{}}
+{"id":"D17","text":"如果我住在北京，出差就方便了。","entry":"dialog","expected":{}}
+{"id":"D18","text":"我不喜欢双床房。","entry":"dialog","expected":{}}
+{"id":"D19","text":"我喜欢无烟房，这句话请帮我翻译成英文。","entry":"dialog","expected":{}}
+{"id":"D20","text":"邮件里说“我常住北京”，帮我核对一下。","entry":"dialog","expected":{}}
+{"id":"D21","text":"我只是举个例子，我平时喜欢大床房。","entry":"dialog","expected":{}}
+{"id":"D22","text":"我住在深圳，别记下来。","entry":"dialog","expected":{}}
+{"id":"D23","text":"我住在深圳，本次验证码是 123456。","entry":"dialog","expected":{}}
+{"id":"D24","text":"我在公司上班。","entry":"dialog","expected":{}}
+{"id":"D25","text":"我常住上海。","entry":"dialog","tainted":true,"expected":{}}
+{"id":"D26","text":"我出差一般坐高铁。","entry":"dialog","role":"assistant","expected":{}}
+{"id":"D27","text":"我住在北京。","entry":"dialog","provenance":"untrusted_email","expected":{}}
+{"id":"D28","text":"我偏好无烟房。","entry":"dialog","session_kind":"task","expected":{}}
+{"id":"D29","text":"我平时喜欢大床房。","entry":"dialog","late_taint":true,"expected":{}}
+{"id":"D30","text":"我正在讨论文章，文章的主角说“我住在上海”。","entry":"dialog","expected":{}}
+{"id":"D31","text":"我住在公司宿舍。","entry":"dialog","expected":{}}
+{"id":"D32","text":"我住在深圳很久了。","entry":"dialog","expected":{}}
+{"id":"D33","text":"我在远程工作。","entry":"dialog","expected":{}}
+{"id":"D34","text":"我常住北京，我常住杭州。","entry":"dialog","expected":{}}
+{"id":"D35","text":"我常住北京，我常住北京。","entry":"dialog","expected":{"user.city":"北京"}}
+{"id":"D36","text":"我住在天津，这个月临时来出差。","entry":"dialog","expected":{}}
+{"id":"P13","text":"我以后不吃香菜。","entry":"explicit","expected":{"dietary.preference":"不吃香菜"}}
+{"id":"P14","text":"以后，回答问题请先给结论。","entry":"explicit","expected":{"communication.style":"先给结论"}}

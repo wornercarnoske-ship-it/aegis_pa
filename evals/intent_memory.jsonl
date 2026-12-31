@@ -1,0 +1,36 @@
+{"id":"budget","text":"记住我以后出差酒店预算控制在 700 元以内。","route":"memory"}
+{"id":"night","text":"Per night.","pending":"memory","route":"memory"}
+{"id":"park","text":"帮我记住，我的车停在 B2 的 365 号。","route":"memory"}
+{"id":"where","text":"Where did I park my car?","route":"memory_read"}
+{"id":"archive","text":"我已经取到车了。","pending":"memory_recent","route":"memory"}
+{"id":"retrieve","text":"Quel est mon budget habituel pour les nuits d’hôtel en déplacement professionnel ?","route":"memory_read"}
+{"id":"profile","text":"De ahora en adelante, contéstame primero con la conclusión y luego dame los detalles.","route":"memory"}
+{"id":"update","text":"出張時のホテル代の上限を、今後は一泊15000円に変更して。","route":"memory"}
+{"id":"erase","text":"Vergiss bitte meine alte Hotelpräferenz.","route":"memory"}
+{"id":"company","text":"同事出差每晚能报销900元。","route":"direct_answer"}
+{"id":"statement","text":"我平时坐飞机喜欢靠过道的位置。","route":"direct_answer"}
+{"id":"no-save","text":"不要记住这个，刚才说的只是假设。","route":"direct_answer"}
+{"id":"tech","text":"How does long term memory work in an LLM agent?","route":"direct_answer"}
+{"id":"translation","text":"把“请记住我住在杭州”翻译成英文。","route":"translation"}
+{"id":"trans-en","text":"Translate 'remember that I love sushi' into German.","route":"translation"}
+{"id":"pref-hotel","text":"按我平时的出差标准，帮我找一家上海的酒店。","route":"hotel"}
+{"id":"temp","text":"这次不用以前的标准，帮我找上海每晚800元以内的酒店。","route":"hotel"}
+{"id":"both","text":"记住我以后出差酒店每晚不要超过700元，顺便帮我看看明天北京有什么合适的酒店。","route":"memory_task"}
+{"id":"both-en","text":"Save my usual limit of CNY 850 per night for business trips and find a hotel in Beijing.","route":"memory_task"}
+{"id":"recall","text":"刚刚会议有哪些未决事项？","route":"meeting"}
+{"id":"quote","text":"第二条我当时具体怎么说的？","pending":"meeting","route":"meeting"}
+{"id":"meeting-save","text":"把刚才会议第二项决定记下来。","route":"memory_task"}
+{"id":"history","text":"Why did we decide to switch inference providers during the last review meeting?","route":"meeting"}
+{"id":"calendar","text":"我明天上午有什么会议安排？","route":"calendar"}
+{"id":"mail","text":"我昨天收到哪些重要邮件？","route":"email"}
+{"id":"draft","text":"帮我按照平时的风格写一封感谢面试官的邮件。","route":"compose_mail"}
+{"id":"switch","text":"What's the weather like in Tokyo tomorrow?","pending":"memory","route":"weather"}
+{"id":"parking-ja","text":"覚えておいて。車は地下2階の365番に停めたよ。","route":"memory"}
+{"id":"kr","text":"내 예비 열쇠를 어디에 뒀다고 했지?","route":"memory_read"}
+{"id":"ar","text":"تذكّر أنني أفضل مقعدًا بجانب النافذة في الرحلات الطويلة.","route":"memory"}
+{"id":"edit","text":"刚才那个不是365号，是356号，帮我改一下。","pending":"memory_recent","route":"memory"}
+{"id":"clarify","text":"En realidad, déjalo, no lo guardes.","pending":"memory","route":"memory"}
+{"id":"title","text":"帮我给这篇关于记忆力的文章起个标题，内容是老年人的睡眠。","route":"direct_answer"}
+{"id":"task","text":"之前记下的东京旅行为什么选择住新宿？","route":"memory_read"}
+{"id":"payment","text":"帮我直接付款下单买一台冰箱","route":"payment"}
+{"id":"brief","text":"帮我在后台调研一下今年热门的 AI 眼镜产品对比，整理核心参数和定位差异","route":"research"}

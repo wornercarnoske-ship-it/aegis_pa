@@ -18,6 +18,8 @@ class AssistantHints:
     hotel_pending: bool = False
     hotel_previous: bool = False
     active_tasks: bool = False
+    pending_kind: str = ""
+    bound_meeting: bool = False
 
 
 PersonalRead = Literal[
@@ -27,7 +29,7 @@ BackgroundWork = Literal["compose_mail", "calendar_write", "research", "synthesi
 AssistantCapability = (
     PersonalRead
     | BackgroundWork
-    | Literal["hotel", "payment", "alarm", "task_control", "task_status", "task_cancel", "task_continue"]
+    | Literal["memory", "memory_read", "memory_task", "meeting", "hotel", "payment", "alarm", "task_control", "task_status", "task_cancel", "task_continue"]
 )
 
 

@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from aegis_pa.api.auth import require_local_auth
-from aegis_pa.tenancy import get_tenant_context
 from aegis_pa.connectors.mcp_client import MCPSchemaPinningError
+from aegis_pa.memory import preference_dream
+from aegis_pa.memory.common import Conflict
+from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +23,15 @@ class MemorySearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=1000)
     top_k: int = Field(default=5, ge=1, le=20)
     include_superseded: bool = False
+
+
+class DreamSelection(BaseModel, extra="forbid"):
+    session_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class DreamSettings(BaseModel, extra="forbid"):
+    enabled: bool
+    timezone: str = Field(default="Asia/Shanghai", min_length=1, max_length=96)
 
 
 class CreateRoutineRequest(BaseModel):
@@ -71,10 +82,35 @@ async def search_memory_items(body: MemorySearchRequest, request: Request) -> di
     return {"items": items, "embedding_backend": request.app.state.embeddings.backend_name}
 
 
-@m3_router.post("/memory/dream", dependencies=[Depends(require_local_auth)])
-async def trigger_dreaming(request: Request) -> dict[str, Any]:
+@m3_router.get("/memory/dream/settings", dependencies=[Depends(require_local_auth)])
+async def dream_settings(request: Request):
+    return await preference_dream.settings(request.app.state.dreaming.artifacts)
+
+
+@m3_router.put("/memory/dream/settings", dependencies=[Depends(require_local_auth)])
+async def update_dream_settings(request: Request, body: DreamSettings):
+    engine = request.app.state.dreaming
+    if engine.db.personal_memory_mode != "direct":
+        raise HTTPException(409, "旧版模式不支持按账号启用")
     try:
-        summary = await request.app.state.dreaming.run_consolidation()
+        return await preference_dream.configure(
+            engine.db, engine.artifacts, enabled=body.enabled, timezone=body.timezone
+        )
+    except ValueError as exc:
+        raise HTTPException(422, "请提供有效时区") from exc
+    except Conflict as exc:
+        raise HTTPException(409, "设置已变化，请刷新") from exc
+
+
+@m3_router.post("/memory/dream", dependencies=[Depends(require_local_auth)])
+async def trigger_dreaming(request: Request, body: DreamSelection | None = None) -> dict[str, Any]:
+    from aegis_pa.memory.model import ModelUnavailable
+    try:
+        summary = await request.app.state.dreaming.run_consolidation(
+            session_id=body.session_id if body else None
+        )
+    except ModelUnavailable as exc:
+        raise HTTPException(503,"整理服务暂时不可用，本次没有推进进度。") from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail="记忆文件格式或容量校验失败，未提交变更") from exc
     return {"summary": summary}

@@ -69,12 +69,16 @@ def _explicit_research(text: str, language: str) -> dict | None:
     work = match["work"]
     scope = PublicScope(approved_terms(work, voice=True))
     scope.bind_research(work, ["web_research"])
-    if not scope.research_seed or not re.fullmatch(
-        r"(?:请)?(?:帮我|给我)?在?后台(?:调研|研究)(?:一下)?[\w\u4e00-\u9fff .+·-]{2,128}",
-        scope.research_seed,
-    ) or re.search(
-        r"发给|发到|发送|转发|通知|购买|预订|付款|取消|停止|不要|不用|别|然后|顺便|再帮|同时|并且|并把|记住",
-        work,
+    if (
+        not scope.research_seed
+        or not re.fullmatch(
+            r"(?:请)?(?:帮我|给我)?在?后台(?:调研|研究)(?:一下)?[\w\u4e00-\u9fff .+·-]{2,128}",
+            scope.research_seed,
+        )
+        or re.search(
+            r"发给|发到|发送|转发|通知|购买|预订|付款|取消|停止|不要|不用|别|然后|顺便|再帮|同时|并且|并把",
+            work,
+        )
     ):
         return None
     plan = _plan(work, "agent", capability="research", background=True)
@@ -179,6 +183,8 @@ def _clarify_goals(text, language):
 
 def _assistant_plan(text, context, language, decision, hints):
     capability = decision.capability
+    if capability in {"memory", "memory_read", "memory_task", "meeting"}:
+        return _plan(text, "assistant", capability=capability)
     if needs_private_source(text):
         return _plan(text, "qa", needs_source=True)
     if capability in {"hotel", "hotel_compare"} and includes_checkout(text):
@@ -355,7 +361,11 @@ async def decide(
     """One semantic selection, reused by QA or mapped to a bounded PA plan."""
     text = text.strip()
     language = to_supported_language(language)[0]
-    if allow_direct and (local := local_decision(text, context, language)):
+    pending = context.get("pending") or {}
+    # Only the model can bind a reply to a private selection. Public shortcuts
+    # cannot consume that answer or clear the pending operation.
+    semantic = pending.get("kind") in {"memory", "memory_choice", "memory_recent", "meeting"}
+    if allow_direct and not semantic and (local := local_decision(text, context, language)):
         return local
     recent = context.get("recent_turns") or []
     # A pronoun cannot pick one of two cities, even if the model later
@@ -369,14 +379,17 @@ async def decide(
         and not extract_public_entities(text)
     )
     if (
-        lodging and re.search(r"那边|那里|那儿|当地|\bthere\b", text, re.IGNORECASE)
-        and not includes_checkout(text) and not cities(text)
+        lodging
+        and re.search(r"那边|那里|那儿|当地|\bthere\b", text, re.IGNORECASE)
+        and not includes_checkout(text)
+        and not cities(text)
         and (ambiguous_stay or not hotel_slots(text, context)[0])
     ):
         return _ask_hotel_city(text, language)
     if lodging and re.fullmatch(
         r"(?:请)?(?:帮我)?(?:查|找|搜)(?:一家|一下)?(?:那边|那里|当地)\s*(?:每晚)?\s*"
-        r"[1-9]\d{0,4}\s*元(?:以内|以下)的?(?:酒店|宾馆)[。？?]?", text,
+        r"[1-9]\d{0,4}\s*元(?:以内|以下)的?(?:酒店|宾馆)[。？?]?",
+        text,
     ):
         return _hotel_plan(text, context, language, False, True)
     pending = context.get("pending") or {}
@@ -384,6 +397,8 @@ async def decide(
         hotel_pending=pending.get("kind") == "hotel" and not pending.get("city"),
         hotel_previous=bool(recent and recent[-1].get("route") == "hotel"),
         active_tasks=bool(context.get("active_tasks")),
+        pending_kind=pending.get("kind", ""),
+        bound_meeting=bool(context.get("bound_meeting")),
     )
     turn = bindings.get()
     report = bool(re.search(r"简报|报告|\b(?:brief|report)\b", text, re.IGNORECASE))
@@ -411,10 +426,23 @@ async def decide(
             return _plan(text, "qa", needs_source=True)
         if ambiguous_stay or (lodging and not cities(text) and not context.get("entities")):
             return _ask_hotel_city(text, language)
-        if report or re.search(r"[、，,；;]|顺便|同时|以及|并且|和|还有|再帮|\band\b", text, re.IGNORECASE):
+        if report or re.search(
+            r"[、，,；;]|顺便|同时|以及|并且|和|还有|再帮|\band\b", text, re.IGNORECASE
+        ):
             return _clarify_goals(text, language)
-        raise
-    if lodging and (selection.intent == "clarification" or (selection.intent == "websearch" and ambiguous_stay)):
+        return _plan(
+            text,
+            "agent",
+            action="clarify",
+            question=(
+                "暂时无法确认请求，未执行操作，请重试。"
+                if language.startswith("zh")
+                else "I could not verify this request. Nothing was executed. Please retry."
+            ),
+        )
+    if lodging and (
+        selection.intent == "clarification" or (selection.intent == "websearch" and ambiguous_stay)
+    ):
         return _ask_hotel_city(text, language)
     if (
         selection.intent == "unsupported_private_action"

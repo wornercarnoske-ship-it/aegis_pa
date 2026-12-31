@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from aegis_pa.config import get_settings
+from live_workspace import live_settings
 from aegis_pa.connectors import register_all_connectors
 from aegis_pa.db.engine import DatabaseManager
 from aegis_pa.infra.redis_client import RedisControlPlane
@@ -19,10 +19,10 @@ from aegis_pa.security.vault import CredentialVault
 
 
 @pytest.mark.asyncio
-async def test_live_m3_pgvector_onnx_and_routine_noop() -> None:
+async def test_live_m3_pgvector_onnx_and_routine_noop(tmp_path) -> None:
     """Live M3 acceptance against real PG pgvector, Granite-311m ONNX, Qwen4, and 0.6B."""
-    settings = get_settings()
-    db = DatabaseManager(settings.database_url)
+    settings = live_settings(tmp_path)
+    db = DatabaseManager(settings.database_url, personal_memory_mode="legacy")
     await db.init_schema()
     redis_cp = RedisControlPlane(settings.redis_url, use_memory_fallback=False)
     assert await redis_cp.connect()

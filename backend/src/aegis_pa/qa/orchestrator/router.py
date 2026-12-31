@@ -63,6 +63,20 @@ def _system_prompt(
         sections.append(HISTORY_PROMPT)
     if assistant is not None:
         sections.append(ASSISTANT_PROMPT)
+        if assistant.pending_kind in {"memory", "memory_choice", "meeting", "memory_recent"}:
+            sections.append({
+                "memory": "上轮正在设置个人记忆，等待回答单位/范围。答复包括单独的单位、确认、否定、撤销申请，必须输出 {\"intent\":\"assistant\",\"capability\":\"memory\"}，不选 direct_answer、clarification 或 hotel。新任务照常路由。",
+                "memory_choice": "上轮等待用户处理记忆候选或选择记录，若本轮在回答则选 memory。",
+                "meeting": "上轮给了会议结果。指代其场次、条目、原因或原文的追问用 meeting。要求记下其中事项用 memory_task。",
+                "memory_recent": "上轮写入了个人记事。本轮查此项用 memory_read。表示纠错或该事项已结束（如物品已拿到、已离开停车场），属于更新记事，选择 memory。",
+            }[assistant.pending_kind])
+        else:
+            sections.append("""当前没有任何待确认和待保存的记忆请求。不要假设存在要取消的旧操作。
+No pending memory. Opting OUT of recording something does not request deletion of a stored fact. Descriptions (including a routine preference, someone's allowance, etc.) and negated requests not to store something are ordinary conversation. Use the following exact JSON for both:
+{"intent":"direct_answer","freshness":"stable","data_dependency":"none","route":"model","answer_form":"direct"}
+Only an actual instruction to save, correct, forget or adopt a default authorizes management. A normal question for personal information is read only.""")
+        if assistant.bound_meeting:
+            sections.append("有已绑定的实时会议。询问正在进行的本场会议请选 history，历史会议用 meeting。")
     if assistant and assistant.hotel_pending:
         sections.append("上一轮住宿查询仍在等待用户补充条件。")
     elif assistant and assistant.hotel_previous:
@@ -161,6 +175,16 @@ async def _pick_route(
     """问模型并原样返回 Router 输出；解析和校验只在统一 validator 完成。"""
 
     instruction = _system_prompt(processing_language, request_now=request_now, has_history=bool(history), assistant=assistant)
+    user_input = _routing_input(scrub_pii_for_memory(query)[0], history, repair_context)
+    # Send only a server-selected dialogue state, never a profile value or a note.
+    if assistant and assistant.pending_kind in {"memory","memory_choice","meeting","memory_recent"}:
+        prior = {
+            "memory": "I am saving your preference. Is the limit per night or for the entire stay? Answer or cancel -> assistant/memory.",
+            "memory_choice": "Which suggested personal preference should I keep?",
+            "memory_recent": "We just accessed a personal record. Editing, erasing, or closing it -> assistant/memory.",
+            "meeting": "We just reviewed a past meeting. Follow-up -> assistant/meeting.",
+        }[assistant.pending_kind]
+        user_input=json.dumps({"prior_dialogue_state":prior,"latest_request":user_input},ensure_ascii=False)
     kwargs = _model_kwargs(
         [
             {
@@ -169,7 +193,7 @@ async def _pick_route(
             },
             {
                 "role": "user",
-                "content": _routing_input(scrub_pii_for_memory(query)[0], history, repair_context),
+                "content": user_input,
             },
         ],
         scene="router_system",

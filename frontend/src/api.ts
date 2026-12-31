@@ -8,7 +8,6 @@ import type {
   HealthData,
   InspectorSnapshot,
   MCPServerStatus,
-  MemoryItem,
   RoutineItem,
   SandboxStatus,
   SessionItem,
@@ -289,20 +288,6 @@ export const api = {
   getInspector: (sessionId: string) =>
     apiFetch<InspectorSnapshot>(`/api/sessions/${sessionId}/inspector`),
 
-  getMemory: () => apiFetch<{ memory_md: string; agents_md: string }>("/api/workspace/memory"),
-  updateMemory: (content: string) =>
-    apiFetch<{ saved: boolean; chars: number }>("/api/workspace/memory", {
-      method: "PUT",
-      body: JSON.stringify({ content }),
-    }),
-  getUserProfile: () =>
-    apiFetch<{ user_md: string; memory_index_md: string; agents_md: string }>("/api/workspace/user-profile"),
-  updateUserProfile: (content: string) =>
-    apiFetch<{ saved: boolean; chars: number }>("/api/workspace/user-profile", {
-      method: "PUT",
-      body: JSON.stringify({ content }),
-    }),
-
   // HITL Approvals & Undo
   listApprovals: (sessionId?: string, status?: string) => {
     const qs = new URLSearchParams();
@@ -360,15 +345,7 @@ export const api = {
       body: JSON.stringify({ reset }),
     }),
 
-  // Memory, Dreaming, Routines, MCP, Sub-Agents
-  listMemoryItems: (status?: string) =>
-    apiFetch<{ items: MemoryItem[]; embedding_backend: string }>(
-      `/api/memory/items${status ? `?status=${encodeURIComponent(status)}` : ""}`
-    ),
-  triggerDreaming: () =>
-    apiFetch<{ summary: Record<string, unknown> }>("/api/memory/dream", { method: "POST" }),
-  getDreamsMd: () => apiFetch<{ dreams_md: string }>("/api/memory/dreams"),
-
+  // Notices, Routines, MCP, Sub-Agents
   unreadMemory: () => apiFetch<{ count: number }>("/api/memory/notices/count"),
   listRoutines: () => apiFetch<{ routines: RoutineItem[] }>("/api/routines"),
   toggleRoutine: (id: string, enabled: boolean) =>

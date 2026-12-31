@@ -114,7 +114,7 @@ async def queue_cleanup(db, backend, record, revision: int) -> list[str]:
             .returning(VectorReplica.collection)
         )
     )
-    if hasattr(backend, "memory_collection"):
+    if hasattr(backend, "memory_collection") and getattr(backend, "personal", True):
         locations.add(backend.memory_collection)
     tasks = []
     for collection in locations:

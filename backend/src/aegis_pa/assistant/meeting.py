@@ -3,40 +3,13 @@
 from __future__ import annotations
 
 import json
-import re
 
 import httpx
 
 from aegis_pa.harness.facts import meeting_excerpt
 from aegis_pa.harness.safety import probe_injection_signals
-from aegis_pa.memory.assistant import WRITE
 from aegis_pa.memory.common import clean, parse_object
 from aegis_pa.runtime.deadline import DeadlineClient
-
-_CURRENT = re.compile(
-    r"(?:(?:这场|本场|刚才的?|本次|当前|这个|刚刚的?)会(?:议|上|中|里)(?:上|中|里|的)?|"
-    r"会上刚才|刚才(?:提到|说了|讨论)|(?:in|during) (?:this|the current) meeting|"
-    r"what (?:did|was).{0,24}just (?:say|discuss|decide))",
-    re.IGNORECASE,
-)
-
-
-def explicit_meeting_lookup(text: str) -> bool:
-    # Other mentions of the meeting still require semantic selection (including safety).
-    return bool(
-        re.fullmatch(
-            r"(?:这场|本次|本场|当前)会议(?:上)?(?:讨论|决定|讲|说)了什么[？?。 ]*", text.strip()
-        )
-    )
-
-
-def asks_current_meeting(text: str) -> bool:
-    return bool(
-        _CURRENT.search(text)
-        and not WRITE.search(text)
-        and not re.search(r"翻译|译成|转发|帮我发|发邮件|新建|预约|translate", text, re.IGNORECASE)
-        and not probe_injection_signals(text)
-    )
 
 
 async def recall(state, turn, req):

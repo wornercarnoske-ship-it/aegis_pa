@@ -38,6 +38,15 @@ class Phrase(Contract):
         return (self.start_ms, self.end_ms, self.utterance_index, self.row_id)
 
 
+class MeetingCommitment(Contract):
+    content: Name
+    owner: str = Field(default="unknown", max_length=80)
+    acceptance_type: Literal[
+        "owner_committed", "owner_confirmed_assignment", "assignment_only", "collective_plan", "none"
+    ] = "none"
+    acceptance_evidence: str = Field(default="", max_length=500)
+
+
 class Page(Contract):
     category: SourceType = "meeting_copilot"
     session_id: str = Field(min_length=1, max_length=128)
@@ -51,6 +60,8 @@ class Page(Contract):
     summary: str = Field(default="", max_length=2500)
     to_do: str | list[Name] = Field(default="", max_length=2500)
     open_items: str | list[Name] = Field(default="", max_length=2500)
+    decisions: list[Name] = Field(default_factory=list, max_length=100)
+    commitments: list[MeetingCommitment] = Field(default_factory=list, max_length=100)
     final: bool = True
     items: list[Phrase] = Field(max_length=128)
 

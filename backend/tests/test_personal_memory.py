@@ -80,7 +80,7 @@ async def test_archive_api_isolation_revisions_and_forgetting(tmp_path: Path):
 
 
 async def test_profile_activation_scope_and_expiry(tmp_path):
-    app = workbench(tmp_path)
+    app = workbench(tmp_path,AEGIS_PERSONAL_MEMORY_MODE="legacy")
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -120,8 +120,8 @@ async def test_index_separate_worker_replay_and_bounded_pages(tmp_path, postgres
     )
     if not url:
         pytest.skip("Requires AEGIS_TEST_DATABASE_URL")
-    app = workbench(tmp_path)
-    db = DatabaseManager(url)
+    app = workbench(tmp_path, AEGIS_PERSONAL_MEMORY_MODE="legacy")
+    db = DatabaseManager(url, personal_memory_mode="legacy")
     await db.init_schema()
     try:
         async with app.router.lifespan_context(app):
@@ -337,6 +337,8 @@ async def test_user_grant_read_only_rejects_replay_across_users_and_extra_fields
         async def read(**updates):
             return await c.post("memory/delegated-read", headers=headers, json={**payload, **updates})
 
+        from pa_model_fixture import script
+        script(app.state,dict(mode="preferences"),dict(op="read",targets=["p1"]),dict(mode="skill"))
         assert "700" in (await read()).json()["answer"]
         assert (await read(user_id="other")).status_code == 403
         assert (await read(tool="email_send")).status_code == 422
@@ -363,6 +365,8 @@ async def test_memory_answer_quotes_no_scope_leak_and_time_boundaries(tmp_path):
         assert (
             await c.post("sources/pages", json=source_page(ended_at="2026-12-17T11:30:00+08:00"))
         ).is_success
+        from pa_model_fixture import script
+        script(app.state,dict(mode="history"),dict(op="transcript",field="lines"),dict(lines=[2]),dict(mode="history"))
         data = (await c.post("ask", json={"query": "查询历史 ASR 的识别记录原话"})).json()
         assert data["evidence"][0]["start_ms"] == 92500
         actual = await c.post(
@@ -398,6 +402,9 @@ async def test_owner_import_and_context_revision(tmp_path):
         ).status_code == 403
         assert (await c.post("sources/import", json={"owner": "owner", "page": data})).is_success
         q = {"query": "会议记录中识别记录的原话", "mode": "history", "context": "session:abc"}
+        from pa_model_fixture import script
+        follow_op=dict(op="transcript",field="lines",followup=True)
+        script(app.state,dict(op="transcript",field="lines"),dict(lines=[2]),follow_op,dict(lines=[1]),follow_op)
         response = (await c.post("ask", json=q)).json()
         assert response["status"] == "answered"
         followup = {**q, "query": "刚才那场会议提到关系的原话"}
@@ -415,7 +422,7 @@ async def test_owner_import_and_context_revision(tmp_path):
 
 
 async def test_catalog_only_and_explicit_memory_tool(tmp_path):
-    app = workbench(tmp_path)
+    app = workbench(tmp_path, AEGIS_PERSONAL_MEMORY_MODE="legacy")
     async with app.router.lifespan_context(app):
         from aegis_pa.memory.assistant import ask
         from aegis_pa.memory.contracts import PersonalRequest, Preference
@@ -428,5 +435,5 @@ async def test_catalog_only_and_explicit_memory_tool(tmp_path):
         assert result["status"] == "partial" and "摘要" in result["answer"]
         await j.profiles.write(Preference(fact_key="travel.hotel_budget", value="700"))
         spec = app.state.tool_registry.get_spec("memory_search")
-        assert "700" in (await spec.handler({"query": "酒店预算"})).content
+        assert "700" in (await spec.handler({"query": "travel.hotel_budget"})).content
         assert (await j.archive.coverage(Filter()))["lexical_ready"] == 0

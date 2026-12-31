@@ -79,21 +79,6 @@ def _read_key(call: PreparedCall) -> tuple[str, str] | None:
     return name, json.dumps(args, sort_keys=True, ensure_ascii=False)
 
 
-def _restore_hotel_quote(call: PreparedCall, prompt: str) -> None:
-    """Remove an inferred billing period only when this restores the owner's quote."""
-    value = call.parsed_args.get("content")
-    if (not isinstance(value, str) or call.parsed_args.get("category", "preference") != "preference"
-            or "每晚" not in value or not re.search(r"酒店|住宿", value)):
-        return
-    owner = re.sub(r"\s+", "", prompt).casefold()
-    if re.sub(r"\s+", "", value).casefold() in owner:
-        return
-    literal = re.sub(r"每晚(?=\s*\d)", "", value, count=1)
-    if re.sub(r"\s+", "", literal).casefold() in owner:
-        call.parsed_args["content"] = literal
-        call.tool_call.arguments = json.dumps(call.parsed_args, ensure_ascii=False)
-
-
 def _preference_receipt(result: FinalizedToolResult, turn: TurnState) -> str:
     """Return a receipt only for the current owner's completed profile write."""
     data = result.details
@@ -105,15 +90,6 @@ def _preference_receipt(result: FinalizedToolResult, turn: TurnState) -> str:
     ):
         return ""
     return result.content
-
-
-def _only_preference(turn: TurnState) -> bool:
-    """A compound request still needs its remaining work and a final answer."""
-    if turn.successful - {"memory_remember", "tool_search", "load_skill"}:
-        return False
-    prompt = (turn.prompt or "").strip().rstrip("。.")
-    match = re.match(r"^(?:请)?(?:帮我)?(?:长期|永久)?(?:记住|记下|记录一下|保存)[，,：:\s]*", prompt)
-    return bool(match and not re.search(r"[，,。；;！？!?\n]|顺便|同时|然后|再帮|并|另外|还要", prompt[match.end():]))
 
 
 def _dictated_email(prompt: str, args: dict) -> bool:
@@ -299,7 +275,7 @@ class ToolStep:
             turn.errors = 0
         elif run.is_task and not approvals and turn.hotel_lookup:
             turn.receipt_answer = verified_travel_brief(turn)
-        elif preference_receipt and len(immediate) == 1 and not approvals and _only_preference(turn):
+        elif preference_receipt and len(immediate) == 1 and not approvals and results[0].details.get("standalone") is True:
             turn.receipt_answer = preference_receipt
         if turn.errors >= 3:
             await run.emit(
@@ -450,9 +426,6 @@ class ToolStep:
                 call.blocked_reason = "用户要求在对话中拟稿，未保存到邮箱。请直接展示文案。"
                 call.needs_approval = False
                 continue
-            if call.tool_call.name == "memory_remember":
-                # Normalize before computing the per-request W1 idempotency key.
-                _restore_hotel_quote(call, turn.prompt or "")
             if call.risk_level == "W1":
                 # 同一项用户请求内，换步骤号重试仍然只允许一次写入。
                 call.action_id = compute_action_id(run.session_id, turn.request_id or run.budget_id or run.run_id,
@@ -481,24 +454,15 @@ class ToolStep:
                 # The model cannot assert ownership or rewrite a third-party quote into a preference.
                 value = call.parsed_args.get("content")
                 prompt_text = turn.prompt or ""
-                norm_val = re.sub(r"\s+", "", value.strip()).casefold() if isinstance(value, str) else ""
-                norm_prompt = re.sub(r"\s+", "", prompt_text).casefold()
                 has_untrusted_in_batch = any(
                     other.spec and other.spec.provenance in {"public_web", "untrusted_email", "untrusted_calendar"}
                     for other in prepared
                 )
                 if (
                     not isinstance(value, str)
-                    or not norm_val
-                    or norm_val not in norm_prompt
-                    or turn.turn_tainted
-                    or has_untrusted_in_batch
+                    or not value.strip()
+                    or turn.turn_tainted or has_untrusted_in_batch
                     or not prompt_text
-                    or not re.search(
-                        r"记住|记下|记忆里|保存.*偏好|存一下|记录一下|备忘|以后默认|remember|save my|keep in mind|note that",
-                        prompt_text,
-                        re.I,
-                    )
                 ):
                     call.blocked_reason = "只能保存本人本轮直接提出的记忆原文（未混入外源检索）。"
                 else:

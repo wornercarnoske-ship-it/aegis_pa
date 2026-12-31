@@ -86,6 +86,8 @@ async def session_document(
 
 
 async def close_dialog(manager, db, node):
+    if manager.personal_memory_mode == "direct":
+        return
     # 会话没有显式关闭 API，最终答复和压缩摘要均与当前 head 同事务收口。
     if node.tainted or node.provenance in ("private_memory", "public_web", "untrusted_email"):
         return
@@ -157,7 +159,8 @@ def split_page(page: Page):
 
 class Archive:
     def __init__(self, db, vault, extract: bool, vector_backend=None, encoder=None):
-        self.db, self.vault, self.extract = db, vault, extract
+        self.direct = db.personal_memory_mode == "direct"
+        self.db, self.vault, self.extract = db, vault, extract and not self.direct
         self.vector_backend = vector_backend
         self.encoder = encoder
 
@@ -230,6 +233,7 @@ class Archive:
             await self._clear(db, source)
             source.status = "revoked"
             source.title = source.project = source.summary = ""
+            source.meeting_outcomes = None
             source.external_id = source.id
             source.last_position = []
             source.next_page = 0
@@ -247,7 +251,7 @@ class Archive:
         key = ident("source", p.category, p.session_id)
         payload = p.model_dump(mode="json")
         # 旧导入页没有这两个可选字段，重放的内容哈希保持兼容。
-        for name in ("to_do", "open_items"):
+        for name in ("to_do", "open_items", "decisions", "commitments"):
             if not payload[name]:
                 payload.pop(name)
         digest = ident(payload)
@@ -272,6 +276,7 @@ class Archive:
                     )
                     db.add(source)
                 source.revision = p.revision
+                source.meeting_outcomes = None
                 source.summary = clean(p.summary)
                 source.project = clean(p.project)
                 source.title = clean(p.title)
@@ -334,14 +339,18 @@ class Archive:
                     revision=p.revision,
                     page=p.page,
                     digest=digest,
-                    vector_state="queued" if p.items else "skipped",
+                    vector_state="queued" if p.items and not self.direct else "skipped",
                     event_state="queued"
                     if p.items and self.extract and p.category == "meeting_copilot"
                     else "skipped",
                 )
             )
             await db.flush()
-            if p.final:
+            if p.final and self.direct and p.category == "meeting_copilot":
+                outcomes = {k: payload[k] for k in ("to_do", "open_items", "decisions", "commitments") if k in payload}
+                if outcomes:
+                    source.meeting_outcomes = self.vault.encrypt_json(f"{source.id}:{source.revision}", outcomes)
+            if p.final and not self.direct:
                 await session_document(
                     DatabaseArtifactStore(self.db).bind(db),
                     started=source.started_at,
@@ -374,10 +383,10 @@ class Archive:
             return {"items": [source_view(s) for s in rows[:limit]], "more": len(rows) > limit}
 
     async def coverage(self, f: Filter):
-        if self.vector_backend is not None:
+        if not self.direct and self.vector_backend is not None:
             await self.vector_backend.ensure_ready()
         missing = PageJob.vector_state.not_in(("ready", "skipped"))
-        if self.encoder is not None:
+        if not self.direct and self.encoder is not None:
             target = vector_target(self.vector_backend, self.encoder)
             available = True
             if hasattr(self.vector_backend, "refresh_memory"):
@@ -435,9 +444,10 @@ class Archive:
             sources=total,
             meetings=meetings,
             lexical_ready=lex,
-            vector_ready=vec,
+            vector_ready=0 if self.direct else vec,
+            vector_enabled=not self.direct,
             events_ready=events,
-            partial=lex < total or vec < total or events < meetings,
+            partial=lex < total or (not self.direct and (vec < total or events < meetings)),
         )
 
     async def evidence(self, key: str):

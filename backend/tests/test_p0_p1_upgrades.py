@@ -351,7 +351,7 @@ async def test_dreaming_hybrid_longtail_extractor_and_half_life_time_decay(tmp_p
     ws = tmp_path / "ws"
     ws.mkdir()
     (ws / "MEMORY.md").write_text("# MEMORY.md\n", encoding="utf-8")
-    db = DatabaseManager(f"sqlite+aiosqlite:///{tmp_path / 'dream_v2.db'}")
+    db = DatabaseManager(f"sqlite+aiosqlite:///{tmp_path / 'dream_v2.db'}", personal_memory_mode="legacy")
     await db.init_schema()
     emb = LocalEmbeddingService(cache_dir=None, enable_onnx=False)
     try:
@@ -371,6 +371,14 @@ async def test_dreaming_hybrid_longtail_extractor_and_half_life_time_decay(tmp_p
                                 "layer": "L1_PROFILE",
                                 "content": "对花生和海鲜严重过敏，出差订餐必须避开",
                                 "node_index": 1,
+                            },
+                            {
+                                "fact_key":"user.city","category":"preference","layer":"L1_PROFILE",
+                                "content":"我常驻上海","node_index":2
+                            },
+                            {
+                                "fact_key":"dietary.allergy","category":"preference","layer":"L1_PROFILE",
+                                "content":"我对花生和海鲜严重过敏","node_index":1
                             },
                             {
                                 "fact_key": "work.invoice_tax_id",
@@ -411,7 +419,7 @@ async def test_dreaming_hybrid_longtail_extractor_and_half_life_time_decay(tmp_p
         )
 
         report = await dreaming.run_consolidation(use_llm_extractor=True)
-        assert report["llm_extracted_count"] == 2
+        assert report["llm_extracted_count"] == 4
         assert report["promoted_count"] == 0 and report["candidate_count"] == 3
         assert not await mem.profile_service.list()
         for key in ("dietary.allergy", "user.city"):

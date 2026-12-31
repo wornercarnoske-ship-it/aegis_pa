@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Index, String, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from aegis_pa.db.models import Base
@@ -46,6 +46,7 @@ class Source(Owned, Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     summary: Mapped[str] = mapped_column(Text)
+    meeting_outcomes: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20))
     next_page: Mapped[int] = mapped_column(default=0)
     last_position: Mapped[list[int]] = mapped_column(JSON, default=list)
@@ -169,6 +170,31 @@ class Event(Owned, Base):
     )
 
 
+class Note(Owned, Base):
+    __tablename__ = "pa_personal_notes"
+    category: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(String(160))
+    original: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text)
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    search_terms: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    version: Mapped[int] = mapped_column(default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_id: Mapped[str | None] = mapped_column(String(64))
+    source_revision: Mapped[int | None]
+    decision_index: Mapped[int | None]
+    decision_hash: Mapped[str | None] = mapped_column(String(64))
+    request_hash: Mapped[str | None] = mapped_column(String(64))
+    __table_args__ = (
+        Index("ix_pa_note_owner", "tenant_id", "user_id", "status", "created_at"),
+        Index(
+            "ix_pa_note_terms", text("to_tsvector('simple', search_terms)"), postgresql_using="gin"
+        ).ddl_if(dialect="postgresql"),
+    )
+
+
 class Skill(Owned, Base):
     __tablename__ = "pa_skill_versions"
     name: Mapped[str] = mapped_column(String(72))
@@ -203,5 +229,19 @@ class Notice(Owned, Base):
 
 
 TABLES = tuple(
-    t.__tablename__ for t in (Source, Segment, PageJob, PageAttempt, VectorReplica, VectorCleanup, Profile, Event, Skill, Notice, WorkflowUse)
+    t.__tablename__
+    for t in (
+        Source,
+        Segment,
+        PageJob,
+        PageAttempt,
+        VectorReplica,
+        VectorCleanup,
+        Profile,
+        Event,
+        Note,
+        Skill,
+        Notice,
+        WorkflowUse,
+    )
 )

@@ -1,0 +1,100 @@
+dialog.pa-memory {
+  --m-line: var(--border-hairline);
+  max-inline-size: min(810px, calc(100dvw - 1.5rem));
+  font-size: 13px;
+  overflow: hidden;
+}
+dialog.pa-memory[open] {
+  display: flex;
+  flex-direction: column;
+}
+.pa-memory > header {
+  padding: 1.15rem 1.4rem 0;
+  border-bottom: 1px solid var(--m-line);
+}
+.pa-memory > header nav { display: flex; overflow-x: auto; gap: 1.5rem; }
+.pa-memory > header nav button {
+  padding: 1rem 0 0.8rem;
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  border-bottom: 2px solid transparent;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.pa-memory > header nav button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.m-body {
+  padding: 1.25rem 1.4rem;
+  min-block-size: min(25rem, 54dvh);
+  max-block-size: 70dvh;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.m-body button, .pa-memory > header button, .m-body summary { cursor: pointer; }
+.m-body :disabled { cursor: default; opacity: .62; }
+.m-body summary { color: var(--text-secondary); font-weight: 500; }
+.m-body summary:hover, .pa-memory > header button:hover { color: var(--accent); }
+.m-body fieldset { min-inline-size: 0; }
+.m-body fieldset:disabled { opacity: 1; }
+.m-stack { display: grid; gap: .9rem; grid-template-columns: minmax(0, 1fr); }
+.m-row { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+.m-grow { flex: 1 1 12rem; min-width: 0; }
+.m-card {
+  border-radius: 12px;
+  padding: 1rem;
+  border: 1px solid var(--m-line);
+  background: var(--bg-surface);
+}
+.m-body h2 { margin: 0; font-weight: 600; font-size: 14px; }
+.m-body label { font-size: 12px; color: var(--text-secondary); }
+.m-body label > :is(input:not([type=checkbox]), textarea, select) { display: block; margin-top: .28rem; width: 100%; }
+.m-body :is(input:not([type=checkbox]), select, textarea, .m-btn) {
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: .5rem .65rem;
+  max-inline-size: 100%;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--bg-surface);
+}
+.m-body textarea { resize: vertical; }
+.m-body .m-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .3rem;
+  font-weight: 500;
+  padding-inline: .8rem;
+}
+.m-body .m-btn.flat { background: transparent; border-color: transparent; color: var(--text-secondary); }
+.m-body .m-btn:hover:not(:disabled) { background: var(--bg-subtle); }
+.m-body .m-btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+.m-body .m-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.m-body .m-btn.danger, .m-error { color: var(--status-danger); }
+.m-sub { color: var(--text-secondary); font-size: 12px; }
+.m-tag { font-size: 12px; padding: .08rem .45rem; border-radius: 6px; background: var(--bg-subtle); color: var(--text-secondary); }
+.m-tag.pending { color: var(--status-warn); background: var(--status-warn-bg); }
+.m-body .m-status { color: var(--accent); background: var(--accent-soft); border-radius: 8px; padding: .6rem .85rem; }
+.m-body .m-empty { text-align: center; padding: 1.8rem 1rem; border: 1px dashed var(--border-strong); border-radius: 12px; color: var(--text-secondary); }
+.m-body pre { margin-top: .7rem; max-height: 23rem; background: var(--bg-canvas); padding: 1rem; border-radius: 8px; white-space: pre-wrap; font-size: 12px; }
+.m-body .m-entry { white-space: pre-wrap; line-height: 1.8; }
+.m-list > * + * { border-top: 1px solid var(--m-line); }
+.m-list > * { padding-block: .9rem; }
+.m-list > :first-child { padding-top: 0; }
+.m-list > :last-child { padding-bottom: 0; }
+.m-list .m-btn.flat { padding: .25rem .5rem; }
+.m-body .m-meeting { text-align: start; display: block; width: 100%; }
+.m-body .m-meeting:hover { border-color: var(--accent); background: var(--accent-soft); }
+@media (max-width: 600px) {
+  .pa-memory > header { padding-inline: 1rem; }
+  .pa-memory > header nav { gap: 1rem; }
+  .pa-memory > header nav svg { display: none; }
+  .m-body { padding: 1rem; scrollbar-gutter: auto; }
+  .m-body .m-btn { padding-inline: .55rem; }
+  .m-card { padding: .9rem; }
+}

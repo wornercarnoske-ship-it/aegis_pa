@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from aegis_pa.memory.notebook import DocumentProfiles
+
 import asyncio
 import logging
 import time
@@ -32,6 +34,7 @@ class Journal:
     def __init__(
         self, db, vault, encoder, settings, router, registry, redis=None, vector_backend=None
     ):
+        self.direct = db.personal_memory_mode == "direct"
         self.clock = now
         self.agent_pool = None
         self._audit_cursor = ""
@@ -47,12 +50,14 @@ class Journal:
         )
         self.items = Items(db)
         self.skills = Skills(self)
-        self.profiles = Profiles(db, self.vector_backend)
+        self.profiles = DocumentProfiles(db) if self.direct else Profiles(db, self.vector_backend)
         self.retrieval = Retrieval(
             db, encoder, settings, router, vector_backend=self.vector_backend
         )
 
     async def process_one(self, *, admin=False):
+        if self.direct:
+            return None
         lease = ident()
         await self.vector_backend.ensure_ready()
         external = hasattr(self.vector_backend, "refresh_memory")
@@ -229,6 +234,8 @@ class Journal:
         )
 
     async def jobs(self):
+        if self.direct:
+            return []
         await self.vector_backend.ensure_ready()
         available = True
         if hasattr(self.vector_backend, "refresh_memory"):
@@ -303,6 +310,8 @@ class Journal:
         ]
 
     async def retry(self, key, extract=False):
+        if self.direct:
+            raise ValueError("当前模式不生成私人向量索引")
         await self.vector_backend.ensure_ready()
         target = vector_target(self.vector_backend, self.encoder)
         async with self.db.session() as db:
@@ -348,7 +357,8 @@ class Journal:
     async def run(self):
         async with asyncio.TaskGroup() as tg:
             tg.create_task(self._schedule())
-            tg.create_task(self._consume())
+            if not self.direct:
+                tg.create_task(self._consume())
 
     async def _consume(self):
         while True:

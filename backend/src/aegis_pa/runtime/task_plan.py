@@ -30,8 +30,6 @@ def required_tools(sub):
         return (["email_draft"] if "草稿" in text else []) + (["email_send"] if send else []) or ["email_draft"]
     if "calendar_check_conflicts" in options and "冲突" in text:
         return ["calendar_check_conflicts"]
-    if "memory_remember" in options and re.search("记住|保存", text):
-        return ["memory_remember"]
     if "news_search" in options and "新闻" in text:
         return ["news_search"]
     if "fx_convert" in options and "汇率" in text:

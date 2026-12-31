@@ -325,7 +325,7 @@ async def test_E03_tentative_meeting_proposal_does_not_become_a_decision(tmp_pat
     from aegis_pa.harness.facts import supported_claims
     from aegis_pa.tenancy import TenantContext
 
-    app = workbench(tmp_path)
+    app = workbench(tmp_path, AEGIS_PERSONAL_MEMORY_MODE="legacy")
     source = "已决定周一发布。还没决定周二发货，只是暂定方案。"
     with respx.mock(assert_all_mocked=True) as network:
         async with app.router.lifespan_context(app):

@@ -164,8 +164,8 @@ async def test_R04_budget_cancels_slow_generation(monkeypatch):
 
     monkeypatch.setattr("aegis_pa.intent.router.select_route", slow)
     with qa_scope(llm_router=None, turn_id="r04", timeout_ms=450):
-        with pytest.raises((TimeoutError, model_gateway.ModelServiceError)):
-            await decide("帮我查明天的会议", context={})
+        result=await decide("帮我查明天的会议", context={})
+        assert result["action"]=="clarify" and not result.get("mode")
         assert cancelled.is_set()
 
 
@@ -326,7 +326,8 @@ async def test_R04_invalid_responses_never_dispatch(sandbox, monkeypatch, payloa
 
     monkeypatch.setattr(state.llm_router, "stream_chat", fake)
     res = await c.post(TURN, json={"turn_id": "bad", "text": "查下我的会"})
-    assert res.status_code == 502 and not res.json().get("task_id")
+    assert res.status_code == 200 and not res.json().get("task_id")
+    assert res.json()["route"]=="clarification"
     assert len(calls) == 2 and await broker.dequeue_fair("none") is None
 
 
@@ -510,7 +511,9 @@ async def test_R04_attempt_budget_shared_by_transport_and_schema(sandbox, monkey
     assert events == ["fast", "main"]
     if failure == "stall":
         assert cancelled.is_set()
-    assert result.status_code == (502 if failure in ("malformed", "both") else 200)
+    assert result.status_code == 200
+    if failure in ("malformed","both"):
+        assert result.json()["route"]=="clarification"
     assert not result.json().get("task_id") and await broker.dequeue_fair("none") is None
 
 
@@ -948,8 +951,8 @@ async def test_malformed_classification_cannot_grant_private_source(monkeypatch)
     monkeypatch.setattr("aegis_pa.intent.router.select_route", malformed)
     plan = await decide("请把我的收件箱邮件翻译成日文", context={})
     assert plan["kind"] == "qa" and plan["needs_source"] and not plan["background"]
-    with pytest.raises(model_gateway.ModelContentError):
-        await decide("整理出差计划", context={})
+    result=await decide("整理出差计划", context={})
+    assert result["action"]=="clarify" and not result.get("background")
 
 
 async def test_hotel_lookup_cannot_silently_drop_checkout(monkeypatch):

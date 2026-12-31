@@ -1,184 +1,77 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { X } from "lucide-react";
-import { api } from "../api";
+import { Archive, NotebookPen, Presentation, Settings2, UserRound, X } from "lucide-react";
 import { useDialogLightDismiss } from "../hooks/useDialogLightDismiss";
+import type { SessionItem } from "../types";
+import { About } from "./memory/About";
+import { Notes } from "./memory/Notes";
+import { Meetings, type Selected } from "./memory/Meetings";
+import { MemorySettings, PreviousFiles } from "./memory/Settings";
+import "./memory/memory.css";
 
 interface MemoryDialogProps {
   open: boolean;
   onClose: () => void;
+  sessions: SessionItem[];
+  activeSessionId: string | null;
 }
 
-export function MemoryDialog({ open, onClose }: MemoryDialogProps) {
+const tabs = [
+  ["关于我", UserRound],
+  ["我的记事", NotebookPen],
+  ["会议回顾", Presentation],
+  ["整理设置", Settings2],
+  ["旧资料", Archive],
+] as const;
+
+export function MemoryDialog({ open, onClose, sessions, activeSessionId }: MemoryDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [tab, setTab] = useState<"user" | "index" | "agents">("user");
-  const [userText, setUserText] = useState("");
-  const [memoryIndexText, setMemoryIndexText] = useState("");
-  const [agentsText, setAgentsText] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [statusMsg, setStatusMsg] = useState("");
+  const [tab, setTab] = useState<(typeof tabs)[number][0]>("关于我");
+  const [linkedMeeting, setLinkedMeeting] = useState<Selected | null>(null);
 
   useDialogLightDismiss(dialogRef, open);
-
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
     if (open) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-      setStatusMsg("");
-      api
-        .getUserProfile()
-        .then((res) => {
-          setUserText(res.user_md);
-          setMemoryIndexText(res.memory_index_md);
-          setAgentsText(res.agents_md);
-        })
-        .catch((err) => setStatusMsg(`加载失败：${err.message}`));
-    } else if (dialog.open) {
-      dialog.close();
+      if (dialog && !dialog.open) dialog.showModal();
+    } else {
+      if (dialog?.open) dialog.close();
+      setLinkedMeeting(null);
     }
   }, [open]);
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setStatusMsg("");
-    try {
-      await api.updateUserProfile(userText);
-      setStatusMsg("已写入个人画像 USER.md 并刷新前缀缓存。");
-    } catch (err) {
-      setStatusMsg(`保存失败：${(err as Error).message}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <dialog
+      className="pa-memory"
       ref={dialogRef}
       {...({ closedby: "any" } as Record<string, string>)}
       aria-labelledby={titleId}
-      onClose={() => {
-        if (dialogRef.current) dialogRef.current.returnValue = "";
-        onClose();
-      }}
+      onClose={e => { if (e.currentTarget === e.target) onClose(); }}
     >
-      <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-4">
-        <h1 id={titleId} className="text-base font-semibold text-[var(--text-primary)]">
-          个人画像与工作区规则事实源
-        </h1>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="关闭窗口"
-          className="pa-icon-btn rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-
-      <div className="border-b border-[var(--border-hairline)] px-5 pt-2">
-        <div role="tablist" className="flex flex-wrap gap-4 text-[13px]">
-          {(
-            [
-              ["user", "USER.md（可编辑个人画像）"],
-              ["index", "MEMORY.md（专题索引只读）"],
-              ["agents", "AGENTS.md（系统规则）"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              onClick={() => setTab(id)}
-              className={`border-b-2 pb-2.5 font-medium transition-colors ${
-                tab === id
-                  ? "border-[var(--accent)] text-[var(--accent)]"
-                  : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {label}
+      <header>
+        <div className="m-row justify-between">
+          <h1 id={titleId} className="text-base font-semibold">个人记忆</h1>
+          <button type="button" onClick={onClose} aria-label="关闭窗口"
+            className="pa-icon-btn rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]">
+            <X size={17} aria-hidden />
+          </button>
+        </div>
+        <nav aria-label="个人记忆分类">
+          {tabs.map(([label, Icon]) => (
+            <button key={label} type="button" aria-pressed={label === tab}
+              onClick={() => { setLinkedMeeting(null); setTab(label); }}>
+              <Icon size={15} aria-hidden />{label}
             </button>
           ))}
-        </div>
-      </div>
-
-      {tab === "user" ? (
-        <form onSubmit={handleSave} className="space-y-3 p-5">
-          <label htmlFor="memory-editor" className="block text-[13px] text-[var(--text-secondary)]">
-            个人画像、常驻城市、出差预算或沟通偏好（≤100 行 / 3 KB，保存后立即注入会话前缀）
-          </label>
-          <textarea
-            id="memory-editor"
-            name="user_md"
-            rows={12}
-            value={userText}
-            onChange={(e) => setUserText(e.target.value)}
-            autoFocus
-            placeholder="例如：&#10;- 常驻城市：上海&#10;- 出差酒店预算：800 元以内，偏好靠窗座位&#10;- 汇报风格：先给结论，再列数据表"
-            className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3 font-mono text-[13px] text-[var(--text-primary)]"
-          />
-          <div className="flex items-center justify-between gap-3">
-            <span role="status" aria-live="polite" className="text-xs text-[var(--text-secondary)]">
-              {statusMsg}
-            </span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="rounded-lg px-4 py-1.5 text-[13px] font-medium disabled:opacity-60"
-                style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
-              >
-                {saving ? "保存中…" : "保存 USER.md"}
-              </button>
-            </div>
-          </div>
-        </form>
-      ) : tab === "index" ? (
-        <div className="space-y-3 p-5">
-          <p className="text-[13px] text-[var(--text-secondary)]">
-            MEMORY.md 由 Dreaming 整理流程维护，与专题文件保持一对一索引关系，请在此只读查看。
-          </p>
-          <pre className="pa-scroll max-h-80 overflow-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-mono text-xs whitespace-pre-wrap text-[var(--text-primary)]">
-            {memoryIndexText || "（当前尚未生成专题记忆索引）"}
-          </pre>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-            >
-              关闭
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-3 p-5">
-          <p className="text-[13px] text-[var(--text-secondary)]">
-            AGENTS.md 为只读系统规则源，只能由你在本地编辑器中修改，智能体无权覆盖。
-          </p>
-          <pre className="pa-scroll max-h-80 overflow-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-mono text-xs whitespace-pre-wrap text-[var(--text-primary)]">
-            {agentsText}
-          </pre>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-            >
-              关闭
-            </button>
-          </div>
+        </nav>
+      </header>
+      {open && (
+        <div key={tab} className="pa-scroll m-body">
+          {tab === "关于我" && <About sessions={sessions} />}
+          {tab === "我的记事" && <Notes onMeeting={meeting => { setLinkedMeeting(meeting); setTab("会议回顾"); }} />}
+          {tab === "会议回顾" && <Meetings linked={linkedMeeting} onBack={() => { setLinkedMeeting(null); setTab("我的记事"); }} />}
+          {tab === "整理设置" && <MemorySettings sessions={sessions} activeSessionId={activeSessionId} />}
+          {tab === "旧资料" && <PreviousFiles />}
         </div>
       )}
     </dialog>

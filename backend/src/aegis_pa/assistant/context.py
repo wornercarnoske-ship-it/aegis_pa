@@ -28,6 +28,7 @@ def project(nodes: list[dict], now: float) -> dict:
                 "answer": "",
                 "interrupted": True,
                 "pending_reply": True,
+                "unclassified": bool((n.get("details") or {}).get("pending_classification")),
                 "public": meta["public"],
                 "owner_public": meta["public"],
                 "entities": meta["entities"],
@@ -68,7 +69,7 @@ def project(nodes: list[dict], now: float) -> dict:
                         "kind": "task_clarification",
                         "task_clarification": clarification,
                     }
-            if details.get("private_context"):
+            if details.get("private_context") or details.get("private_memory"):
                 turn["owner_public"] = False
                 turn["question"] = ""
                 turn["entities"] = {}
@@ -82,9 +83,15 @@ def project(nodes: list[dict], now: float) -> dict:
             )
             # Keep a task reference on the branch, outside of QA history. A
             # fast task may have left the active list by the next utterance.
-            if (not meta["interrupted"] and meta["route"] in {"background", "mixed", "task_control"}
-                    and details.get("task_session_id")):
+            if (
+                not meta["interrupted"]
+                and meta["route"] in {"background", "mixed", "task_control"}
+                and details.get("task_session_id")
+            ):
                 turn["task_session_id"] = details["task_session_id"]
+    for turn in turns.values():
+        if turn["pending_reply"] and turn.get("unclassified"):
+            turn.update(question="", entities={}, public=False, owner_public=False)
     return {"turns": list(turns.values())[-5:]}
 
 
@@ -93,7 +100,9 @@ def view(snapshot: dict, now: float) -> dict:
     history, entities, pending = [], {}, {}
     for turn in turns:
         question = turn["question"]
-        pending = turn["details"].get("pending", {})
+        current = turn["details"].get("pending", {})
+        if current or pending.get("kind") not in {"memory", "memory_choice"}:
+            pending = current
         if turn["route"] == "task_control":
             # Control messages are not a new topic. Never expose the title or outcome to QA.
             continue
@@ -189,23 +198,36 @@ class WorkingContext:
                 meta_json=json.dumps(meta, ensure_ascii=False),
                 details_json=json.dumps(details, ensure_ascii=False) if details else None,
             )
+            if (
+                role == "assistant"
+                and self.node
+                and (self.node.get("details") or {}).get("pending_classification")
+            ):
+                owner_node = await db.get(SessionNodeRecord, self.node["id"])
+                if owner_node and owner_node.session_id == self.sid:
+                    hidden = bool(meta["interrupted"] or (details or {}).get("private_memory"))
+                    owner_node.details_json = json.dumps({"private_memory": hidden})
+                    self.node["details"] = {"private_memory": hidden}
             await self.tree.persist_node(db, node)
             await db.flush()
             return self.tree._node_dict(node)
 
-    async def begin(self, text: str, *, private=False) -> dict:
+    async def begin(self, text: str, *, private=False, timezone=None) -> dict:
         self.text = text
+        direct = getattr(getattr(self.state, "journal", None), "direct", False)
         self.public = not private and public_request(text)
         self.node = await self._append(
             "user",
             text,
             {
                 "voice_turn": self.turn_id,
+                "timezone": timezone,
                 "public": self.public,
                 "received": time.time(),
                 "entities": extract_public_entities(text) if self.public else {},
                 "location_changed": self.public and changes_location(text),
             },
+            {"private_memory": True, "pending_classification": not private} if direct else None,
         )
         self.before = await self._snapshot(self.node["parent_id"])
         self.snapshot = {

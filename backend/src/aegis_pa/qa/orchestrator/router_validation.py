@@ -40,6 +40,8 @@ _CONTEXT_QUESTION_INTENTS = frozenset({
 })
 _PA_DEPS = {
     **dict.fromkeys(get_args(PersonalRead), "private_account"),
+    "memory": "private_account", "memory_read": "private_account",
+    "memory_task": "private_account", "meeting": "private_account",
     "hotel": "public", "hotel_compare": "public", "research": "public",
     "synthesis": "private_account", "compose_mail": "real_world_action",
     "calendar_write": "real_world_action", "payment": "real_world_action", "alarm": "real_world_action",

@@ -49,11 +49,13 @@ class DatabaseManager:
         enable_rls: bool = True,
         enable_pgvector: bool = True,
         rls_role: str = "",
+        personal_memory_mode: str = "direct",
     ) -> None:
         self.database_url = database_url
         self.is_postgres = database_url.startswith("postgresql")
         self.enable_rls = enable_rls
-        self.enable_pgvector = enable_pgvector
+        self.personal_memory_mode = personal_memory_mode
+        self.enable_pgvector = enable_pgvector and personal_memory_mode == "legacy"
         if rls_role and not _SAFE_SQL_IDENT_RE.fullmatch(rls_role):
             raise ValueError(f"Invalid SQL RLS role identifier: {rls_role}")
         self.rls_role = rls_role
@@ -111,6 +113,12 @@ class DatabaseManager:
                     await conn.execute(text(statement))
 
             per_table_migrations: dict[str, list[tuple[str, str]]] = {
+                "pa_sources": [("meeting_outcomes", "TEXT")],
+                "pa_personal_notes": [
+                    ("source_revision", "INTEGER"),
+                    ("decision_index", "INTEGER"),
+                    ("decision_hash", "VARCHAR(64)"),
+                ],
                 "pa_profile_revisions": [("source_node","VARCHAR(64)"), ("proposal", "JSON")],
                 "sessions": [
                     ("steering_json", "TEXT DEFAULT '[]'"),

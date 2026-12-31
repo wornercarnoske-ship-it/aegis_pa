@@ -2087,7 +2087,12 @@ export default function App() {
         }}
       />
 
-      <MemoryDialog open={memoryOpen} onClose={() => setMemoryOpen(false)} />
+      <MemoryDialog
+        open={memoryOpen}
+        onClose={() => setMemoryOpen(false)}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+      />
 
       <RoutinesMemoryDialog
         open={routinesOpen}

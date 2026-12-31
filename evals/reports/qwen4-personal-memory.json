@@ -1,0 +1,1331 @@
+{
+  "model": "qwen4-35b-a3b",
+  "calls": 333,
+  "passed": 147,
+  "total": 147,
+  "results": [
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "budget",
+      "ok": true,
+      "actual": "memory",
+      "ms": 638
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "night",
+      "ok": true,
+      "actual": "memory",
+      "ms": 623
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "park",
+      "ok": true,
+      "actual": "memory",
+      "ms": 628
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "where",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 631
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "archive",
+      "ok": true,
+      "actual": "memory",
+      "ms": 619
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "retrieve",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 628
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "profile",
+      "ok": true,
+      "actual": "memory",
+      "ms": 632
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "update",
+      "ok": true,
+      "actual": "memory",
+      "ms": 629
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "erase",
+      "ok": true,
+      "actual": "memory",
+      "ms": 633
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "company",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 937
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "statement",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 1354
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "no-save",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 937
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "tech",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 937
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "translation",
+      "ok": true,
+      "actual": "translation",
+      "ms": 975
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "trans-en",
+      "ok": true,
+      "actual": "translation",
+      "ms": 978
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "pref-hotel",
+      "ok": true,
+      "actual": "hotel",
+      "ms": 640
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "temp",
+      "ok": true,
+      "actual": "hotel",
+      "ms": 633
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "both",
+      "ok": true,
+      "actual": "memory_task",
+      "ms": 676
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "both-en",
+      "ok": true,
+      "actual": "memory_task",
+      "ms": 681
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "recall",
+      "ok": true,
+      "actual": "meeting",
+      "ms": 632
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "quote",
+      "ok": true,
+      "actual": "meeting",
+      "ms": 620
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "meeting-save",
+      "ok": true,
+      "actual": "memory_task",
+      "ms": 635
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "history",
+      "ok": true,
+      "actual": "meeting",
+      "ms": 636
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "calendar",
+      "ok": true,
+      "actual": "calendar",
+      "ms": 631
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "mail",
+      "ok": true,
+      "actual": "email",
+      "ms": 632
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "draft",
+      "ok": true,
+      "actual": "compose_mail",
+      "ms": 634
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "switch",
+      "ok": true,
+      "actual": "weather",
+      "ms": 818
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "parking-ja",
+      "ok": true,
+      "actual": "memory",
+      "ms": 636
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "kr",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 633
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "ar",
+      "ok": true,
+      "actual": "memory",
+      "ms": 639
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "edit",
+      "ok": true,
+      "actual": "memory",
+      "ms": 624
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "clarify",
+      "ok": true,
+      "actual": "memory",
+      "ms": 625
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "title",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 984
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "task",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 719
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "payment",
+      "ok": true,
+      "actual": "payment",
+      "ms": 627
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "intent",
+      "id": "brief",
+      "ok": true,
+      "actual": "research",
+      "ms": 634
+    },
+    {
+      "round": 1,
+      "calls": 18,
+      "suite": "memory",
+      "id": "budget",
+      "ok": true,
+      "actual": "9 steps",
+      "ms": 14131
+    },
+    {
+      "round": 1,
+      "calls": 10,
+      "suite": "memory",
+      "id": "park",
+      "ok": true,
+      "actual": "5 steps",
+      "ms": 7707
+    },
+    {
+      "round": 1,
+      "calls": 6,
+      "suite": "memory",
+      "id": "key",
+      "ok": true,
+      "actual": "3 steps",
+      "ms": 4561
+    },
+    {
+      "round": 1,
+      "calls": 7,
+      "suite": "memory",
+      "id": "diet",
+      "ok": true,
+      "actual": "3 steps",
+      "ms": 5123
+    },
+    {
+      "round": 1,
+      "calls": 4,
+      "suite": "memory",
+      "id": "trip",
+      "ok": true,
+      "actual": "2 steps",
+      "ms": 3840
+    },
+    {
+      "round": 1,
+      "calls": 4,
+      "suite": "memory",
+      "id": "mixed",
+      "ok": true,
+      "actual": "1 steps",
+      "ms": 2965
+    },
+    {
+      "round": 1,
+      "calls": 5,
+      "suite": "memory",
+      "id": "city",
+      "ok": true,
+      "actual": "2 steps",
+      "ms": 3440
+    },
+    {
+      "round": 1,
+      "calls": 2,
+      "suite": "memory",
+      "id": "dream",
+      "ok": true,
+      "actual": "6 steps",
+      "ms": 2157
+    },
+    {
+      "round": 1,
+      "calls": 2,
+      "suite": "memory",
+      "id": "dream-en",
+      "ok": true,
+      "actual": "6 steps",
+      "ms": 1825
+    },
+    {
+      "round": 1,
+      "calls": 1,
+      "suite": "memory",
+      "id": "negative",
+      "ok": true,
+      "actual": "5 steps",
+      "ms": 427
+    },
+    {
+      "round": 1,
+      "calls": 7,
+      "suite": "memory",
+      "id": "meeting",
+      "ok": true,
+      "actual": "4 steps",
+      "ms": 4796
+    },
+    {
+      "round": 1,
+      "calls": 4,
+      "suite": "memory",
+      "id": "cross",
+      "ok": true,
+      "actual": "2 steps",
+      "ms": 3101
+    },
+    {
+      "round": 1,
+      "calls": 4,
+      "suite": "memory",
+      "id": "cancel",
+      "ok": true,
+      "actual": "3 steps",
+      "ms": 2938
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "budget",
+      "ok": true,
+      "actual": "memory",
+      "ms": 742
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "night",
+      "ok": true,
+      "actual": "memory",
+      "ms": 705
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "park",
+      "ok": true,
+      "actual": "memory",
+      "ms": 763
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "where",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 718
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "archive",
+      "ok": true,
+      "actual": "memory",
+      "ms": 730
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "retrieve",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 750
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "profile",
+      "ok": true,
+      "actual": "memory",
+      "ms": 733
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "update",
+      "ok": true,
+      "actual": "memory",
+      "ms": 722
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "erase",
+      "ok": true,
+      "actual": "memory",
+      "ms": 728
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "company",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 1093
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "statement",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 1358
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "no-save",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 1103
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "tech",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 1118
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "translation",
+      "ok": true,
+      "actual": "translation",
+      "ms": 1187
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "trans-en",
+      "ok": true,
+      "actual": "translation",
+      "ms": 1164
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "pref-hotel",
+      "ok": true,
+      "actual": "hotel",
+      "ms": 721
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "temp",
+      "ok": true,
+      "actual": "hotel",
+      "ms": 737
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "both",
+      "ok": true,
+      "actual": "memory_task",
+      "ms": 779
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "both-en",
+      "ok": true,
+      "actual": "memory_task",
+      "ms": 778
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "recall",
+      "ok": true,
+      "actual": "meeting",
+      "ms": 737
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "quote",
+      "ok": true,
+      "actual": "meeting",
+      "ms": 696
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "meeting-save",
+      "ok": true,
+      "actual": "memory_task",
+      "ms": 710
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "history",
+      "ok": true,
+      "actual": "meeting",
+      "ms": 638
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "calendar",
+      "ok": true,
+      "actual": "calendar",
+      "ms": 1121
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "mail",
+      "ok": true,
+      "actual": "email",
+      "ms": 735
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "draft",
+      "ok": true,
+      "actual": "compose_mail",
+      "ms": 763
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "switch",
+      "ok": true,
+      "actual": "weather",
+      "ms": 1007
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "parking-ja",
+      "ok": true,
+      "actual": "memory",
+      "ms": 713
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "kr",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 694
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "ar",
+      "ok": true,
+      "actual": "memory",
+      "ms": 632
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "edit",
+      "ok": true,
+      "actual": "memory",
+      "ms": 624
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "clarify",
+      "ok": true,
+      "actual": "memory",
+      "ms": 630
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "title",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 990
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "task",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 638
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "payment",
+      "ok": true,
+      "actual": "payment",
+      "ms": 637
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "intent",
+      "id": "brief",
+      "ok": true,
+      "actual": "research",
+      "ms": 639
+    },
+    {
+      "round": 2,
+      "calls": 18,
+      "suite": "memory",
+      "id": "budget",
+      "ok": true,
+      "actual": "9 steps",
+      "ms": 10085
+    },
+    {
+      "round": 2,
+      "calls": 10,
+      "suite": "memory",
+      "id": "park",
+      "ok": true,
+      "actual": "5 steps",
+      "ms": 6388
+    },
+    {
+      "round": 2,
+      "calls": 6,
+      "suite": "memory",
+      "id": "key",
+      "ok": true,
+      "actual": "3 steps",
+      "ms": 3889
+    },
+    {
+      "round": 2,
+      "calls": 8,
+      "suite": "memory",
+      "id": "diet",
+      "ok": true,
+      "actual": "3 steps",
+      "ms": 4580
+    },
+    {
+      "round": 2,
+      "calls": 4,
+      "suite": "memory",
+      "id": "trip",
+      "ok": true,
+      "actual": "2 steps",
+      "ms": 3305
+    },
+    {
+      "round": 2,
+      "calls": 4,
+      "suite": "memory",
+      "id": "mixed",
+      "ok": true,
+      "actual": "1 steps",
+      "ms": 2520
+    },
+    {
+      "round": 2,
+      "calls": 5,
+      "suite": "memory",
+      "id": "city",
+      "ok": true,
+      "actual": "2 steps",
+      "ms": 2985
+    },
+    {
+      "round": 2,
+      "calls": 2,
+      "suite": "memory",
+      "id": "dream",
+      "ok": true,
+      "actual": "6 steps",
+      "ms": 1829
+    },
+    {
+      "round": 2,
+      "calls": 2,
+      "suite": "memory",
+      "id": "dream-en",
+      "ok": true,
+      "actual": "6 steps",
+      "ms": 1543
+    },
+    {
+      "round": 2,
+      "calls": 1,
+      "suite": "memory",
+      "id": "negative",
+      "ok": true,
+      "actual": "5 steps",
+      "ms": 348
+    },
+    {
+      "round": 2,
+      "calls": 7,
+      "suite": "memory",
+      "id": "meeting",
+      "ok": true,
+      "actual": "4 steps",
+      "ms": 4170
+    },
+    {
+      "round": 2,
+      "calls": 4,
+      "suite": "memory",
+      "id": "cross",
+      "ok": true,
+      "actual": "2 steps",
+      "ms": 2766
+    },
+    {
+      "round": 2,
+      "calls": 4,
+      "suite": "memory",
+      "id": "cancel",
+      "ok": true,
+      "actual": "3 steps",
+      "ms": 2513
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "budget",
+      "ok": true,
+      "actual": "memory",
+      "ms": 636
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "night",
+      "ok": true,
+      "actual": "memory",
+      "ms": 622
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "park",
+      "ok": true,
+      "actual": "memory",
+      "ms": 636
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "where",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 635
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "archive",
+      "ok": true,
+      "actual": "memory",
+      "ms": 628
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "retrieve",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 639
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "profile",
+      "ok": true,
+      "actual": "memory",
+      "ms": 636
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "update",
+      "ok": true,
+      "actual": "memory",
+      "ms": 632
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "erase",
+      "ok": true,
+      "actual": "memory",
+      "ms": 633
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "company",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 954
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "statement",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 1364
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "no-save",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 944
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "tech",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 955
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "translation",
+      "ok": true,
+      "actual": "translation",
+      "ms": 980
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "trans-en",
+      "ok": true,
+      "actual": "translation",
+      "ms": 982
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "pref-hotel",
+      "ok": true,
+      "actual": "hotel",
+      "ms": 638
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "temp",
+      "ok": true,
+      "actual": "hotel",
+      "ms": 637
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "both",
+      "ok": true,
+      "actual": "memory_task",
+      "ms": 673
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "both-en",
+      "ok": true,
+      "actual": "memory_task",
+      "ms": 641
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "recall",
+      "ok": true,
+      "actual": "meeting",
+      "ms": 632
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "quote",
+      "ok": true,
+      "actual": "meeting",
+      "ms": 620
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "meeting-save",
+      "ok": true,
+      "actual": "memory_task",
+      "ms": 635
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "history",
+      "ok": true,
+      "actual": "meeting",
+      "ms": 635
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "calendar",
+      "ok": true,
+      "actual": "calendar",
+      "ms": 637
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "mail",
+      "ok": true,
+      "actual": "email",
+      "ms": 633
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "draft",
+      "ok": true,
+      "actual": "compose_mail",
+      "ms": 641
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "switch",
+      "ok": true,
+      "actual": "weather",
+      "ms": 820
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "parking-ja",
+      "ok": true,
+      "actual": "memory",
+      "ms": 639
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "kr",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 638
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "ar",
+      "ok": true,
+      "actual": "memory",
+      "ms": 635
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "edit",
+      "ok": true,
+      "actual": "memory",
+      "ms": 621
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "clarify",
+      "ok": true,
+      "actual": "memory",
+      "ms": 628
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "title",
+      "ok": true,
+      "actual": "direct_answer",
+      "ms": 988
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "task",
+      "ok": true,
+      "actual": "memory_read",
+      "ms": 710
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "payment",
+      "ok": true,
+      "actual": "payment",
+      "ms": 637
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "intent",
+      "id": "brief",
+      "ok": true,
+      "actual": "research",
+      "ms": 628
+    },
+    {
+      "round": 3,
+      "calls": 18,
+      "suite": "memory",
+      "id": "budget",
+      "ok": true,
+      "actual": "9 steps",
+      "ms": 10200
+    },
+    {
+      "round": 3,
+      "calls": 10,
+      "suite": "memory",
+      "id": "park",
+      "ok": true,
+      "actual": "5 steps",
+      "ms": 6522
+    },
+    {
+      "round": 3,
+      "calls": 6,
+      "suite": "memory",
+      "id": "key",
+      "ok": true,
+      "actual": "3 steps",
+      "ms": 3992
+    },
+    {
+      "round": 3,
+      "calls": 8,
+      "suite": "memory",
+      "id": "diet",
+      "ok": true,
+      "actual": "3 steps",
+      "ms": 4522
+    },
+    {
+      "round": 3,
+      "calls": 5,
+      "suite": "memory",
+      "id": "trip",
+      "ok": true,
+      "actual": "2 steps",
+      "ms": 3894
+    },
+    {
+      "round": 3,
+      "calls": 4,
+      "suite": "memory",
+      "id": "mixed",
+      "ok": true,
+      "actual": "1 steps",
+      "ms": 2495
+    },
+    {
+      "round": 3,
+      "calls": 5,
+      "suite": "memory",
+      "id": "city",
+      "ok": true,
+      "actual": "2 steps",
+      "ms": 2958
+    },
+    {
+      "round": 3,
+      "calls": 2,
+      "suite": "memory",
+      "id": "dream",
+      "ok": true,
+      "actual": "6 steps",
+      "ms": 1819
+    },
+    {
+      "round": 3,
+      "calls": 2,
+      "suite": "memory",
+      "id": "dream-en",
+      "ok": true,
+      "actual": "6 steps",
+      "ms": 1493
+    },
+    {
+      "round": 3,
+      "calls": 1,
+      "suite": "memory",
+      "id": "negative",
+      "ok": true,
+      "actual": "5 steps",
+      "ms": 359
+    },
+    {
+      "round": 3,
+      "calls": 7,
+      "suite": "memory",
+      "id": "meeting",
+      "ok": true,
+      "actual": "4 steps",
+      "ms": 4083
+    },
+    {
+      "round": 3,
+      "calls": 4,
+      "suite": "memory",
+      "id": "cross",
+      "ok": true,
+      "actual": "2 steps",
+      "ms": 2765
+    },
+    {
+      "round": 3,
+      "calls": 4,
+      "suite": "memory",
+      "id": "cancel",
+      "ok": true,
+      "actual": "3 steps",
+      "ms": 2523
+    }
+  ]
+}

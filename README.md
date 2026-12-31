@@ -36,9 +36,9 @@ Aegis-PA 可以从邮件中查找航班、检查日历冲突、比价酒店、�
 
 [投影器](backend/src/aegis_pa/runtime/context_projector.py)将有效窗口限制在 65,536 到 131,072 个 Token。优先用真实用量加新增节点估算水位，达到 68% 后后台预压，达到 85% 或剩余不超过 16,000 个 Token 时阻塞压缩。历史工具正文不做中途改写。[滚动压缩](backend/src/aegis_pa/runtime/compaction.py)选择不拆分工具调用与结果的边界，重放前缀生成六段摘要。手动压缩使用 `POST /api/sessions/{session_id}/compact`，回退使用 `POST /api/sessions/{session_id}/rewind` 并指定 `target_node_id`，原始节点全部保留。通过[生命周期钩子](backend/src/aegis_pa/runtime/hooks.py)扩展预算检查和出站内容检查。
 
-### 4. 全库无截断长期记忆与只读子 Agent
-- [长期记忆检索](backend/src/aegis_pa/memory/store.py)将词项和向量候选合并。默认使用 pgvector。启用 Milvus 后，会议片段和日常记忆按编码空间隔离，检索结果由关系库复核租户、用户、版本和有效期。
-- **三阶段混合 Dreaming（[`memory/dreaming.py`](backend/src/aegis_pa/memory/dreaming.py)）**：白天的偏好先记入版本表。闲时按租户获取租约，合并已核验的本人事实，通过哈希条件写入 `USER.md`、专题文件和纯目录 `MEMORY.md`，变更可在 `DREAMS.md` 核对。
+### 4. 个人记忆与只读子 Agent
+- [个人记忆](docs/personal-memory.md)由 Qwen4 识别读写意图。有效偏好存入 `USER.md`，记事用 `MEMORY.md` 和详情文档保存。历史会议通过独立只读工具按授权查询。
+- 自动整理默认开启。Qwen4 从本人发言中提取并复核建议，用户确认后生效。[评测方法与结果](evals/reports/qwen4-personal-memory.md)
 - 多步只读 ReAct Sub-Agent（[`subagent.py`](backend/src/aegis_pa/runtime/subagent.py)）：最多四个只读任务，按 `depends_on` 分批执行。达到预算时给出 `PARTIAL`、已核实结果和缺口，依赖失败时跳过下游。
 
 ### 5. 第三方 MCP 写工具审批治理与安全防线
@@ -172,7 +172,7 @@ KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:9092
 - 会话终态写入 `KAFKA_EVENTS_TOPIC`。Kafka 发布与 Redis 完成标记分属两个系统。若进程在两者之间退出，重投可能再次发布该事件。下游应按 `event_id` 去重，排查死信时按任务 ID 查业务记录。
 - 在同一 Kafka 车道、同一会话中，首条任务退避时后续任务等待，其他会话仍可执行。重平衡会终止旧领取者的任务，并在取得会话锁、领取运行记录和关键写入前重新验证租约。丢失 Redis 分区登记后，消费者重新入组。已发出的外部操作仍需按业务操作 ID 对账。
 - 两端统一设置 `EMBEDDINGS_REMOTE_URL` 和 `EMBEDDINGS_NAME`，或把同一 Granite ONNX 快照放在 `EMBEDDINGS_CACHE_DIR`。缺少远程地址和本地快照时使用字符哈希。检查启动日志中的编码器名称，再验收语义召回。
-- 切换向量后端后，Worker 自动回填旧页和日常记忆。回填期间词项仍可查，语义召回可能不完整。通过 `POST /api/memory/sources/list` 返回的 `coverage.vector_ready` 和 `GET /api/memory/jobs` 检查进度。旧知识库使用 `doc_id` 主键时，新索引在同名加 `_v2` 的集合中建立，旧集合保留。
+- 仅在旧版个人记忆模式下，切换向量后端后，Worker 自动回填旧页和日常记忆。回填期间词项仍可查，语义召回可能不完整。通过 `POST /api/memory/sources/list` 返回的 `coverage.vector_ready` 和 `GET /api/memory/jobs` 检查进度。旧知识库使用 `doc_id` 主键时，新索引在同名加 `_v2` 的集合中建立，旧集合保留。
 - 同一 Milvus 实例内，应用按集合代次和编码空间分别记录向量位置，撤销时清理所有已登记的集合。出现集合重建、服务不可用或历史孤立向量时，参见[索引恢复与对账](docs/personal-memory.md#索引恢复与对账)。
 - 在仓库根目录执行 `PYTHONPATH=. backend/.venv/bin/python evals/kb_rag_ablation.py --vector-backend milvus --output backend/.pytest_cache/kb-milvus.json` 前，先确认输出目录存在。评测单独创建临时集合并在退出时清理。
 - 使用本地 Ollama 时，`MODEL_DECISION_BASE_URL` 指向本地服务的 `/v1`，`MODEL_DECISION_NAME` 使用已导入且含 `arc-decide` 的模型名。服务识别 Ollama 后会使用原生结构化输出。建议先预热模型，首次装载也会占用判定时间。

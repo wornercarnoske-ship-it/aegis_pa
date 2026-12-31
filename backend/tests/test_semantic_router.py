@@ -7,7 +7,6 @@ import pytest
 from pydantic import ValidationError
 
 from aegis_pa.api.assistant import SpeechTurn
-from aegis_pa.assistant.meeting import explicit_meeting_lookup
 from aegis_pa.intent import decide, local_decision
 from aegis_pa.intent.entities import hotel_slots
 from aegis_pa.intent.goals import bind_goals
@@ -67,7 +66,6 @@ def test_router_cannot_authorize_tool_or_override_target(changes):
 )
 def test_natural_language_has_no_early_business_branch(query):
     assert local_decision(query, {"active_tasks": []}) is None
-    assert not explicit_meeting_lookup(query)
 
 
 @pytest.mark.parametrize("language", ["en-GB", "pt-BR", "zh-TW", "de-AT"])

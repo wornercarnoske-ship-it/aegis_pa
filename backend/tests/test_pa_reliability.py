@@ -25,7 +25,6 @@ from aegis_pa.infra.redis_client import RedisControlPlane
 from aegis_pa.infra.worker_pool import DistributedTaskBroker, HarnessWorker
 from aegis_pa.llm.providers import AnthropicMessagesProvider, GeminiProvider
 from aegis_pa.runtime.history_tools import HistoryRecallService
-from aegis_pa.runtime.loop import _detect_missing_required_tool
 from aegis_pa.sdk import AegisHarness
 from aegis_pa.tenancy import TenantContext, tenant_scope
 
@@ -129,12 +128,16 @@ def test_hotel_values_follow_properties_not_column_labels() -> None:
     assert not verify_entity_value_binding(data, correct.replace("510 元", "680 元"))[0]
 
 
-def test_explicit_recall_requires_a_search_even_for_negative_answers() -> None:
-    assert _detect_missing_required_tool(
-        user_prompt="请先查一下长期记忆里的常旅客卡号",
-        assistant_text="未找到记录，我无法提供卡号。",
-        available_tool_names={"memory_search"},
-    ) == "memory_search"
+async def test_explicit_recall_requires_a_search_even_for_negative_answers(tmp_path):
+    from pa_model_fixture import script
+    from aegis_pa.assistant.direct_memory import manage
+    app=_workbench(tmp_path)
+    async with app.router.lifespan_context(app):
+        script(app.state,dict(op="read",targets=[]))
+        answer,_,_=await manage(app.state.journal,"请先查一下长期记忆里的常旅客卡号")
+        app.state.llm_router.stream_chat.assert_awaited_once()
+        assert "没有找到" in answer
+        assert app.state.tool_registry.get_spec("memory_search") is None
 
 async def test_scoped_workbench_and_legacy_main_idempotency(tmp_path: Path) -> None:
     app = _workbench(tmp_path)
