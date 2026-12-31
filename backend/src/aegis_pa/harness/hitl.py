@@ -15,7 +15,13 @@ from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord, SessionRecord, TaskSuspensionRecord
+from aegis_pa.db.models import (
+    ActionExecutionRecord,
+    RunExecutionRecord,
+    SessionRecord,
+    SubAgentTaskRecord,
+    TaskSuspensionRecord,
+)
 from aegis_pa.harness.action_lease import maintain_action_lease, renew_action_lease
 from aegis_pa.harness.observability import METRIC_TOOL_CALLS_TOTAL
 from aegis_pa.harness.safety import TurnTaintState, compute_action_id
@@ -104,7 +110,7 @@ class HITLApprovalManager:
                     run_id = await sess.scalar(select(rr.run_id).filter_by(
                         session_id=session_id, tenant_id=ctx.tenant_id, user_id=ctx.user_id
                     ).where(rr.status.in_(("RUNNING", "QUEUED", "PREPARING", "AWAITING_APPROVAL",
-                                           "RESUME_PENDING", "DISPATCHING"))).order_by(rr.started_at.desc()).limit(1))
+                                           "AWAITING_SUBAGENTS", "RESUME_PENDING", "DISPATCHING"))).order_by(rr.started_at.desc()).limit(1))
                 if run_id:
                     run_scope = [rr.run_id == run_id]
                     action_scope = [a.turn_id.startswith(run_id + "_s", autoescape=True)]
@@ -140,12 +146,27 @@ class HITLApprovalManager:
                     TaskSuspensionRecord.tenant_id == ctx.tenant_id, TaskSuspensionRecord.user_id == ctx.user_id,
                     TaskSuspensionRecord.task_session_id == session_id, TaskSuspensionRecord.status == "SUSPENDED",
                 ).values(status="CANCELLED"))
+            sub_q = update(SubAgentTaskRecord).where(
+                SubAgentTaskRecord.tenant_id == ctx.tenant_id,
+                SubAgentTaskRecord.user_id == ctx.user_id,
+                SubAgentTaskRecord.session_id == session_id,
+                SubAgentTaskRecord.status == "QUEUED",
+            )
+            if not is_task and run_id:
+                sub_q = sub_q.where(SubAgentTaskRecord.parent_run_id == run_id)
+            await sess.execute(
+                sub_q.values(
+                    status="CANCELLED",
+                    result_text="主任务已取消。",
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
             cancelled = await sess.execute(update(RunExecutionRecord).where(
                 *run_scope,
                 RunExecutionRecord.session_id == session_id,
                 RunExecutionRecord.tenant_id == ctx.tenant_id, RunExecutionRecord.user_id == ctx.user_id,
                 RunExecutionRecord.status.in_(("RESUME_PENDING", "DISPATCHING", "NEEDS_ATTENTION", "QUEUED",
-                                                "PREPARING", "RUNNING", "AWAITING_APPROVAL")),
+                                                "PREPARING", "RUNNING", "AWAITING_APPROVAL", "AWAITING_SUBAGENTS")),
             ).values(status="CANCELLED", outcome="cancelled", resume_json=None, next_dispatch_at=None,
                      finished_at=datetime.now(timezone.utc)))
             if is_task or cancelled.rowcount or result["cancelled_pending_approvals"]:
@@ -542,6 +563,7 @@ class HITLApprovalManager:
                 .where(*scope, ActionExecutionRecord.status == "PENDING_APPROVAL")
                 .values(
                     status="REJECTED",
+                    auto_resume=auto_resume,
                     result_json=json.dumps({"ok": False, "rejected": True, "reason": reason}, ensure_ascii=False),
                     updated_at=datetime.now(timezone.utc),
                 )

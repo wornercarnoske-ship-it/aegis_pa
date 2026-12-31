@@ -7,6 +7,7 @@ import math
 import re
 import time
 from collections import Counter
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Literal
 
@@ -25,6 +26,8 @@ from aegis_pa.runtime.read_evidence import READ_TOOLS, ReadFact
 from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
+
+current_tool_call_id: ContextVar[str | None] = ContextVar("aegis_current_tool_call_id", default=None)
 
 EAGER_TOOLS = frozenset({
     "weather_forecast", "datetime_calc", "stock_quote", "web_search", "hotel_search",
@@ -475,6 +478,7 @@ class ToolRegistry:
                 return res
 
             spec = item.spec
+            tc_tok = current_tool_call_id.set(item.tool_call.id)
             try:
                 with traced_span("tool.execute", {"tool.name": spec.name, "tool.risk": spec.risk_level}):
                     if spec.risk_level == "R0":
@@ -496,6 +500,8 @@ class ToolRegistry:
                     ok=False,
                     error_code=type(exc).__name__,
                 )
+            finally:
+                current_tool_call_id.reset(tc_tok)
 
             latency = round((time.perf_counter() - t0) * 1000, 1)
             provenance = outcome.provenance or spec.provenance

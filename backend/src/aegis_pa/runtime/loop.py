@@ -88,6 +88,7 @@ class AgentRuntime:
     ) -> None:
         self.settings = settings
         self.journal = None
+        self.subagent_dispatcher = None
         self.tree_store = tree_store
         self.projector = projector
         self.tool_registry = tool_registry
@@ -239,9 +240,15 @@ class AgentRuntime:
             run_id = await self.continuations.reserve_turn(session_id, clock, resume=user_message is None)
         if not clock.remaining_ms:
             return await self.expire_run(session_id, run_id)
+        if user_message is not None:
+            job_type = "run_turn"
+        elif plan and plan.subagent_synthesis_only:
+            job_type = "resume_subagents"
+        else:
+            job_type = "resume_approvals"
         try:
             job = await self.task_broker.enqueue(
-                job_type="resume_approvals" if user_message is None else "run_turn",
+                job_type=job_type,
                 session_id=session_id,
                 job_id=run_id,
                 queue_class=queue_class,
@@ -281,6 +288,7 @@ class AgentRuntime:
         clock = deadline or Deadline.start(
             deadline_ms if deadline_ms is not None else self.settings.harness_default_deadline_ms
         )
+        result = None
         try:
             async with AsyncExitStack() as resources:
                 resources.enter_context(deadline_scope(clock))
@@ -300,7 +308,7 @@ class AgentRuntime:
                 await require_delivery()
                 self._active_runs[session_id] = controller
                 with traced_span("agent.run_turn", {"session.id": session_id, "run.id": run_id}):
-                    return await self._execute_double_loop(
+                    result = await self._execute_double_loop(
                         controller=controller,
                         initial_message=user_message,
                         explicit_parent_id=parent_node_id,
@@ -318,6 +326,14 @@ class AgentRuntime:
                 await self.hitl_manager.confirm_cancel(session_id)
             ctx_session_id.reset(tok_sess)
             ctx_run_id.reset(tok_run)
+        # Side A of two-sided handshake: after releasing lane_lock, immediately check if children already finished.
+        if (
+            result is not None
+            and result.get("status") in {"awaiting_subagents", "awaiting_approval"}
+            and self.subagent_dispatcher is not None
+        ):
+            await self.subagent_dispatcher.try_resume_parent_run(session_id, run_id)
+        return result
 
     async def resume_after_approvals(self, session_id: str) -> dict[str, Any]:
         """Resume the loop cleanly after all pending W2 HITL approvals for the turn are resolved."""
@@ -529,6 +545,12 @@ class AgentRuntime:
             domains=selected_domains,
             plan=task_plan,
             suspension_ids=suspension_ids,
+            suspend_subagents=bool(
+                self.task_broker is not None
+                and self.subagent_dispatcher is not None
+                and self.subagent_dispatcher.pool.broker is not None
+            ),
+            max_tokens=self.settings.harness_max_tokens_per_run,
         )
         # A revoked delivery may return to the same process. Give every claim
         # a distinct database owner so abandoned runs can expire there too.
@@ -824,7 +846,7 @@ class AgentRuntime:
         if turn.prompt is None:
             if self.hitl_manager:
                 turn.confirmed_actions = await self._confirmed_actions(run)
-            # Restore approved public terms from the original owner_direct prompt on approval resume.
+            # Restore approved public terms from the original owner_direct prompt on approval/subagent resume.
             prior_owner = next(
                 (n for n in reversed(recent) if n.get("role") == "user" and n.get("provenance") == "owner_direct"),
                 None,
@@ -833,8 +855,40 @@ class AgentRuntime:
                 from aegis_pa.runtime.public_search import PublicScope, approved_terms
 
                 owner_prompt = str(prior_owner["content"])
+                turn.origin_prompt = owner_prompt
                 turn.public = PublicScope(approved_terms(owner_prompt))
                 turn.public.bind_research(owner_prompt, turn.domains)
+            if run.plan and run.plan.subagent_synthesis_only:
+                history = await run.tree.get_recent_branch(run.session_id, run.head, limit=32)
+                ok_snippets: list[str] = []
+                err_notes: list[str] = []
+                for node in reversed(history):
+                    if node.get("role") == "user" and node.get("provenance") == "owner_direct":
+                        if not turn.origin_prompt and node.get("content"):
+                            turn.origin_prompt = str(node["content"])
+                        break
+                    if node.get("role") == "tool" and node.get("tool_name"):
+                        tname = str(node["tool_name"])
+                        if node.get("tainted"):
+                            turn.turn_tainted = True
+                        if (node.get("meta") or {}).get("ok"):
+                            turn.successful.add(tname)
+                            if tname == "dispatch_subagent":
+                                from aegis_pa.runtime.subagent import format_subagent_evidence_snippet
+
+                                ok_snippets.append(
+                                    format_subagent_evidence_snippet(
+                                        node.get("details"), str(node.get("content") or "")
+                                    )
+                                )
+                            else:
+                                ok_snippets.append(f"[{tname}] {str(node.get('content') or '')[:2400]}")
+                        else:
+                            err_notes.append(f"[{tname} FAILED] {str(node.get('content') or '')[:240]}")
+                ok_snippets.reverse()
+                err_notes.reverse()
+                turn.snippets.extend(ok_snippets)
+                turn.failed_notes.extend(err_notes)
         if run.is_task and run.plan and run.plan.hotel_refinement is not None:
             from aegis_pa.runtime.public_search import PublicScope, approved_terms
 
@@ -888,7 +942,11 @@ class AgentRuntime:
             turn.superseded_hotel = turn.public.hotel_revision > 0
         run.steering_scope = turn.public if run.is_task else None
         run.steering_turn = turn if run.is_task else None
-        if run.plan and run.plan.advice_only:
+        if run.plan and (run.plan.advice_only or run.plan.subagent_synthesis_only):
+            turn.tools = []
+            turn.deferred = set()
+            turn.directory = ""
+            turn.skills = ""
             return
         visibility = await self._tool_visibility()
         if (allowed := permitted_tools(run.plan, resuming=turn.prompt is None)) is not None:

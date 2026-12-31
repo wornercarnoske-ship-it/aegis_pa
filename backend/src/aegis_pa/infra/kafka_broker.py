@@ -185,7 +185,7 @@ class KafkaTaskBroker:
         return f"pa:kafka_settled:{self._namespace}:{identity}"
 
     def _failure_key(self, env: JobEnvelope) -> str:
-        if env.job_type in ("run_turn", "resume_approvals"):
+        if env.job_type in ("run_turn", "resume_approvals", "resume_subagents"):
             return failure_key(env.tenant_id, env.user_id, env.session_id, env.job_id)
         return self._business_key(env) + ":failure"
 
@@ -625,7 +625,7 @@ class KafkaTaskBroker:
         await self._advance()
 
     async def ack(self, env: JobEnvelope, result: dict[str, Any] | None = None) -> None:
-        if env.job_type not in ("run_turn", "resume_approvals"):
+        if env.job_type not in ("run_turn", "resume_approvals", "resume_subagents"):
             if await self.renew(env):
                 await self._finish(env, result)
             return
@@ -700,7 +700,7 @@ class KafkaTaskBroker:
         else:
             d.attempts += 1
         if d.attempts >= self.max_attempts:
-            if env.job_type in ("run_turn", "resume_approvals"):
+            if env.job_type in ("run_turn", "resume_approvals", "resume_subagents"):
                 # Persist the reason before any PG operation. A consumer taking
                 # over this offset must only settle it, never rerun the job.
                 d.failure = type(error).__name__

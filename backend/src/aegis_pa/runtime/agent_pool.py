@@ -62,6 +62,7 @@ class AgentPool:
         self.vault = vault
         self.concurrency = concurrency
         self.slots = asyncio.Semaphore(concurrency)
+        self.result_poll_count: int = 0
         self.broker: TaskQueueBackend | None = None
         if distributed:
             if not vault:
@@ -112,22 +113,44 @@ class AgentPool:
                     with deadline_scope(clock):
                         return await run_reader(journal, **data)
             key = "read_" + uuid.uuid4().hex
-            await self.enqueue("reader", key, data, clock)
-            try:
-                delay = 0.04
-                while True:
-                    result = await self.broker.get_job_result(key, consume=True)
-                    if result is not None:
-                        if "sealed" not in result:
-                            raise RuntimeError("Reader unavailable")
-                        return self.vault.decrypt_json(
-                            self.binding("result", key), result["sealed"]
-                        )
-                    await asyncio.sleep(delay)
-                    delay = min(0.25, delay * 1.5)
-            except asyncio.CancelledError:
-                await self.redis.cache_set("cancel:" + key, True, ttl_seconds=150)
-                raise
+            # Register waiter before enqueueing so ultra-fast completion never misses a notification.
+            async with self.redis.watch_subagent_done([key]) as wakeup:
+                await self.enqueue("reader", key, data, clock)
+                try:
+                    safety_checked = False
+                    final_checked = False
+                    final_margin = 0.040
+                    while True:
+                        wakeup.clear()
+                        self.result_poll_count += 1
+                        result = await self.broker.get_job_result(key, consume=True)
+                        if result is not None:
+                            if "sealed" not in result:
+                                raise RuntimeError("Reader unavailable")
+                            return self.vault.decrypt_json(
+                                self.binding("result", key), result["sealed"]
+                            )
+                        rem = clock.remaining_ms / 1000.0
+                        if rem <= 0:
+                            raise TimeoutError
+                        if not safety_checked and rem > 0.25:
+                            wait_s = max(0.05, min(rem * 0.72, rem - 0.12))
+                            safety_checked = True
+                        elif not final_checked and rem > final_margin:
+                            wait_s = max(0.005, rem - final_margin)
+                            final_checked = True
+                        elif rem > 0.012:
+                            wait_s = max(0.005, rem - 0.008)
+                        else:
+                            raise TimeoutError
+                        try:
+                            await asyncio.wait_for(wakeup.wait(), timeout=wait_s)
+                        except TimeoutError:
+                            # Perform the scheduled fallback check before the outer deadline expires.
+                            continue
+                except asyncio.CancelledError:
+                    await self.redis.cache_set("cancel:" + key, True, ttl_seconds=150)
+                    raise
 
     async def _watch_reader(self, job, grant_key):
         while True:
@@ -151,7 +174,7 @@ class AgentPool:
         budget_id = data.pop("budget_id", "")
         if kind == "research":
             with budget_scope(budget_id):
-                return await dispatcher.run_research(key, data, clock, job)
+                return await dispatcher.run_research(data.pop("task_id", key), data, clock, job)
         if kind != "reader":
             return {"status": "invalid"}
         if not clock.remaining_ms or await self.redis.cache_get("cancel:" + key):
@@ -194,3 +217,10 @@ class SubAgentWorker(HarnessWorker):
 
     async def _run_job(self, env):
         return await self.runtime.pool.process(self.runtime, env)
+
+    async def _execute_claimed(self, env: JobEnvelope) -> dict[str, Any] | None:
+        res = await super()._execute_claimed(env)
+        # Notify only after super()._execute_claimed has persisted the encrypted result via broker.ack().
+        if res is not None and env.job_type == "reader":
+            await self.runtime.redis_cp.notify_subagent_done(env.job_id)
+        return res

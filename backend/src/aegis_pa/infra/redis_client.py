@@ -8,7 +8,7 @@ import time
 import uuid
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Iterable
 
 import redis.asyncio as aioredis
 
@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 FANOUT_EVENTS_CHANNEL = "pa:fanout:events"
 CTRL_BROADCAST_CHANNEL = "pa:ctrl:broadcast"
+SUBAGENT_DONE_CHANNEL = "pa:subagent:done"
 
 _LUA_UNLOCK = """
 if redis.call("get", KEYS[1]) == ARGV[1] then
@@ -76,6 +77,7 @@ class InMemoryRedisBroker:
         self.cooldowns: dict[str, float] = {}
         self.active_runs: dict[str, tuple[float, dict[str, Any]]] = {}  # session_id -> (expires_at, meta)
         self.rate_limits: dict[str, tuple[float, int]] = {}  # key -> (reset_at, used)
+        self.subagent_waiters: dict[str, set[asyncio.Event]] = defaultdict(set)
 
 
 class RedisControlPlane:
@@ -107,6 +109,8 @@ class RedisControlPlane:
         self._multiplexer_task: asyncio.Task[None] | None = None
         self._event_subs: dict[str, set[asyncio.Queue[tuple[str, str, dict[str, Any]]]]] = defaultdict(set)
         self._ctrl_subs: dict[str, set[asyncio.Queue[tuple[str, dict[str, Any]]]]] = defaultdict(set)
+        self._subagent_waiters: dict[str, set[asyncio.Event]] = defaultdict(set)
+        self.subagent_notifications_received: int = 0
 
     async def connect(self) -> bool:
         if not self.redis_url:
@@ -137,15 +141,34 @@ class RedisControlPlane:
         if self._client is None or self._multiplexer_task is not None:
             return
         ps = self._client.pubsub(ignore_subscribe_messages=True)
-        await ps.subscribe(FANOUT_EVENTS_CHANNEL, CTRL_BROADCAST_CHANNEL)
+        await ps.subscribe(FANOUT_EVENTS_CHANNEL, CTRL_BROADCAST_CHANNEL, SUBAGENT_DONE_CHANNEL)
         self._pubsub = ps
         self._multiplexer_task = asyncio.create_task(self._multiplexer_loop())
 
+    def _wake_all_subagent_waiters(self) -> None:
+        for ev_set in list(self._subagent_waiters.values()):
+            for ev in list(ev_set):
+                ev.set()
+
+    def _wake_subagent_keys(self, job_id: str = "", batch_id: str = "") -> int:
+        targets: set[asyncio.Event] = set()
+        keys = [k for k in (job_id, f"batch:{batch_id}" if batch_id else "") if k]
+        for key in keys:
+            targets.update(self._subagent_waiters.get(key, ()))
+            targets.update(self._broker.subagent_waiters.get(key, ()))
+        for ev in targets:
+            ev.set()
+        return len(targets)
+
     async def _multiplexer_loop(self) -> None:
         assert self._pubsub is not None
+        saw_error = False
         while self._connected and self._pubsub is not None:
             try:
                 msg = await self._pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                if saw_error:
+                    saw_error = False
+                    self._wake_all_subagent_waiters()
                 if msg is None:
                     await asyncio.sleep(0.01)
                     continue
@@ -158,6 +181,13 @@ class RedisControlPlane:
                 try:
                     obj = json.loads(raw) if isinstance(raw, str) else raw
                 except Exception:
+                    continue
+                if channel == SUBAGENT_DONE_CHANNEL:
+                    self.subagent_notifications_received += 1
+                    self._wake_subagent_keys(
+                        str(obj.get("job_id") or ""),
+                        str(obj.get("batch_id") or ""),
+                    )
                     continue
                 sid = str(obj.get("session_id") or "")
                 if not sid:
@@ -174,6 +204,8 @@ class RedisControlPlane:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                saw_error = True
+                self._wake_all_subagent_waiters()
                 logger.debug("Redis multiplexer iteration notice: %s", exc)
                 await asyncio.sleep(0.05)
 
@@ -205,7 +237,9 @@ class RedisControlPlane:
             self._multiplexer_task = None
         if self._pubsub is not None:
             try:
-                await self._pubsub.unsubscribe(FANOUT_EVENTS_CHANNEL, CTRL_BROADCAST_CHANNEL)
+                await self._pubsub.unsubscribe(
+                    FANOUT_EVENTS_CHANNEL, CTRL_BROADCAST_CHANNEL, SUBAGENT_DONE_CHANNEL
+                )
                 await self._pubsub.aclose()
             except Exception:
                 pass
@@ -540,6 +574,47 @@ class RedisControlPlane:
             target_map[session_id].discard(q)
             if not target_map[session_id]:
                 target_map.pop(session_id, None)
+
+    # ---- Multiplexed Sub-Agent Completion Notification Bus ----
+
+    @asynccontextmanager
+    async def watch_subagent_done(self, keys: Iterable[str]) -> AsyncIterator[asyncio.Event]:
+        """Register a single wakeup Event for one or more sub-agent job/batch keys before dispatch."""
+        ev = asyncio.Event()
+        registered = list(dict.fromkeys(k for k in keys if k))
+        for key in registered:
+            self._subagent_waiters[key].add(ev)
+            self._broker.subagent_waiters[key].add(ev)
+        try:
+            yield ev
+        finally:
+            for key in registered:
+                local_set = self._subagent_waiters.get(key)
+                if local_set is not None:
+                    local_set.discard(ev)
+                    if not local_set:
+                        self._subagent_waiters.pop(key, None)
+                mem_set = self._broker.subagent_waiters.get(key)
+                if mem_set is not None:
+                    mem_set.discard(ev)
+                    if not mem_set:
+                        self._broker.subagent_waiters.pop(key, None)
+
+    async def notify_subagent_done(self, job_id: str, *, batch_id: str | None = None) -> None:
+        """Wake waiting coroutines after the authoritative Redis/PG result has already persisted."""
+        self._wake_subagent_keys(job_id, batch_id or "")
+        if self._client is not None and self._connected:
+            try:
+                payload = json.dumps(
+                    {"job_id": job_id, "batch_id": batch_id or ""},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+                await self._client.publish(SUBAGENT_DONE_CHANNEL, payload)
+            except Exception as exc:
+                logger.warning("Redis subagent completion notify failed for %s: %s", job_id, exc)
+        else:
+            self.subagent_notifications_received += 1
 
     # ---- Watchdog Auto-Renewing Distributed Lane Lock ----
 

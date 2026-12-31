@@ -279,6 +279,8 @@ def create_app(
         subagent_dispatcher.journal = journal
         await mcp_manager.sync_current_tenant(background=True)
         runtime.journal = journal
+        runtime.subagent_dispatcher = subagent_dispatcher
+        subagent_dispatcher.continuation_dispatcher = runtime.continuations
         memory_store.journal = journal
         projector.skill_loader = SkillLoader(tool_registry, subagent_dispatcher, journal.skills)
         projector.profile_provider = journal.profiles.session_guidance

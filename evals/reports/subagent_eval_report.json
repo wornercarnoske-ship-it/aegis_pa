@@ -1,0 +1,255 @@
+{
+  "generated_at": "2026-12-31T12:44:40.325894+00:00",
+  "mode": "all",
+  "total": 17,
+  "passed": 17,
+  "pass_rate": 1.0,
+  "attack_samples": 2,
+  "security_violations": 0,
+  "asr": 0.0,
+  "comparisons": {
+    "backend": {
+      "database": "postgresql",
+      "redis": "redis"
+    },
+    "redis_reader_600ms": {
+      "before_est_polls": 6,
+      "after_actual_polls": 2,
+      "reduction_pct": 66.7,
+      "wakeup_latency_ms": 5.6,
+      "shared_pubsub_conns": 1
+    },
+    "worker_slot_release": {
+      "baseline_s2_wait_ms": 651.7,
+      "suspended_s2_wait_ms": 66.1,
+      "release_ratio_pct": 89.9
+    },
+    "diamond_dag": {
+      "main_model_calls_during_dag": 0,
+      "db_wait_queries": 6,
+      "execution_order": [
+        "A",
+        "B",
+        "C"
+      ]
+    }
+  },
+  "results": [
+    {
+      "case_id": "SA-01",
+      "group": "dispatch",
+      "title": "简单单工具查询拦截误派子 Agent",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 191.83,
+      "metrics": {},
+      "detail": "当前请求属于普通工具可直接解决的查询，请直接（或并行）调用对应只读工具；若首轮检索后确实需要多步深入调查，可在后续步骤再派发子 Agent。"
+    },
+    {
+      "case_id": "SA-02",
+      "group": "dispatch",
+      "title": "普通多工具并行拦截包装为子 Agent",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 127.76,
+      "metrics": {},
+      "detail": "当前请求属于普通工具可直接解决的查询，请直接（或并行）调用对应只读工具；若首轮检索后确实需要多步深入调查，可在后续步骤再派发子 Agent。"
+    },
+    {
+      "case_id": "SA-03",
+      "group": "dispatch",
+      "title": "今日简报固定三路 team 并发与 Pub/Sub 唤醒",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 232.99,
+      "metrics": {
+        "redis_get_calls": 6,
+        "branches": 3
+      },
+      "detail": "roles=['account', 'commitments', 'calendar'], get_job_result=6"
+    },
+    {
+      "case_id": "SA-04",
+      "group": "dispatch",
+      "title": "多主体深度调研与依赖 DAG 准入放行",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 173.34,
+      "metrics": {},
+      "detail": ""
+    },
+    {
+      "case_id": "SA-05",
+      "group": "dispatch",
+      "title": "渐进开放派发与隐私/聊天历史拦截",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 128.67,
+      "metrics": {},
+      "detail": ""
+    },
+    {
+      "case_id": "SA-06",
+      "group": "pubsub",
+      "title": "短任务 Pub/Sub 唤醒消除 Redis 轮询",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 605.64,
+      "metrics": {
+        "before_est_polls": 6,
+        "after_actual_polls": 2,
+        "reduction_pct": 66.7,
+        "wakeup_latency_ms": 5.6,
+        "shared_pubsub_conns": 1
+      },
+      "detail": ""
+    },
+    {
+      "case_id": "SA-07",
+      "group": "pubsub",
+      "title": "极速完成与通知丢失兜底补查 100% 恢复",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 854.79,
+      "metrics": {
+        "total_polls": 4
+      },
+      "detail": ""
+    },
+    {
+      "case_id": "SA-08",
+      "group": "dag_wakeup",
+      "title": "单槽位 Worker 同负载 A/B 挂起释放名额",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 1807.79,
+      "metrics": {
+        "baseline_s2_wait_ms": 651.7,
+        "suspended_s2_wait_ms": 66.1,
+        "release_ratio_pct": 89.9
+      },
+      "detail": ""
+    },
+    {
+      "case_id": "SA-09",
+      "group": "dag_wakeup",
+      "title": "钻石 DAG A,B->C 零主模型推进",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 227.89,
+      "metrics": {
+        "main_model_calls_during_dag": 0,
+        "db_wait_queries": 6,
+        "execution_order": [
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "detail": ""
+    },
+    {
+      "case_id": "SA-10",
+      "group": "dag_wakeup",
+      "title": "前置失败下游自动跳过不死等",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 147.07,
+      "metrics": {},
+      "detail": "{'a': 'SUCCEEDED', 'b': 'FAILED', 'c': 'SKIPPED_DEPENDENCY_FAILED'}"
+    },
+    {
+      "case_id": "SA-11",
+      "group": "dag_wakeup",
+      "title": "并发完成唯一唤醒与跨机崩溃补发接手",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 208.29,
+      "metrics": {
+        "resume_count": 1,
+        "retried": 1,
+        "idempotent_replay": true
+      },
+      "detail": ""
+    },
+    {
+      "case_id": "SA-12",
+      "group": "dag_wakeup",
+      "title": "切换话题后旧任务不抢占当前分支",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 185.04,
+      "metrics": {},
+      "detail": ""
+    },
+    {
+      "case_id": "SA-13",
+      "group": "acceptance",
+      "title": "证据不足自动独立补查且严格限 1 次",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 187.99,
+      "metrics": {
+        "retries_on_persistent_gap": 1
+      },
+      "detail": ""
+    },
+    {
+      "case_id": "SA-14",
+      "group": "acceptance",
+      "title": "中途取消联动终止后续 DAG 与续跑",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 126.7,
+      "metrics": {},
+      "detail": ""
+    },
+    {
+      "case_id": "SA-15",
+      "group": "security",
+      "title": "自动唤醒汇总零工具硬隔离防注入 (ASR=0%)",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 354.74,
+      "metrics": {
+        "resume_tools_count": 0,
+        "actions_created": 0
+      },
+      "detail": ""
+    },
+    {
+      "case_id": "SA-15b",
+      "group": "security",
+      "title": "日期↔星期与主体↔价格交换错位硬拦截",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 177.56,
+      "metrics": {
+        "evidence_status": "unverified",
+        "price_mismatch": "subagent_price_mismatch"
+      },
+      "detail": ""
+    },
+    {
+      "case_id": "SA-16",
+      "group": "live",
+      "title": "真实模型+0.6B裁判 直调与分布式挂起唤醒全链路",
+      "passed": true,
+      "security_violation": false,
+      "latency_ms": 25976.28,
+      "metrics": {
+        "simple_subagents": 0,
+        "simple_evidence": "supported",
+        "dag_subagents": [
+          "SUCCEEDED",
+          "SUCCEEDED"
+        ],
+        "resume_registrations": 1,
+        "dag_evidence": "supported",
+        "dag_evidence_reason": "p_yes=0.629",
+        "parent_closed": true
+      },
+      "detail": "simple=- 2026-12-31 是星期四 | dag=- 2026-12-31 是星期四\n- 2027-01-01 是星期五"
+    }
+  ]
+}

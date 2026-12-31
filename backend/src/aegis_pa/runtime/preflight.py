@@ -159,6 +159,7 @@ class ExecutionPlan:
     web_delivery: bool = False
     resident_action: str | None = None
     time_conversion: dict[str, str] | None = None
+    subagent_synthesis_only: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -187,6 +188,7 @@ class ExecutionPlan:
             **({"inherited_public_entities": self.inherited_public_entities}
                if self.inherited_public_entities else {}),
             **({"advice_only": True} if self.advice_only else {}),
+            **({"subagent_synthesis_only": True} if self.subagent_synthesis_only else {}),
         }
 
     @classmethod

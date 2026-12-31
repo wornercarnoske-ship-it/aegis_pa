@@ -154,6 +154,14 @@ async def _serve_worker(settings: Settings, cleanup: AsyncExitStack) -> None:
     )
     await recovery_manager.run_startup_recovery()
 
+    broker = create_task_broker(
+        settings,
+        redis_cp,
+        max_pending_per_tenant=settings.tenant_default_max_concurrency * 2,
+    )
+    if hasattr(broker, "start"):
+        cleanup.push_async_callback(broker.stop)
+        await broker.start()
     runtime = AgentRuntime(
         settings=settings,
         tree_store=tree_store,
@@ -165,16 +173,11 @@ async def _serve_worker(settings: Settings, cleanup: AsyncExitStack) -> None:
         google_oauth=google_oauth,
         capability_registry=capability_registry,
         delivery_outbox=delivery_outbox,
+        task_broker=broker,
         instance_id=instance_id,
     )
-    broker = create_task_broker(
-        settings,
-        redis_cp,
-        max_pending_per_tenant=settings.tenant_default_max_concurrency * 2,
-    )
-    if hasattr(broker, "start"):
-        cleanup.push_async_callback(broker.stop)
-        await broker.start()
+    runtime.subagent_dispatcher = subagent
+    subagent.continuation_dispatcher = runtime.continuations
     mcp_manager = MCPManager(
         lock_path=settings.mcp_lock_path, tool_registry=tool_registry, enterprise_mode=True, allow_stdio=False, db=db,
         audience_keys=settings.aegis_mcp_audience_keys,

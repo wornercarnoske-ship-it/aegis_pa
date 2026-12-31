@@ -345,7 +345,7 @@ class CrashRecoveryManager:
                     ),
                 ),
                 or_(RunExecutionRecord.run_id.is_(None), RunExecutionRecord.status.not_in(
-                    ("NEEDS_ATTENTION", "RESUME_PENDING", "DISPATCHING", "PREPARING", "QUEUED", "RUNNING"),
+                    ("NEEDS_ATTENTION", "RESUME_PENDING", "DISPATCHING", "PREPARING", "QUEUED", "RUNNING", "AWAITING_SUBAGENTS"),
                 )),
             ))).all()
         for task in tasks:
@@ -359,7 +359,7 @@ class CrashRecoveryManager:
                     if task.task_run_id:
                         query = query.where(RunExecutionRecord.run_id == task.task_run_id)
                     run = await sess.scalar(query.order_by(RunExecutionRecord.started_at.desc()).limit(1))
-                    if run and run.status in ("NEEDS_ATTENTION", "RESUME_PENDING", "DISPATCHING", "PREPARING", "QUEUED", "RUNNING"):
+                    if run and run.status in ("NEEDS_ATTENTION", "RESUME_PENDING", "DISPATCHING", "PREPARING", "QUEUED", "RUNNING", "AWAITING_SUBAGENTS"):
                         continue
                     if not run and not force_stale:
                         then = task.updated_at.replace(tzinfo=timezone.utc)

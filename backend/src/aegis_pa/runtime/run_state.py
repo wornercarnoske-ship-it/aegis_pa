@@ -82,6 +82,7 @@ class TurnState:
     directory: str = ""
     skills: str = ""
     deferred: set[str] = field(default_factory=set)
+    origin_prompt: str | None = None
 
     public: PublicScope = field(init=False)
 
@@ -172,6 +173,9 @@ class RunState:
     evidence: dict[str, Any] = field(default_factory=lambda: {"status": "skipped"})
     steering_scope: PublicScope | None = None
     steering_turn: TurnState | None = None
+    pending_subagents: list[dict[str, Any]] = field(default_factory=list)
+    suspend_subagents: bool = False
+    max_tokens: int = 120_000
 
     @property
     def session_id(self) -> str:

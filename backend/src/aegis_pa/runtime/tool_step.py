@@ -178,6 +178,7 @@ class ToolStep:
         )
         immediate = [call for call in ctx.prepared if not call.needs_approval]
         preference_receipt = ""
+        suspended_batch = False
         if immediate:
             from aegis_pa.runtime.agent_pool import until_cancelled
             with traced_span("agent.tool_batch", {"tool_count": len(immediate)}):
@@ -190,9 +191,31 @@ class ToolStep:
                 turn.completed_reads.clear()
             else:
                 for call, result in zip(immediate, results, strict=True):
-                    if result.ok and (key := _read_key(call)) and self.registry.builtin(key[0]) is call.spec:
+                    if (
+                        result.ok
+                        and not result.details.get("suspended")
+                        and (key := _read_key(call))
+                        and self.registry.builtin(key[0]) is call.spec
+                    ):
                         turn.completed_reads.add(key)
             for call, result in zip(immediate, results, strict=True):
+                if result.details.get("suspended"):
+                    suspended_batch = True
+                    run.pending_subagents.append(
+                        {
+                            "tool_call_id": result.tool_call_id,
+                            "batch_id": result.details.get("batch_id"),
+                            "tasks": result.details.get("tasks", []),
+                        }
+                    )
+                    await run.emit(
+                        "subagent_batch_suspended",
+                        step=run.step,
+                        tool_call_id=result.tool_call_id,
+                        batch_id=result.details.get("batch_id"),
+                        tasks=result.details.get("tasks", []),
+                    )
+                    continue
                 await self._record(run, turn, result, turn_id)
                 if not run.is_task and call.spec is not None and call.spec is self.registry.builtin("memory_remember"):
                     preference_receipt = _preference_receipt(result, turn)
@@ -271,6 +294,8 @@ class ToolStep:
             await self._request_approval(run, turn, call, turn_id, ctx)
         if run.approvals:
             return "awaiting_approval"
+        if suspended_batch:
+            return "awaiting_subagents"
         if await run.apply_steering():
             turn.errors = 0
         elif run.is_task and not approvals and turn.hotel_lookup:
@@ -339,7 +364,7 @@ class ToolStep:
             taint_state=turn.taint,
             # Enforce the same scope even when a provider emits an unadvertised
             # or deferred tool call in response to a general advice question.
-            visible_names=set() if run.plan and run.plan.advice_only else {
+            visible_names=set() if run.plan and (run.plan.advice_only or run.plan.subagent_synthesis_only) else {
                 spec.name for spec in await self.registry.visible_specs()
                 if allowed is None or (spec.name in allowed and spec.name in turn.offered and self.registry.builtin(spec.name) is spec)
             },
@@ -450,6 +475,11 @@ class ToolStep:
                     continue
                 turn.skill_loads += 1
                 call.parsed_args["_goal"] = turn.prompt or ""
+            if call.tool_call.name == "dispatch_subagent":
+                reason = self._check_dispatch_gate(run, turn, call.parsed_args)
+                if reason:
+                    call.blocked_reason = reason
+                    continue
             if call.tool_call.name == "memory_remember":
                 # The model cannot assert ownership or rewrite a third-party quote into a preference.
                 value = call.parsed_args.get("content")
@@ -495,6 +525,125 @@ class ToolStep:
             )
         return ctx
 
+    @staticmethod
+    def _check_dispatch_gate(run: RunState, turn: TurnState, args: dict[str, Any]) -> str | None:
+        """Enforce type safety, budget, privacy isolation, and simple-query direct execution before spawning sub-agents."""
+        if not isinstance(args, dict) or "_raw" in args:
+            return "dispatch_subagent 参数必须是 JSON 对象，请按工具定义修正后重试。"
+        if run.clock.remaining_ms < 2500:
+            return "剩余时间不足，请直接基于已有资料回答或调用轻量只读工具收口，勿再派发子 Agent。"
+        # Check remaining token headroom via run state when budget is configured.
+        max_tokens = getattr(run, "max_tokens", 120_000)
+        used_tokens = run.usage.prompt_tokens + run.usage.completion_tokens
+        if max_tokens and max_tokens - used_tokens < 2000:
+            return "剩余 Token 预算不足，请直接基于已有资料收口，勿再派发子 Agent。"
+        if turn.limited:
+            return "数量或存在性核查请由主 Agent 直接调用只读工具完成，勿派发子 Agent。"
+
+        subtasks = args.get("subtasks")
+        if subtasks is not None:
+            if not isinstance(subtasks, list) or not subtasks:
+                return "subtasks 必须是非空数组（最多 4 项），请修正参数后重试。"
+            if len(subtasks) > 4:
+                return "subtasks 最多包含 4 个只读子任务，请拆分或合并后重试。"
+            if any(not isinstance(it, dict) for it in subtasks):
+                return "subtasks 中的每一项都必须是对象（包含 goal），请修正参数后重试。"
+            items = subtasks
+        else:
+            if not isinstance(args.get("goal"), str) or not str(args.get("goal") or "").strip():
+                return "请提供有效的字符串目标 goal 或非空 subtasks 数组。"
+            items = [args]
+
+        def _check_int_field(val: Any, name: str, lo: int, hi: int) -> str | None:
+            if val is None:
+                return None
+            if isinstance(val, bool) or not isinstance(val, int) or not lo <= val <= hi:
+                return f"{name} 必须是 {lo} 到 {hi} 之间的整数，请修正参数后重试。"
+            return None
+
+        def _check_str_list(val: Any, name: str) -> str | None:
+            if val is None:
+                return None
+            if not isinstance(val, list) or any(not isinstance(x, str) for x in val):
+                return f"{name} 必须是字符串数组，请修正参数后重试。"
+            return None
+
+        private_tools = {"email_search", "email_read", "calendar_list", "calendar_check_conflicts",
+                         "memory_search", "memory_read_topic", "history_search", "history_read"}
+        private_cue = re.compile(r"(收件箱|我的邮件|我的邮箱|个人日程|我的日历|长期记忆|私人资料|聊天记录|inbox|my\s+email|my\s+calendar)", re.I)
+        history_cue = re.compile(
+            r"(?:\[(?:chat\s*history|conversation\s*history|完整会话历史|聊天记录)\]|\"(?:chat_history|messages)\"\s*:|(?:^|\n)\s*role\s*:\s*(?:user|assistant)\b)",
+            re.I,
+        )
+        for item in items:
+            if not isinstance(item.get("goal"), str) or not item["goal"].strip():
+                return "每个子任务必须包含非空字符串 goal，请修正参数后重试。"
+            if err := _check_int_field(item.get("max_steps"), "max_steps", 1, 6):
+                return err
+            if err := _check_int_field(item.get("max_tokens"), "max_tokens", 1, 24000):
+                return err
+            for list_field in ("allowed_tools", "depends_on", "required_evidence", "acceptance_criteria"):
+                if err := _check_str_list(item.get(list_field), list_field):
+                    return err
+            hc = item.get("hard_constraints")
+            if hc is not None and not isinstance(hc, str):
+                if err := _check_str_list(hc, "hard_constraints"):
+                    return err
+            if item.get("tool_name") is not None and not isinstance(item.get("tool_name"), str):
+                return "tool_name 必须是字符串，请修正参数后重试。"
+            if item.get("tool_args") is not None and not isinstance(item.get("tool_args"), dict):
+                return "tool_args 必须是 JSON 对象，请修正参数后重试。"
+            tname = str(item.get("tool_name") or "").strip()
+            allowed_list = item.get("allowed_tools") or []
+            if tname in private_tools or any(t in private_tools for t in allowed_list):
+                return "子 Agent 无权读取私人邮箱、日历或长期记忆，请由主 Agent 直接调用对应授权工具。"
+            texts_to_scan = [
+                item["goal"],
+                *([hc] if isinstance(hc, str) else (hc or ())),
+                *(item.get("required_evidence") or ()),
+                *(item.get("acceptance_criteria") or ()),
+                *(
+                    [item["expected_output_schema"]]
+                    if isinstance(item.get("expected_output_schema"), str)
+                    else (
+                        [json.dumps(item["expected_output_schema"], ensure_ascii=False)]
+                        if item.get("expected_output_schema") is not None
+                        else []
+                    )
+                ),
+            ]
+            for val in texts_to_scan:
+                if private_cue.search(val) or history_cue.search(val):
+                    return "子 Agent 仅处理隔离的公开调研，不得传入私人邮箱、日历、记忆或聊天记录内容。"
+        # Simple-query guard: on first step of an ordinary chat turn, direct/parallel tool calls go first.
+        if not run.is_task and run.step == 1 and not turn.successful and not turn.failed_notes:
+            deep_cue = re.compile(r"(深入调研|深度调研|分别核查|官网条款|税费|退改|多步对比|商业模式|研究报告|合作风险)", re.I)
+            has_deps = any(bool(it.get("depends_on")) for it in items)
+            if not has_deps:
+                is_single_trivial = (
+                    len(items) == 1
+                    and (
+                        bool(items[0].get("tool_name"))
+                        or (items[0].get("max_steps") or 4) == 1
+                        or (
+                            run.plan is not None
+                            and run.plan.route == "single_capability"
+                            and set(run.plan.selected_domains) <= {"weather_time", "finance_market", "travel_hotel"}
+                            and not deep_cue.search(turn.prompt or "")
+                        )
+                    )
+                )
+                is_flat_one_step = (
+                    len(items) >= 1
+                    and all((it.get("max_steps") or 4) == 1 for it in items)
+                )
+                if is_single_trivial or is_flat_one_step:
+                    return (
+                        "当前请求属于普通工具可直接解决的查询，请直接（或并行）调用对应只读工具；"
+                        "若首轮检索后确实需要多步深入调查，可在后续步骤再派发子 Agent。"
+                    )
+        return None
+
     async def _execute_calls(
         self,
         run: RunState,
@@ -526,7 +675,14 @@ class ToolStep:
             await require_delivery()
             return await manager.execute_w1(item, run.session_id, f"{run.run_id}_s{run.step}", turn.taint)
 
+        from aegis_pa.runtime.subagent import subagent_suspend_ctx
+
         token = public_scope.set(turn.public)
+        suspend_tok = None
+        if run.suspend_subagents and any(
+            c.tool_call.name == "dispatch_subagent" and not c.blocked_reason for c in calls
+        ):
+            suspend_tok = subagent_suspend_ctx.set(run.run_id)
         try:
             await require_delivery()
             results = await self.registry.execute_and_finalize(
@@ -534,6 +690,8 @@ class ToolStep:
                 minimize_reads=turn.limited,
             )
         finally:
+            if suspend_tok is not None:
+                subagent_suspend_ctx.reset(suspend_tok)
             public_scope.reset(token)
         if run.is_task:
             for result in results:
@@ -653,7 +811,14 @@ class ToolStep:
             if result.tool_name == turn.lookup_retry:
                 turn.lookup_retry = None
             if result.tool_name not in {"tool_search", "load_skill"}:
-                turn.snippets.append(f"[{result.tool_name}] {result.content[:2400]}")
+                if result.tool_name == "dispatch_subagent":
+                    from aegis_pa.runtime.subagent import format_subagent_evidence_snippet
+
+                    turn.snippets.append(
+                        format_subagent_evidence_snippet(result.details, result.content)
+                    )
+                else:
+                    turn.snippets.append(f"[{result.tool_name}] {result.content[:2400]}")
         else:
             if result.tool_name == "hotel_search" and result.details.get("sources") == []:
                 turn.empty_hotel_search = True

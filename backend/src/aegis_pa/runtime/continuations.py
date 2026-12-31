@@ -12,7 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from aegis_pa.config import Settings
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord, SessionRecord
+from aegis_pa.db.models import (
+    ActionExecutionRecord,
+    RunExecutionRecord,
+    SessionRecord,
+    SubAgentTaskRecord,
+)
 from aegis_pa.harness.observability import (
     METRIC_DISPATCH_ALERT,
     METRIC_DISPATCH_BACKLOG,
@@ -59,7 +64,11 @@ async def approval_plan(
         .where(*scope, r.run_id != current_run_id, r.status.not_in((*ACTIVE, "PREPARING")))
         .order_by(r.started_at.desc(), r.run_id.desc()).limit(1)
     )).first()
-    return previous.plan_json if previous and previous.status == "AWAITING_APPROVAL" else None
+    return (
+        previous.plan_json
+        if previous and previous.status in ("AWAITING_APPROVAL", "AWAITING_SUBAGENTS")
+        else None
+    )
 
 
 async def stage_continuation(
@@ -70,6 +79,7 @@ async def stage_continuation(
     previous_run_id: str | None = None,
     model_override: str | None = None,
     deadline_ms: int | None = None,
+    inherited_queue_deadline: datetime | None = None,
     tenant: TenantContext | None = None,
     plan: ExecutionPlan | None = None,
 ) -> str | None:
@@ -92,6 +102,16 @@ async def stage_continuation(
     if previous and previous.session_id != session_id:
         raise ValueError("Approval run belongs to another session")
     run_id = f"run_{uuid.uuid4().hex[:16]}"
+    eff_qd = (
+        inherited_queue_deadline
+        if inherited_queue_deadline is not None
+        else (Deadline.start(deadline_ms).timestamp if deadline_ms is not None else None)
+    )
+    eff_remaining = (
+        deadline_ms
+        if inherited_queue_deadline is not None and deadline_ms is not None
+        else (previous.remaining_ms if previous else None)
+    )
     dbs.add(
         RunExecutionRecord(
             run_id=run_id,
@@ -101,14 +121,12 @@ async def stage_continuation(
             session_id=session_id,
             status=PENDING,
             budget_id=(previous.budget_id or previous.run_id) if previous else None,
-            remaining_ms=previous.remaining_ms if previous else None,
-            queue_deadline=Deadline.start(deadline_ms).timestamp
-            if deadline_ms is not None
-            else None,
+            remaining_ms=eff_remaining,
+            queue_deadline=eff_qd,
             head_node_id=session.active_head_id,
-            plan_json=previous.plan_json
-            if previous
-            else (json.dumps(plan.to_dict(), ensure_ascii=False) if plan else None),
+            plan_json=json.dumps(plan.to_dict(), ensure_ascii=False)
+            if plan
+            else (previous.plan_json if previous else None),
             resume_json=json.dumps(
                 {
                     "tier": ctx.tier,
@@ -151,9 +169,34 @@ async def stage_approval_followup(
             await sess.execute(update(r).where(
                 r.tenant_id == action.tenant_id, r.user_id == action.user_id,
                 r.session_id == action.session_id, r.run_id == previous,
-                r.status.in_(("AWAITING_APPROVAL", "INTERRUPTED")),
+                r.status.in_(("AWAITING_APPROVAL", "AWAITING_SUBAGENTS", "INTERRUPTED")),
             ).values(status="FAILED", outcome=failure, finished_at=datetime.now(UTC)))
         return 0, None
+    if step.isdigit():
+        has_subs = await sess.scalar(
+            select(SubAgentTaskRecord.id)
+            .where(
+                SubAgentTaskRecord.tenant_id == action.tenant_id,
+                SubAgentTaskRecord.user_id == action.user_id,
+                SubAgentTaskRecord.session_id == action.session_id,
+                SubAgentTaskRecord.parent_run_id == previous,
+            )
+            .limit(1)
+        )
+        if has_subs:
+            from aegis_pa.runtime.subagent import converge_parent_subagents
+
+            with tenant_scope(
+                TenantContext(action.tenant_id, action.user_id, "")
+            ):
+                resume_id, _nodes, _timed_out = await converge_parent_subagents(
+                    sess,
+                    tree_store=None,
+                    session_id=action.session_id,
+                    parent_run_id=previous,
+                    allow_resume=auto_resume,
+                )
+            return 0, resume_id
     if not auto_resume:
         return 0, None
     run_id = await stage_continuation(

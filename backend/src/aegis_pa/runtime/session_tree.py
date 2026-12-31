@@ -239,10 +239,10 @@ class SessionTreeStore:
             return self._session_dict(rec) if rec else None
 
     async def get_queued_task_run_id(self, session_id: str) -> str | None:
-        """Find an owner-scoped reservation before the worker publishes its active run."""
+        """Find an owner-scoped reservation before the worker publishes its active run or while suspended on subagents."""
         ctx = get_tenant_context()
         async with self.db.session(tenant_id=ctx.tenant_id, user_id=ctx.user_id) as db:
-            return await db.scalar(
+            queued = await db.scalar(
                 select(SessionRecord.task_run_id).where(
                     SessionRecord.id == session_id,
                     SessionRecord.tenant_id == ctx.tenant_id,
@@ -250,6 +250,21 @@ class SessionTreeStore:
                     SessionRecord.session_kind == "task",
                     SessionRecord.task_status == "QUEUED",
                 )
+            )
+            if queued:
+                return queued
+            return await db.scalar(
+                select(RunExecutionRecord.run_id)
+                .where(
+                    RunExecutionRecord.session_id == session_id,
+                    RunExecutionRecord.tenant_id == ctx.tenant_id,
+                    RunExecutionRecord.user_id == ctx.user_id,
+                    RunExecutionRecord.status.in_(
+                        ("AWAITING_SUBAGENTS", "RESUME_PENDING", "DISPATCHING", "QUEUED")
+                    ),
+                )
+                .order_by(RunExecutionRecord.started_at.desc(), RunExecutionRecord.run_id.desc())
+                .limit(1)
             )
 
     async def enqueue_steering(self, session_id: str, content: str, run_id: str) -> str:

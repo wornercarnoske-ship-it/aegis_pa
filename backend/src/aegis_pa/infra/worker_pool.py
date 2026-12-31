@@ -553,7 +553,7 @@ class HarnessWorker:
                 "status": report.get("verdict") or report.get("last_verdict"),
                 "run_id": env.job_id,
             }
-        if env.job_type not in ("run_turn", "resume_approvals"):
+        if env.job_type not in ("run_turn", "resume_approvals", "resume_subagents"):
             raise ValueError(f"Unsupported worker job_type: {env.job_type}")
         ms = env.payload.get("deadline_ms")
         if ms is None:
@@ -616,7 +616,7 @@ class HarnessWorker:
     async def _execute_claimed(self, env: JobEnvelope) -> dict[str, Any] | None:
         with tenant_scope(TenantContext(env.tenant_id, env.user_id, env.device_id, env.tier)):
             failure = getattr(self.broker, "pending_failure", None)
-            if failure and (reason := failure(env)) and env.job_type in ("run_turn", "resume_approvals"):
+            if failure and (reason := failure(env)) and env.job_type in ("run_turn", "resume_approvals", "resume_subagents"):
                 try:
                     return await self._settle_failure(env, reason)
                 except Exception:

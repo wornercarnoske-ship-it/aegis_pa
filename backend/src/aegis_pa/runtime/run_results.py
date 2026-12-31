@@ -8,7 +8,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from aegis_pa.db.engine import DatabaseManager
-from aegis_pa.db.models import ActionExecutionRecord, RunExecutionRecord, SessionNodeRecord, SessionRecord
+from aegis_pa.db.models import (
+    ActionExecutionRecord,
+    RunExecutionRecord,
+    SessionNodeRecord,
+    SessionRecord,
+    SubAgentTaskRecord,
+)
 from aegis_pa.infra.queue_backend import require_delivery
 from aegis_pa.runtime.session_tree import SessionTreeStore
 from aegis_pa.tenancy import get_tenant_context
@@ -27,7 +33,10 @@ PUBLIC_STATUS = {
 }
 TERMINAL = {
     "completed": "COMPLETED",
+    "subagents_resumed": "COMPLETED",
+    "superseded_by_topic_switch": "COMPLETED",
     "awaiting_approval": "AWAITING_APPROVAL",
+    "awaiting_subagents": "AWAITING_SUBAGENTS",
     "cancelled": "CANCELLED",
     "deadline_exceeded": "TIMED_OUT",
     "timed_out": "TIMED_OUT",
@@ -52,6 +61,13 @@ async def snapshot(sess: AsyncSession, row: RunExecutionRecord) -> dict[str, Any
     }
     if row.status == "TIMED_OUT":
         result["deadline_outcome"] = row.deadline_outcome or "caller_exhausted"
+    if row.outcome == "subagents_resumed" and row.resume_json:
+        try:
+            meta = json.loads(row.resume_json)
+            if isinstance(meta, dict) and meta.get("resume_run_id"):
+                result["resume_run_id"] = meta["resume_run_id"]
+        except (TypeError, ValueError):
+            pass
     if row.status == "CANCELLED":
         session = await sess.get(SessionRecord, row.session_id)
         if session and session.cancellation_json:
@@ -84,6 +100,19 @@ async def snapshot(sess: AsyncSession, row: RunExecutionRecord) -> dict[str, Any
         result["pending_approvals"] = [
             {"action_id": a.action_id, "tool_name": a.tool_name, "status": a.status}
             for a in actions
+        ]
+    if row.status == "AWAITING_SUBAGENTS":
+        subagents = (await sess.scalars(
+            select(SubAgentTaskRecord).where(
+                SubAgentTaskRecord.tenant_id == row.tenant_id,
+                SubAgentTaskRecord.user_id == row.user_id,
+                SubAgentTaskRecord.session_id == row.session_id,
+                SubAgentTaskRecord.parent_run_id == row.run_id,
+            ).order_by(SubAgentTaskRecord.created_at, SubAgentTaskRecord.id)
+        )).all()
+        result["pending_subagents"] = [
+            {"id": s.id, "role": s.role, "status": s.status, "job_key": s.job_key}
+            for s in subagents
         ]
     return result
 

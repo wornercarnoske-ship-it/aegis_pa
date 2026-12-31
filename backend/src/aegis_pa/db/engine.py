@@ -193,6 +193,8 @@ class DatabaseManager:
                 ],
                 "subagent_tasks": [
                     ("batch_id", "VARCHAR(64)"), ("job_key", "VARCHAR(64)"), ("job_payload", "TEXT"),
+                    ("parent_run_id", "VARCHAR(64)"), ("tool_call_id", "VARCHAR(128)"),
+                    ("retry_count", "INTEGER DEFAULT 0"),
                     ("expires_at", "DOUBLE PRECISION"), ("dispatched_until", "DOUBLE PRECISION"),
                     ("tenant_id", "VARCHAR(64) DEFAULT 'default'"),
                     ("user_id", "VARCHAR(64) DEFAULT 'default'"),
@@ -304,6 +306,9 @@ class DatabaseManager:
             ))
             await conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_run_dispatch_due ON run_executions (status, next_dispatch_at, heartbeat_at)"
+            ))
+            await conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_subagent_parent_run ON subagent_tasks (tenant_id, user_id, parent_run_id)"
             ))
             await conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_budget_usage ON usage_entries (tenant_id, user_id, budget_id)"

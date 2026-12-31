@@ -19,11 +19,16 @@ from aegis_pa.harness.handoff import LastMileHandoffBuilder
 from aegis_pa.harness.observability import METRIC_RUNS_TOTAL
 from aegis_pa.harness.safety import scrub_pii_for_memory
 from aegis_pa.infra.queue_backend import require_delivery
+from aegis_pa.runtime.deadline import Deadline
 from aegis_pa.runtime.run_results import RESERVATIONS, run_status, snapshot
 from aegis_pa.runtime.run_state import RunState, TurnState, usage_dict
 from aegis_pa.tenancy import get_tenant_context
 
 logger = logging.getLogger(__name__)
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 @dataclass(slots=True)
@@ -73,14 +78,33 @@ class RunLifecycle:
                     device_id=ctx.device_id,
                 )
                 sess.add(rec)
+            # Topic-switch race guard: if a new user message advanced head while this continuation waited in queue,
+            # complete as superseded instead of appending a stale synthesis onto the new topic.
+            if continuing and rec.head_node_id and session.session_kind != "task":
+                from aegis_pa.runtime.subagent import is_on_expected_batch_head
+
+                if not await is_on_expected_batch_head(sess, session, rec.head_node_id):
+                    rec.status = "COMPLETED"
+                    rec.outcome = "superseded_by_topic_switch"
+                    rec.resume_json = None
+                    rec.finished_at = datetime.now(timezone.utc)
+                    return await snapshot(sess, rec)
+                self.run.head = head_id = session.active_head_id
             if continuing and not rec.budget_id:
                 previous = await sess.scalar(select(RunExecutionRecord).filter_by(
                     session_id=session_id, tenant_id=ctx.tenant_id, user_id=ctx.user_id,
                 ).where(RunExecutionRecord.run_id != run_id).order_by(RunExecutionRecord.started_at.desc()).limit(1))
-                if previous and previous.status in {"AWAITING_APPROVAL", "INTERRUPTED"}:
+                if previous and previous.status in {"AWAITING_APPROVAL", "AWAITING_SUBAGENTS", "INTERRUPTED"}:
                     rec.budget_id = previous.budget_id or previous.run_id
                     rec.remaining_ms = previous.remaining_ms
+                    if rec.queue_deadline is None and previous.queue_deadline is not None:
+                        rec.queue_deadline = previous.queue_deadline
             self.run.budget_id = rec.budget_id = rec.budget_id or run_id
+            if rec.queue_deadline is None:
+                rec.queue_deadline = self.run.clock.timestamp
+            else:
+                abs_clock = Deadline.restore(_utc(rec.queue_deadline).timestamp(), rec.remaining_ms)
+                self.run.clock = self.run.clock.capped(abs_clock.remaining_ms)
             if rec.remaining_ms is not None:
                 self.run.clock = self.run.clock.capped(rec.remaining_ms)
             if plan and not rec.plan_json:
@@ -323,6 +347,10 @@ class RunLifecycle:
         }
         if terminal == "TIMED_OUT":
             result["deadline_outcome"] = run.deadline_outcome or run.clock.outcome
+        if terminal == "AWAITING_SUBAGENTS":
+            result["pending_subagents"] = list(run.pending_subagents)
+            await run.redis.publish_event(run.session_id, "run_suspended", result)
+            return result
         if run.is_task:
             if terminal == "TIMED_OUT":
                 nodes = await run.tree.get_branch_path(run.session_id)
