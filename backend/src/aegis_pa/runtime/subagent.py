@@ -512,6 +512,10 @@ def _worker_scope() -> dict[str, Any]:
     return policy
 
 
+def _research_job_id(task_id: str, attempt: int) -> str:
+    return f"{task_id}__r{attempt}" if attempt else task_id
+
+
 def _scope():
     ctx = get_tenant_context()
     return (
@@ -615,13 +619,13 @@ class SubAgentDispatcher:
 
     async def _launch(self, task, clock, contract, *, dependencies=None, tool_name=None,
                       tool_args=None, max_steps=4, max_tokens=24000, auto_handoff=False,
-                      skill_tools=None, job_id: str | None = None,
+                      skill_tools=None, attempt: int = 0, scope_policy: dict | None = None,
                       remedial_gaps: list[str] | None = None):
         session_id, task_id = task["session_id"], task["id"]
-        delivery_id = job_id or task_id
+        delivery_id = _research_job_id(task_id, attempt)
         try:
             data = {
-                "public_scope": _worker_scope(),
+                "public_scope": scope_policy if scope_policy is not None else _worker_scope(),
                 **contract, "session_id": session_id, "role": task["role"],
                 "tool_name": tool_name, "tool_args": tool_args,
                 "max_steps": max(1, min(6, int(max_steps))),
@@ -636,9 +640,9 @@ class SubAgentDispatcher:
             if self.pool.broker:
                 await self.pool.enqueue("research", delivery_id, data, clock)
             else:
-                self._track(self.run_research(task_id, data, clock))
+                self._track(self.run_research(task_id, data, clock, attempt=attempt))
         except (Exception, asyncio.CancelledError):
-            await self._finish(task_id, "FAILED", "任务未能投递。", [], queued=True)
+            await self._finish(task_id, "FAILED", "任务未能投递。", [], queued=True, attempt=attempt)
             raise
 
     async def dispatch_batch(
@@ -669,9 +673,13 @@ class SubAgentDispatcher:
             role = _resolve_role(
                 role, contract["goal"], contract.get("allowed_tools"), item.get("tool_name")
             )
-            jobs[key] = (role, contract, deps, {k: item[k] for k in (
+            options = {k: item[k] for k in (
                 "tool_name", "tool_args", "max_steps", "max_tokens", "auto_handoff"
-            ) if k in item})
+            ) if k in item}
+            if parent_run_id:
+                # 挂起的父运行统一写入工具回执，单项回注会提前改变会话分支。
+                options.pop("auto_handoff", None)
+            jobs[key] = (role, contract, deps, options)
         graph = {key: info[2] for key, info in jobs.items()}
         if any(dep not in jobs for deps in graph.values() for dep in deps):
             raise ValueError("Unknown dependency")
@@ -786,7 +794,7 @@ class SubAgentDispatcher:
         m = SubAgentTaskRecord
         async with self.db.session() as db:
             claimed = await db.execute(update(m).where(
-                *_scope(), m.id == row.id, m.status == "QUEUED",
+                *_scope(), m.id == row.id, m.status == "QUEUED", m.retry_count == row.retry_count,
                 or_(m.dispatched_until.is_(None), m.dispatched_until <= time.time()),
             ).values(dispatched_until=time.time() + 5))
             if not claimed.rowcount:
@@ -800,23 +808,22 @@ class SubAgentDispatcher:
             retry_note = next((a for a in reversed(arts) if a.get("type") == "remedial_retry"), None)
             if retry_note:
                 remedial_gaps = retry_note.get("gaps") or None
-        token = public_scope.set(PublicScope(**data["public_scope"]))
         try:
             with budget_scope(data["budget_id"]):
                 await self._launch(
                     self._to_dict(row), Deadline.restore(row.expires_at), data["contract"],
                     dependencies=inputs,
-                    job_id=f"{row.id}__r{row.retry_count}" if row.retry_count else None,
+                    attempt=row.retry_count,
+                    scope_policy=data["public_scope"],
                     remedial_gaps=remedial_gaps,
                     **data["options"],
                 )
             async with self.db.session() as db:
-                await db.execute(update(m).where(*_scope(), m.id == row.id, m.status == "QUEUED")
-                                 .values(dispatched_until=row.expires_at))
+                await db.execute(update(m).where(
+                    *_scope(), m.id == row.id, m.status == "QUEUED", m.retry_count == row.retry_count,
+                ).values(dispatched_until=row.expires_at))
         except Exception:
             logger.exception("子任务投递失败 %s", row.id)
-        finally:
-            public_scope.reset(token)
 
     async def _await_task_loop(self, ids: list[str], timeout_seconds: float, wakeup: asyncio.Event):
         deadline = time.monotonic() + max(0, min(60, timeout_seconds))
@@ -904,17 +911,38 @@ class SubAgentDispatcher:
             if seed:
                 scope.research_pending = False
 
-    async def run_research(self, task_id, data, clock: Deadline, job=None):
+    async def run_research(self, task_id, data, clock: Deadline, job=None, *, attempt: int = 0):
         # Updating a running row is only possible after Redis has transferred its lease.
         stamp = datetime.now(UTC)
-        if job and not await self.pool.broker.renew(job):
-            return {"status": "stale"}
+        if job:
+            # 首次消息和补查消息各自持有独立队列租约。由投递 ID 判定允许领取的轮次。
+            attempt = 0 if job.job_id == task_id else 1
+            if job.job_id != _research_job_id(task_id, attempt) or not await self.pool.broker.renew(job):
+                return {"status": "stale"}
+        try:
+            return await self._run_research_attempt(task_id, data, clock, job, attempt, stamp)
+        except asyncio.CancelledError:
+            # 关闭本地执行器可能发生在领取后、等待槽位或提交结果前的任一时刻。
+            # 仅归还本轮仍持有的批次任务，分布式投递由队列租约负责恢复。
+            if job is None:
+                m = SubAgentTaskRecord
+                async with self.db.session() as db:
+                    await db.execute(
+                        update(m).where(
+                            *_scope(), m.id == task_id, m.batch_id.is_not(None),
+                            m.status == "RUNNING", m.retry_count == attempt, m.updated_at == stamp,
+                        ).values(status="QUEUED", dispatched_until=None)
+                    )
+            raise
+
+    async def _run_research_attempt(self, task_id, data, clock, job, attempt, stamp):
         async with self.db.session() as db:
             rec = await db.scalar(
                 update(SubAgentTaskRecord)
                 .where(
                     *_scope(),
                     SubAgentTaskRecord.id == task_id,
+                    SubAgentTaskRecord.retry_count == attempt,
                     SubAgentTaskRecord.status.in_(("RUNNING", "QUEUED")),
                 )
                 .values(status="RUNNING", updated_at=stamp, dispatched_until=clock.expires_at if job else time.time()+10)
@@ -930,7 +958,8 @@ class SubAgentDispatcher:
         progress = artifacts.pop() if artifacts and artifacts[-1].get("type") == "subagent_summary" else _progress()
         remedial_gaps = data.pop("remedial_gaps", None)
         data.pop("task_id", None)
-        scope = PublicScope(**data.pop("public_scope"))
+        scope_policy = data.pop("public_scope")
+        scope = PublicScope(**scope_policy)
         scope.research_done |= bool(progress.get("research_done"))
         async def checkpoint():
             if scope.research_done:
@@ -978,12 +1007,7 @@ class SubAgentDispatcher:
                         **data,
                     )
         except asyncio.CancelledError:
-            if not job and rec.batch_id:
-                async with self.db.session() as db:
-                    await db.execute(update(SubAgentTaskRecord).where(
-                        *_scope(), SubAgentTaskRecord.id == task_id, SubAgentTaskRecord.updated_at == stamp
-                    ).values(status="QUEUED", dispatched_until=None))
-            elif not job:
+            if not job and not rec.batch_id:
                 await self._finish(task_id, "PARTIAL", "任务已停止。", [*artifacts, progress], stamp=stamp)
             raise
         except (TimeoutError, BudgetExceeded):
@@ -1016,7 +1040,9 @@ class SubAgentDispatcher:
             and remaining_tokens >= 600
             and not data.get("auto_handoff")
         ):
-            requeued = await self._requeue_remedial_retry(rec, stamp, clock, data, progress, artifacts)
+            requeued = await self._requeue_remedial_retry(
+                rec, stamp, clock, data, progress, artifacts, scope_policy
+            )
             if requeued:
                 return {"status": "REMEDIAL_QUEUED"}
         final = await self._finish(
@@ -1030,7 +1056,9 @@ class SubAgentDispatcher:
             )
         return {"status": status}
 
-    async def _requeue_remedial_retry(self, rec, stamp, clock: Deadline, data: dict, progress: dict, artifacts: list):
+    async def _requeue_remedial_retry(
+        self, rec, stamp, clock: Deadline, data: dict, progress: dict, artifacts: list, scope_policy: dict,
+    ):
         """Re-dispatch at most one independent remedial attempt and exit current worker slot immediately."""
         if rec.parent_run_id and await self._parent_cancelled(rec.session_id, rec.parent_run_id):
             return False
@@ -1064,7 +1092,7 @@ class SubAgentDispatcher:
                 .values(
                     status="QUEUED",
                     retry_count=1,
-                    dispatched_until=clock.expires_at,
+                    dispatched_until=None if rec.batch_id else clock.expires_at,
                     artifacts_json=json.dumps(updated_artifacts, ensure_ascii=False, default=str),
                     updated_at=datetime.now(UTC),
                 )
@@ -1072,6 +1100,10 @@ class SubAgentDispatcher:
             if not changed.rowcount:
                 return False
         self.remedial_retries += 1
+        if rec.batch_id:
+            # 复用持久化的授权和依赖。即使在提交后、入队前退出，恢复器也可接手。
+            await self.advance_batch(rec.batch_id)
+            return True
         contract = task_contract(
             data["goal"],
             data.get("hard_constraints"),
@@ -1095,7 +1127,8 @@ class SubAgentDispatcher:
             max_tokens=data.get("max_tokens", 24000),
             auto_handoff=False,
             skill_tools=data.get("skill_tools"),
-            job_id=f"{rec.id}__r1",
+            attempt=1,
+            scope_policy=scope_policy,
             remedial_gaps=gaps,
         )
         return True
@@ -1432,7 +1465,8 @@ class SubAgentDispatcher:
         return [self._to_dict(r) for r in rows]
 
     async def _finish(
-        self, task_id, status, text, artifacts, *, stamp=None, queued=False, auto=False, _advance=True
+        self, task_id, status, text, artifacts, *, stamp=None, queued=False, auto=False, _advance=True,
+        attempt: int | None = None,
     ):
         if not artifacts or artifacts[-1].get("type") != "subagent_summary":
             artifacts.append(_progress())
@@ -1446,6 +1480,8 @@ class SubAgentDispatcher:
                 if queued
                 else SubAgentTaskRecord.updated_at == stamp
             )
+            if attempt is not None:
+                condition &= SubAgentTaskRecord.retry_count == attempt
             rec = await db.scalar(
                 update(SubAgentTaskRecord)
                 .where(
@@ -1465,7 +1501,7 @@ class SubAgentDispatcher:
             if not rec:
                 return None
             result = self._to_dict(rec)
-            if auto and self.tree_store and status in {"SUCCEEDED", "PARTIAL"}:
+            if auto and not rec.parent_run_id and self.tree_store and status in {"SUCCEEDED", "PARTIAL"}:
                 result["handed_off"] = bool(await self._stage_note(db, result))
         if _advance and rec.batch_id:
             await self.advance_batch(rec.batch_id)

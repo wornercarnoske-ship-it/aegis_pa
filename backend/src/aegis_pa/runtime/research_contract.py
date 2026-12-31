@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from decimal import Decimal
 
 from jsonschema import Draft202012Validator
@@ -9,6 +10,54 @@ from jsonschema.exceptions import SchemaError
 
 _NUMBERS = re.compile(r"\d+(?:\.\d+)?")
 _URL = re.compile(r"https?://[^\s)<>，。；]+")
+_DATE = re.compile(r"(?<!\d)(\d{4})[ \t]*[-年/][ \t]*(\d{1,2})[ \t]*[-月/][ \t]*(\d{1,2})(?:[ \t]*日)?(?!\d)")
+_WEEKDAY = re.compile(r"(?:星期|周)([一二三四五六日天])")
+_PAIR_JOIN = re.compile(r"[\s*_|:：,，(（]*+(?:为|是|对应|对应的是|对应的日期是)?[\s*_|:：(（]*")
+
+
+def _weekday_number(match: re.Match) -> int:
+    return "一二三四五六日".index(match[1].replace("天", "日"))
+
+
+def _wrong_weekday(day: re.Match, weekday: re.Match) -> bool:
+    try:
+        expected = date(*map(int, day.groups())).weekday()
+    except ValueError:
+        return False
+    return _weekday_number(weekday) != expected
+
+
+def date_weekday_mismatch(text: str) -> bool:
+    """仅校验明确对应的日期和星期，支持列表、表格和星期在前的括号写法。"""
+    for segment in re.split(r"[。！？；;\n]+", text):
+        dates = list(_DATE.finditer(segment))
+        weekdays = list(_WEEKDAY.finditer(segment))
+        if not dates or not weekdays:
+            continue
+        pivot = segment.find("分别")
+        if pivot >= 0 and (
+            dates[-1].end() <= pivot < weekdays[0].start()
+            or weekdays[-1].end() <= pivot < dates[0].start()
+        ):
+            if len(dates) == len(weekdays) and any(
+                _wrong_weekday(day, wd) for day, wd in zip(dates, weekdays, strict=True)
+            ):
+                return True
+            continue
+
+        # 每个日期和星期只能配对一次，避免把“次日是周五”归给前一天。
+        tokens = sorted([*dates, *weekdays], key=lambda m: m.start())
+        i = 0
+        while i + 1 < len(tokens):
+            first, second = tokens[i : i + 2]
+            i += 1
+            if first.re is second.re or not _PAIR_JOIN.fullmatch(segment[first.end() : second.start()]):
+                continue
+            day, wd = (first, second) if first.re is _DATE else (second, first)
+            if _wrong_weekday(day, wd):
+                return True
+            i += 1
+    return False
 
 
 def output_schema(schema):
@@ -93,40 +142,22 @@ def validate_report(text, schema, progress, evidence, *, required_evidence=None)
     def iso_date(match):
         return f"{match[1]}-{int(match[2]):02d}-{int(match[3]):02d}"
 
-    dates = re.compile(r"(\d{4})\s*[-年/]\s*(\d{1,2})\s*[-月/]\s*(\d{1,2})\s*日?")
-    text_iso = dates.sub(iso_date, text)
-    evidence_iso = dates.sub(iso_date, evidence)
-    ev_dates = {m[0] for m in dates.finditer(evidence_iso)}
-    if any(m[0] not in ev_dates for m in dates.finditer(text_iso)):
+    text_iso = _DATE.sub(iso_date, text)
+    evidence_iso = _DATE.sub(iso_date, evidence)
+    ev_dates = {m[0] for m in _DATE.finditer(evidence_iso)}
+    if any(m[0] not in ev_dates for m in _DATE.finditer(text_iso)):
         return "没有日期依据。"
 
-    # Weekday mentions match either explicit weekday in evidence or the real weekday of an evidence ISO date.
-    from datetime import date as _date
-
-    weekdays_cn = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
-    weekday_idx = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
-    ev_weekdays = set(re.findall(r"星期[一二三四五六日]", evidence.replace("星期天", "星期日")))
+    if date_weekday_mismatch(text_iso):
+        return "星期与日历证据不符。"
+    ev_weekdays = {_weekday_number(m) for m in _WEEKDAY.finditer(evidence)}
     for d_str in ev_dates:
         try:
-            ev_weekdays.add(weekdays_cn[_date.fromisoformat(d_str).weekday()])
+            ev_weekdays.add(date.fromisoformat(d_str).weekday())
         except ValueError:
             pass
-    for segment in re.split(r"[。！？；;\n]+", text_iso):
-        local_dates = list(dates.finditer(segment))
-        for idx, dm in enumerate(local_dates):
-            try:
-                expected_wd = _date.fromisoformat(dm.group(0)).weekday()
-            except ValueError:
-                continue
-            end_pos = local_dates[idx + 1].start() if idx + 1 < len(local_dates) else len(segment)
-            span = segment[dm.end() : end_pos]
-            for wm in re.finditer(r"(?:星期|周)([一二三四五六日天])", span):
-                if weekday_idx[wm.group(1)] != expected_wd:
-                    return "星期与日历证据不符。"
-    for day in re.findall(r"(?:星期|周)([一二三四五六日天])", text):
-        norm_wd = "星期" + day.replace("天", "日")
-        if norm_wd not in ev_weekdays:
-            return "星期与日历证据不符。"
+    if any(_weekday_number(m) not in ev_weekdays for m in _WEEKDAY.finditer(text)):
+        return "星期与日历证据不符。"
 
     numbers = {_norm_number(n) for n in _NUMBERS.findall(evidence_iso)}
     # 只认可可复算的汇率换算，不把任意模型自述当作依据。

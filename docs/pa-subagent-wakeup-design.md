@@ -73,14 +73,16 @@ sequenceDiagram
 1. **零新增表**：仅在 `subagent_tasks` 增量添加 `parent_run_id`、`tool_call_id`、`retry_count` 三列与索引 `ix_subagent_parent_run`，保持 18 表 `FORCE RLS`。
 2. **双边握手防早完成**：`AgentRuntime.run_turn` 释放 `lane_lock` 后立即调用一次 `try_resume_parent_run`，衔接子任务极速全完成竞态。
 3. **并发唯一唤醒**：`try_resume_parent_run` 在 PostgreSQL 事务中锁定 `sessions` 与 `run_executions`，通过 `status == "AWAITING_SUBAGENTS"` 与 `outcome = "subagents_resumed"` 保证无论多少子任务同时结束都只登记 1 次续跑；崩溃未投递记录由 `ContinuationDispatcher.retry_pending()` 补发。
-4. **话题切换保护**：非 `task` 会话若 `active_head_id != parent_run.head_node_id`，仅将 `tool_result` 挂回旧分支并结束父运行，不推进当前新话题指针。
+4. **挂起批次由父运行统一写回**，按 `tool_call_id` 区分回执，忽略单项 `auto_handoff`。普通会话在登记和领取续跑时都核对分支，允许同一轮的工具回执。用户已切换话题时，旧批次保留在原分支。
 5. **汇总零工具隔离**：续跑 `ExecutionPlan` 置 `subagent_synthesis_only=True`，`turn.tools=[]`、`visible_names=set()`，子任务材料保持 `tainted=True`，注入内容无法触发 `email_send`/`calendar_create_event` 等操作；同时保留 `origin_prompt` 供证据门控核验。
 6. **取消联动**：`hitl.py:cancel_run` 支持取消 `AWAITING_SUBAGENTS` 并将关联 `QUEUED` 子任务置为 `CANCELLED`；`advance_batch` 与 `run_research` 提交前复核父运行/会话取消态。
 
 ## 四、验收与有限单次独立补查
 
 - [research_contract.py](../backend/src/aegis_pa/runtime/research_contract.py) 的 `validate_report` 校验 JSON Schema、链接/日期/数字依据及可选 `required_evidence`。
-- 子任务首次因证据缺口返回 `PARTIAL`（非越权、非取消、`retry_count == 0`、`remaining_ms >= 3000`、`max_tokens >= 2000` 且未开启 `auto_handoff`）时，在 PG 原子更新 `retry_count = 1`，以新投递 ID `f"{task_id}__r1"` 重新入队（规避 Kafka 业务去重键），**原 Worker 立即释放槽位**。
+- 子任务和最终汇总共用日期与星期配对校验，支持“分别”列举和星期在前的括号写法。汇总时合并同一轮各批次的报价，按主体和币种检查错配。
+- 首次因证据不足返回 `PARTIAL` 时，若任务未取消、未越权、未启用单项自动回注，且剩余时间至少 3 秒、剩余预算至少 600 Token，则允许一次补查。补查沿用原检索授权、已用 Token 和证据缺口。
+- 首次投递使用 `task_id`，补查使用 `{task_id}__r1`。Worker 在领取时原子校验 `retry_count`，防止旧消息抢占补查。批次将补查状态写入数据库后，通过 `advance_batch` 重新派发，进程在入队前退出时由周期恢复接手。
 - 补查后仍缺证据则严格止步 `retry_count == 1`，落盘终态 `PARTIAL` 并推进 DAG / 如实告知用户缺口。
 
 ## 五、专项评测

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Any
 
 from aegis_pa.harness.facts import omit_unrequested_codes
@@ -14,6 +15,7 @@ from aegis_pa.runtime.public_review import review_report
 from aegis_pa.runtime.public_search import approved_terms
 from aegis_pa.runtime.read_evidence import concise_answer
 from aegis_pa.runtime.receipt_evidence import conflicting_prices, converted_difference
+from aegis_pa.runtime.research_contract import date_weekday_mismatch as _check_date_weekday_pairs
 from aegis_pa.runtime.resident_actions import REVIEW_ACTIONS
 from aegis_pa.runtime.run_state import RunState, TurnState
 from aegis_pa.runtime.task_dialog import claims_task_delivery, ground_draft_period
@@ -404,9 +406,6 @@ def _review_fallback(prompt: str) -> str:
     return "请贴出要核对的原文，或说明想确认哪项操作的结果。"
 
 
-_DATE_ISO_RE = re.compile(r"(?<!\d)(\d{4})\s*[-年/]\s*(\d{1,2})\s*[-月/]\s*(\d{1,2})\s*日?(?!\d)")
-_WEEKDAY_CN_RE = re.compile(r"(?:星期|周)([一二三四五六日天])")
-_WEEKDAY_INDEX = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
 _SUBAGENT_ITEM_RE = re.compile(
     r"(?m)^\s*\d+\.\s+(?:\[[^\]]+\]\s+role=|目标：).*?(?=^\s*\d+\.\s+(?:\[[^\]]+\]\s+role=|目标：)|\Z)",
     re.S,
@@ -432,106 +431,47 @@ def _clean_subject(raw: str) -> str:
     return s if len(s) >= 2 else raw.strip()
 
 
-def _check_date_weekday_pairs(text: str) -> bool:
-    """Return True if any local clause pairs an ISO/CN date with the wrong real weekday."""
-    from datetime import date as _date
-
-    for segment in re.split(r"[。！？；;\n]+", text or ""):
-        dates = list(_DATE_ISO_RE.finditer(segment))
-        if not dates:
-            continue
-        for idx, dm in enumerate(dates):
-            try:
-                y, m, d = int(dm.group(1)), int(dm.group(2)), int(dm.group(3))
-                expected = _date(y, m, d).weekday()
-            except ValueError:
-                continue
-            end_pos = dates[idx + 1].start() if idx + 1 < len(dates) else len(segment)
-            span = segment[dm.end() : end_pos]
-            for wm in _WEEKDAY_CN_RE.finditer(span):
-                if _WEEKDAY_INDEX[wm.group(1)] != expected:
-                    return True
-    return False
-
-
-def _extract_prices_set(text: str) -> set[tuple[str, str]]:
-    from decimal import Decimal
-
-    found: set[tuple[str, str]] = set()
-    for m in _SUBAGENT_PRICE_RE.finditer(text or ""):
-        unit = (m.group("before") or m.group("after") or "").upper()
-        curr = _SUBAGENT_CURR_MAP.get(unit, unit)
-        raw_amt = (m.group("amount") or m.group("value") or "").replace(",", "")
-        try:
-            norm = format(Decimal(raw_amt).normalize(), "f")
-            if "." in norm:
-                norm = norm.rstrip("0").rstrip(".")
-        except Exception:
-            norm = raw_amt
-        found.add((norm, curr))
-    return found
+def _price_pair(match: re.Match) -> tuple[Decimal, str]:
+    unit = (match["before"] or match["after"]).upper()
+    amount = Decimal((match["amount"] or match["value"]).replace(",", ""))
+    return amount, _SUBAGENT_CURR_MAP.get(unit, unit)
 
 
 def _subagent_binding_mismatch(text: str, snippets: list[str]) -> str | None:
-    """Deterministically reject swapped date↔weekday or entity↔price claims."""
+    """核对日期与星期，以及本轮各批次中主体与报价的对应关系。"""
     if _check_date_weekday_pairs(text):
         return "date_weekday_mismatch"
 
-    batch_blobs = [s for s in snippets if "[dispatch_subagent]" in s]
-    if not batch_blobs:
-        return None
-    from decimal import Decimal
-
-    # Map each unique subject discovered from a single subtask item to prices seen in its evidence.
-    subject_prices: dict[str, set[tuple[str, str]]] = {}
-    for blob in batch_blobs:
-        items = _SUBAGENT_ITEM_RE.findall(blob)
-        if len(items) < 2:
+    subject_prices: dict[str, set[tuple[Decimal, str]]] = {}
+    for blob in snippets:
+        if not blob.startswith("[dispatch_subagent]"):
             continue
-        item_infos: list[tuple[set[str], set[tuple[str, str]]]] = []
-        for item in items:
-            subjs: set[str] = set()
-            goal_m = re.search(r"目标：([^|\n]+)", item)
-            goal_line = goal_m.group(1) if goal_m else item[:120]
-            for sm in _SUBAGENT_SUBJECT_RE.finditer(goal_line):
-                cand = _clean_subject(sm.group(1) or sm.group(2) or "")
-                if len(cand) >= 2:
-                    subjs.add(cand.casefold())
-            prices = _extract_prices_set(item)
-            if subjs and prices:
-                item_infos.append((subjs, prices))
-        if len(item_infos) < 2:
-            continue
-        counts: dict[str, int] = {}
-        for subjs, _ in item_infos:
-            for s in subjs:
-                counts[s] = counts.get(s, 0) + 1
-        for subjs, prices in item_infos:
-            for s in subjs:
-                if counts.get(s) == 1:
-                    subject_prices.setdefault(s, set()).update(prices)
+        for item in _SUBAGENT_ITEM_RE.findall(blob):
+            goal = re.search(r"目标：([^|\n]+)", item)
+            if not goal:
+                continue
+            names = {
+                _clean_subject(m[1] or m[2]).casefold()
+                for m in _SUBAGENT_SUBJECT_RE.finditer(goal[1])
+            }
+            # 多主体材料无法唯一归属。目标中的预算也不能当作工具报价。
+            if len(names) != 1:
+                continue
+            prices = {_price_pair(m) for m in _SUBAGENT_PRICE_RE.finditer(item, goal.end())}
+            if prices:
+                subject_prices.setdefault(names.pop(), set()).update(prices)
 
     if len(subject_prices) < 2:
         return None
     all_prices = set().union(*subject_prices.values())
-    subjects = list(subject_prices.keys())
     last = 0
-    for match in _SUBAGENT_PRICE_RE.finditer(text or ""):
-        prefix = (text or "")[last : match.start()].casefold()
+    for match in _SUBAGENT_PRICE_RE.finditer(text):
+        prefix = text[last : match.start()].casefold()
         last = match.end()
-        names = [s for s in subjects if s in prefix]
+        names = [s for s in subject_prices if s in prefix]
         if len(names) != 1:
             continue
-        unit = (match.group("before") or match.group("after") or "").upper()
-        curr = _SUBAGENT_CURR_MAP.get(unit, unit)
-        raw_amt = (match.group("amount") or match.group("value") or "").replace(",", "")
-        try:
-            norm = format(Decimal(raw_amt).normalize(), "f")
-            if "." in norm:
-                norm = norm.rstrip("0").rstrip(".")
-        except Exception:
-            norm = raw_amt
-        pair = (norm, curr)
+        pair = _price_pair(match)
         if pair in all_prices and pair not in subject_prices[names[0]]:
             return "subagent_price_mismatch"
     return None
